@@ -37,7 +37,7 @@ function getJson(url) {
   if (events.length) console.log('CONSOLE:', events.slice(-20).join('\n'));
   if (process.argv[3] === 'shot') {
     const s = await send('Page.captureScreenshot', { format: 'png' });
-    require('node:fs').writeFileSync(process.argv[4] || 'E:\\idy\\data\\cdp.png', Buffer.from(s.result.data, 'base64'));
+    require('node:fs').writeFileSync(process.argv[4] || 'E:\\bilidown\\data\\cdp.png', Buffer.from(s.result.data, 'base64'));
     console.log('shot saved');
   }
   ws.close();

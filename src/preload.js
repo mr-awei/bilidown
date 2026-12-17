@@ -194,7 +194,7 @@ contextBridge.exposeInMainWorld('idy', {
   // 日志 / 看板
   logsTail: (n) => ipcRenderer.invoke('logs:tail', n),
   dashboard: () => ipcRenderer.invoke('dashboard:data'),
-  // 抖音下载与追更
+  // B站下载与追更
   dyDownload: (items, group) => ipcRenderer.invoke('dy:download', items, group),
   dyLocalWork: (awemeId) => ipcRenderer.invoke('dy:localWork', awemeId),
   dyCollect: (opt) => ipcRenderer.invoke('dy:collect', opt),

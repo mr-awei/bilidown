@@ -62,7 +62,7 @@ let reconciling = false;
 let lastAutoReconcileAt = 0;
 let focusReconcileTimer = 0;
 
-// 单实例：两个进程同时写同一个 SQLite 会互相锁死，抖音窗口也会互相打断
+// 单实例：两个进程同时写同一个 SQLite 会互相锁死，B站窗口也会互相打断
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -594,7 +594,7 @@ app.on('web-contents-created', (_e, wc) => {
   wc.on('will-navigate', (e, url) => { if (deny(url, 'will-navigate')) e.preventDefault(); });
   wc.on('will-redirect', (e, url) => { if (deny(url, 'will-redirect')) e.preventDefault(); });
   wc.on('will-frame-navigate', (e) => { if (deny(e.url, 'will-frame-navigate')) e.preventDefault(); });
-  // 抖音页面会主动跳自家 App 的自定义协议（bytedance:// / snssdk:// …），
+  // B站页面会主动跳自家 App 的自定义协议（bytedance:// / snssdk:// …），
   // 只要有一条漏网，Windows 就会弹「获取打开此链接的应用」。这里兜底全拦。
   wc.setWindowOpenHandler(({ url }) => (deny(url, 'window-open') ? { action: 'deny' } : { action: 'allow' }));
 });
@@ -2388,7 +2388,7 @@ app.whenReady().then(async () => {
     try { return require('electron').net.fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }); } catch { return Promise.reject(new Error('net 不可用')); }
   }
 
-  // 采集节奏：抖音接口连发很容易被拦，翻页 / 下一条 / 换作者都要留间隔
+  // 采集节奏：B站接口连发很容易被拦，翻页 / 下一条 / 换作者都要留间隔
   const PACE = { pageMin: 900, pageSpan: 1200, itemMin: 320, itemSpan: 680, authorMin: 2200, authorSpan: 3600 };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const jitter = (min, span) => min + Math.round(Math.random() * span);
@@ -2452,7 +2452,7 @@ app.whenReady().then(async () => {
     // 采集节奏系数：设置里的「请求间隔」越大越慢（1200ms = 原来的默认节奏）
     const gapK = Math.max(0.35, Math.min(6, st.gap / 1200));
     const pace = { pageMin: PACE.pageMin * gapK, pageSpan: PACE.pageSpan * gapK, itemMin: PACE.itemMin * gapK, itemSpan: PACE.itemSpan * gapK, authorMin: PACE.authorMin * gapK, authorSpan: PACE.authorSpan * gapK };
-    // 采集期间把抖音请求的最小间隔拉大，结束再恢复
+    // 采集期间把B站请求的最小间隔拉大，结束再恢复
     if (dy.setPacing) dy.setPacing(650 * gapK);
     const task = taskStart('collect', `采集 ${targets.length} 个目标`, { total: targets.length, cancelable: true });
     const report = [];
@@ -2550,13 +2550,13 @@ app.whenReady().then(async () => {
       }
       return { dirRel: parts.join('/'), year, quarter };
     };
-    // 未登录时抖音只给很少的数据，先说清楚，别让用户误以为是采集失败
+    // 未登录时B站只给很少的数据，先说清楚，别让用户误以为是采集失败
     const loginState = await dy.loginState().catch(() => null);
     if (loginState && !loginState.loggedIn) {
       push({ target: '登录状态', ok: true, summary: '未登录 B 站：作品列表大概率拉不全，建议先登录再采集' });
     }
 
-    // 翻页：网络抖动重试；抖音明确空 body/风控时不反复撞接口，换无签名通道试一次后交给上层提示重新登录。
+    // 翻页：网络抖动重试；B站明确空 body/风控时不反复撞接口，换无签名通道试一次后交给上层提示重新登录。
     const fetchPosts = async (secUid, cursor, diag = {}) => {
       let postsError = null;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -3249,7 +3249,7 @@ app.whenReady().then(async () => {
   logError('boot', e);
   try {
     const { dialog } = require('electron');
-    dialog.showErrorBox('IDY 启动失败', `${(e && e.message) || e}\n\n详细堆栈：${path.join(DATA_DIR, 'error.log')}`);
+    dialog.showErrorBox('BIDY 启动失败', `${(e && e.message) || e}\n\n详细堆栈：${path.join(DATA_DIR, 'error.log')}`);
   } catch { }
   app.exit(1);
 });

@@ -67,7 +67,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await sleep(200);
   check('静音', eng.snapshot().muted === true);
 
-  const shot = await eng.screenshot(path.join(process.env.TEMP || '.', 'idy-mpv-check.png'));
+  const shot = await eng.screenshot(path.join(process.env.TEMP || '.', 'bidy-mpv-check.png'));
   check('截帧', !!shot.path && fs.statSync(shot.path).size > 1000, shot.path ? path.basename(shot.path) + ' ' + fs.statSync(shot.path).size + 'B' : shot.error);
 
   eng.stop();

@@ -1,14 +1,17 @@
-# IDY — 抖音作者作品本地播放器 PRD v0.2
+# BIDY — B站作者作品本地播放器 PRD v0.2
+
+> 文档说明：本文档由 IDY（抖音版）移植而来，平台相关表述已按哔哩哔哩版替换（IDY→BIDY、抖音号→B站号、SEC_UID→MID、aweme→bvid）；未展开的通用架构与交互设计仍然适用，B 站接口口径以 README 为准。
+
 
 | 项 | 内容 |
 |---|---|
-| 版本 | v0.2.1（补充：UI 基准锁定抖音 PC 最新版、点赞/评论导入、网页原型已交付） |
+| 版本 | v0.2.1（补充：UI 基准锁定B站 PC 最新版、点赞/评论导入、网页原型已交付） |
 | 日期 | 2026-12-04 |
-| 项目代号 | IDY |
+| 项目代号 | BIDY |
 | 交付形态 | Windows 桌面应用，NSIS 安装包（.exe 安装器） |
-| 开发目录 | `E:\idy`（源码、构建产物、运行数据全部在此） |
-| 素材目录 | `F:\抖音工具x64\作品\作者作品`（**只读**，零写入） |
-| 变更说明 | v0.1 通用媒体库；v0.2 改为抖音 PC 复刻 + 采集器预留；v0.2.1 锁定 UI 基准为抖音 PC 最新版，允许导入点赞/评论，交付网页原型 `E:\idy\prototype` |
+| 开发目录 | `E:\bilidown`（源码、构建产物、运行数据全部在此） |
+| 素材目录 | `F:\B站工具x64\作品\作者作品`（**只读**，零写入） |
+| 变更说明 | v0.1 通用媒体库；v0.2 改为B站 PC 复刻 + 采集器预留；v0.2.1 锁定 UI 基准为B站 PC 最新版，允许导入点赞/评论，交付网页原型 `E:\bilidown\prototype` |
 
 ---
 
@@ -20,24 +23,24 @@
 
 ### 1.2 产品定位
 
-把本地素材包装成**一个和抖音电脑版长得一样、用起来一样的本地播放器**：
+把本地素材包装成**一个和B站电脑版长得一样、用起来一样的本地播放器**：
 
-- 视觉与交互 1:1 复刻抖音 PC 客户端（暗色、瀑布流首页、竖屏详情页、右侧互动栏、底部评论抽屉、作者主页）；
-- 数据模型对齐抖音作品实体（aweme / author / mix / image / music / statistics），本地字段只做扩展、不改结构；
+- 视觉与交互 1:1 复刻B站 PC 客户端（暗色、瀑布流首页、竖屏详情页、右侧互动栏、底部评论抽屉、作者主页）；
+- 数据模型对齐B站作品实体（bvid / author / mix / image / music / statistics），本地字段只做扩展、不改结构；
 - 为未来「采集器」升级预留标准接入层：采集器只负责生产数据，播放器只负责消费数据，两者通过版本化数据契约解耦。
 
 ### 1.3 目标
 
 1. 安装包双击安装即用，首次启动选素材目录 → 自动建库 → 5 分钟内可刷。
-2. 首页瀑布流 + 悬停自动预览 + 点击进入竖屏沉浸播放，交互手感对齐抖音 PC。
+2. 首页瀑布流 + 悬停自动预览 + 点击进入竖屏沉浸播放，交互手感对齐B站 PC。
 3. 右键/双击任意作品可直接播放、连续滑动切换（上下滑 = 上一条/下一条）。
-4. 全库搜索（文案 / 作品 ID / 作者），结果页与抖音搜索页同构。
-5. 不联网、不上传、素材零写入；所有本地状态在 `E:\idy\data`。
+4. 全库搜索（文案 / 作品 ID / 作者），结果页与B站搜索页同构。
+5. 不联网、不上传、素材零写入；所有本地状态在 `E:\bilidown\data`。
 6. 采集器接入只依赖契约文件，播放器代码不需要跟着改。
 
 ### 1.4 非目标
 
-- 不做抖音联网功能（登录、推荐算法、直播、私信、发布）。
+- 不做B站联网功能（登录、推荐算法、直播、私信、发布）。
 - 不做评论/点赞的真实互动（本地数据没有，见 §9.3）；交互按钮按 UI 保留并给出本地语义。
 - 不做素材整理（改名、移动、删除、去重清洗）。
 - 不做视频剪辑、转码导出（除 P2 的按需转码缓存）。
@@ -49,7 +52,7 @@
 
 | 术语 | 含义 |
 |---|---|
-| 作品 / aweme | 一条视频或一个图集，19 位数字 ID |
+| 作品 / bvid | 一条视频或一个图集，19 位数字 ID |
 | 图集 / images | 一个目录，内含 `01.webp…` 与可选 `图集视频NN.mp4` |
 | 合集 / mix | 作者下的专题目录，123 个 |
 | Provider | 数据来源适配器，本期为「本地扫描」，未来为「采集器」 |
@@ -109,7 +112,7 @@
 
 - 文件 mtime = 作品发布时间（采集工具已开启该选项），与目录年/季度交叉校验。
 - 抽样 60 条均为 H.264 + AAC，竖屏占 85%，浏览器内核可直接播放。
-- `作者信息.txt`：昵称 / SEC_UID / UID / 抖音号 / 作品数 / 获赞数。
+- `作者信息.txt`：昵称 / MID / UID / B站号 / 作品数 / 获赞数。
 - 本库**没有**点赞数、评论内容、音乐名等互动数据（xlsx 里有部分统计，默认不读）。
 
 ---
@@ -118,9 +121,9 @@
 
 ### 4.1 形态
 
-- Windows 桌面客户端，无边框窗口 + 自绘标题栏（与抖音 PC 一致）。
+- Windows 桌面客户端，无边框窗口 + 自绘标题栏（与B站 PC 一致）。
 - 默认窗口 1280×800，最小 1024×640，支持最大化/全屏、DPI 125%/150% 自适应。
-- 安装包：`IDY-Setup-x.y.z.exe`（NSIS），支持自定义安装目录、开始菜单、桌面快捷方式、卸载保留数据。
+- 安装包：`BIDY-Setup-x.y.z.exe`（NSIS），支持自定义安装目录、开始菜单、桌面快捷方式、卸载保留数据。
 
 ### 4.2 页面树
 
@@ -146,9 +149,9 @@
 
 ---
 
-## 5. 抖音 PC 视觉与交互复刻规范（1:1）
+## 5. B站 PC 视觉与交互复刻规范（1:1）
 
-> 目标：用同一套布局比例、色值、字号、圆角与动效节奏，做到“截图对比肉眼一致”。**基准版本：抖音电脑版最新版（2026 年现网 v8.x）**，以安装包实际截图为准；本文数值为当前版本的还原目标，若官方改版以截图差异清单调整。
+> 目标：用同一套布局比例、色值、字号、圆角与动效节奏，做到“截图对比肉眼一致”。**基准版本：B站电脑版最新版（2026 年现网 v8.x）**，以安装包实际截图为准；本文数值为当前版本的还原目标，若官方改版以截图差异清单调整。
 
 ### 5.1 全局
 
@@ -167,7 +170,7 @@
 
 ### 5.2 标题栏（高 48px）
 
-左：抖音风格 Logo（本地自绘，不内嵌官方素材文件）+ 文字“IDY 本地版”。
+左：B站风格 Logo（本地自绘，不内嵌官方素材文件）+ 文字“BIDY 本地版”。
 中：搜索框，宽 360px、高 34px、圆角 17px、底色 `#2F3044`，占位文案“搜索本地作品、作者、ID”，右侧放大镜，`Ctrl+F` 聚焦。
 右：图标（消息/设置）+ 最小化/最大化/关闭（自绘，关闭行为可配置为退出或最小化到托盘）。
 
@@ -182,14 +185,14 @@
 
 - 内容区左右留白 24px，卡片瀑布流：**4 列（1280 宽）／5 列（≥1600 宽）**，列间距 16px，行间距 18px。
 - 卡片：封面 3:4 或原始比例（竖屏 9:16 卡片按 3:4 裁切填充，悬停显示完整），圆角 8px；左下角叠加渐变遮罩，显示 `♥ 点赞数` 与右下角时长 `00:23`；作者头像 20px + 昵称 12px。
-- 悬停行为（对齐抖音 PC）：停留 800ms 后卡片内静音循环播放预览；移开停止；预览首帧使用缩略图，避免黑屏。
+- 悬停行为（对齐B站 PC）：停留 800ms 后卡片内静音循环播放预览；移开停止；预览首帧使用缩略图，避免黑屏。
 - 滚动：无限滚动，接近底部 400px 预加载下一批（每批 60 条）。
 - 顶部分类条：全部 / 最近一周 / 图集 / 合集 / 未看完（横向可滑动），选中项红色下划线。
 - 空态：居中插画位 + “选择素材目录后开始”；索引中显示进度条与“正在索引 12,340 / 74,689”。
 
 ### 5.5 视频详情页（核心）
 
-布局与抖音 PC 一致，从左到右：
+布局与B站 PC 一致，从左到右：
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
@@ -207,7 +210,7 @@
 
 - 视频区：垂直居中，高度 = 窗口高 - 标题栏 - 底部控制条 - 24px，宽度按 9:16 等比；左右黑边；点击视频暂停/继续；双击全屏。
 - 右侧互动栏（宽 300px）：
-  - 作者行：56px 圆头像（带白色细描边）、昵称 15px、抖音号 12px 灰、右侧“已关注”按钮（本地=收藏该作者）。
+  - 作者行：56px 圆头像（带白色细描边）、昵称 15px、B站号 12px 灰、右侧“已关注”按钮（本地=收藏该作者）。
   - 文案：最多 3 行，超出显示“展开”，展开后区域可滚动，保留 `#话题` 高亮（红色）。
   - 互动：点赞（红心，本地 → 写入收藏/喜欢表）、评论（数字，本地显示 0 或来自契约）、收藏（星标）、分享（复制路径/打开文件夹）、更多（···）。
   - 音乐条：若契约有 music 字段显示滚动的音乐名 + 原声，无数据显示“本地作品”。
@@ -220,7 +223,7 @@
 
 ### 5.6 作者主页
 
-- 头部：横幅/纯色背景 + 96px 圆头像、昵称 24px、抖音号、`作品 281 · 获赞 4,424 万`、右侧“已收藏”按钮。
+- 头部：横幅/纯色背景 + 96px 圆头像、昵称 24px、B站号、`作品 281 · 获赞 4,424 万`、右侧“已收藏”按钮。
 - Tab：作品 / 合集 / 图集 / 播放历史（本地视图）。
 - 作品网格：与首页同卡片规格，3–5 列自适应；置顶作品显示“置顶”角标（本地：最近 7 天作品显示“新”）。
 - 合集 Tab：合集封面卡（取合集内首条作品封面）+ 合集名 + `12 个作品`，点击进入合集详情（同作品网格）。
@@ -239,7 +242,7 @@
 
 ### 5.9 我的 / 历史 / 收藏 / 待看
 
-- 抖音“我的”页样式：头像 + 统计（观看过 / 收藏 / 待看）+ 三 Tab 列表（横向卡片 + 进度条）。
+- B站“我的”页样式：头像 + 统计（观看过 / 收藏 / 待看）+ 三 Tab 列表（横向卡片 + 进度条）。
 - “继续观看”横滑区，最多 10 条。
 
 ### 5.10 设置页
@@ -248,11 +251,11 @@
 
 ### 5.11 视觉验收方式
 
-- 以抖音 PC 客户端同分辨率截图（1280×800、1920×1080 各 3 张）为基准，逐页面对比：布局栅格、间距、字号、色值、圆角、图标位置。
+- 以B站 PC 客户端同分辨率截图（1280×800、1920×1080 各 3 张）为基准，逐页面对比：布局栅格、间距、字号、色值、圆角、图标位置。
 - 允许差异：品牌 Logo 自绘、无联网模块、评论内容为空、推荐位替换为“同作者作品”。
 - 交付前提供 6 组对比截图（首页/详情页/作者页/图集/搜索/我的），差异逐条说明。
 
-> 合规备注：复刻仅用于本机个人素材浏览，不分发、不冒充官方客户端；安装包不携带抖音官方图标/字体文件，Logo 与图标本地自绘或使用开源图标库。
+> 合规备注：复刻仅用于本机个人素材浏览，不分发、不冒充官方客户端；安装包不携带B站官方图标/字体文件，Logo 与图标本地自绘或使用开源图标库。
 
 ---
 
@@ -290,11 +293,11 @@
 
 ---
 
-## 7. 数据结构（对齐抖音实体）
+## 7. 数据结构（对齐B站实体）
 
 ### 7.1 设计原则
 
-1. 字段命名、语义对齐抖音开放数据结构（aweme / author / statistics / video / images / music / mix_info），便于未来采集器直接投喂。
+1. 字段命名、语义对齐B站开放数据结构（bvid / author / statistics / video / images / music / mix_info），便于未来采集器直接投喂。
 2. 本地新增字段一律加前缀 `local_` 或放在独立扩展表，绝不改写官方语义字段。
 3. 官方字段可空：评论、点赞、音乐等本地没有的数据保持 `NULL`，UI 显示 0 或 `--`，不伪造。
 4. 预留 `raw_json`：采集器可灌入完整原始 JSON，播放器只读自己认识的字段。
@@ -304,15 +307,15 @@
 ```sql
 -- 作者
 CREATE TABLE author (
-  uid            TEXT PRIMARY KEY,      -- 抖音 UID（可空则用 sec_uid）
+  uid            TEXT PRIMARY KEY,      -- B站 UID（可空则用 sec_uid）
   sec_uid        TEXT,
   nickname       TEXT NOT NULL,
-  unique_id      TEXT,                  -- 抖音号
+  unique_id      TEXT,                  -- B站号
   signature      TEXT,
   avatar_url     TEXT,                  -- 本地相对路径或 file://
   follower_count INTEGER,
   following_count INTEGER,
-  aweme_count    INTEGER,
+  bvid_count    INTEGER,
   total_favorited INTEGER,
   local_root     TEXT NOT NULL,         -- 素材根
   local_dir      TEXT NOT NULL,         -- 作者目录名
@@ -321,12 +324,12 @@ CREATE TABLE author (
   updated_at     INTEGER
 );
 
--- 作品（核心，字段对齐 aweme）
-CREATE TABLE aweme (
-  aweme_id       TEXT PRIMARY KEY,      -- 19 位 ID；无 ID 作品用 'h:'||path_hash
+-- 作品（核心，字段对齐 bvid）
+CREATE TABLE bvid (
+  bvid       TEXT PRIMARY KEY,      -- 19 位 ID；无 ID 作品用 'h:'||path_hash
   desc           TEXT,                  -- 文案（含 #话题）
   create_time    INTEGER,               -- 发布时间（秒）
-  aweme_type     INTEGER,               -- 0 视频 / 68 图集（对齐抖音）
+  bvid_type     INTEGER,               -- 0 视频 / 68 图集（对齐B站）
   author_uid     TEXT REFERENCES author(uid),
   duration_ms    INTEGER,
   width          INTEGER,
@@ -354,32 +357,32 @@ CREATE TABLE aweme (
   indexed_at     INTEGER,
   missing        INTEGER DEFAULT 0
 );
-CREATE INDEX idx_aweme_author_time ON aweme(author_uid, create_time DESC);
-CREATE INDEX idx_aweme_year ON aweme(year, quarter);
+CREATE INDEX idx_bvid_author_time ON bvid(author_uid, create_time DESC);
+CREATE INDEX idx_bvid_year ON bvid(year, quarter);
 
 -- 图集子项（图片/内嵌视频）
-CREATE TABLE aweme_image (
-  aweme_id TEXT, seq INTEGER, kind TEXT,  -- image / video
+CREATE TABLE bvid_image (
+  bvid TEXT, seq INTEGER, kind TEXT,  -- image / video
   path TEXT, width INTEGER, height INTEGER,
-  PRIMARY KEY (aweme_id, seq)
+  PRIMARY KEY (bvid, seq)
 );
 
 -- 合集
 CREATE TABLE mix (
   mix_id TEXT PRIMARY KEY, author_uid TEXT, name TEXT,
-  local_dir TEXT, cover_path TEXT, aweme_count INTEGER,
+  local_dir TEXT, cover_path TEXT, bvid_count INTEGER,
   create_time INTEGER
 );
 
 -- 评论（本地为空，采集器升级后可写）
 CREATE TABLE comment (
-  cid TEXT PRIMARY KEY, aweme_id TEXT, user_name TEXT, user_avatar TEXT,
+  cid TEXT PRIMARY KEY, bvid TEXT, user_name TEXT, user_avatar TEXT,
   content TEXT, create_time INTEGER, digg_count INTEGER, reply_cid TEXT
 );
 
 -- 本地个人状态（与内容库分离，索引重建不丢）
 CREATE TABLE local_state (
-  aweme_id TEXT PRIMARY KEY,
+  bvid TEXT PRIMARY KEY,
   position_ms INTEGER, played_ms INTEGER,
   finished INTEGER, favorite INTEGER, watchlist INTEGER,
   liked INTEGER, last_play_at INTEGER
@@ -389,7 +392,7 @@ CREATE TABLE local_state (
 CREATE TABLE sync_event (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   provider TEXT, event TEXT,             -- upsert / delete / meta
-  aweme_id TEXT, payload TEXT, created_at INTEGER, applied INTEGER DEFAULT 0
+  bvid TEXT, payload TEXT, created_at INTEGER, applied INTEGER DEFAULT 0
 );
 CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT);  -- schema_version=1
 CREATE TABLE provider (
@@ -398,24 +401,24 @@ CREATE TABLE provider (
 );
 
 -- 搜索
-CREATE VIRTUAL TABLE aweme_fts USING fts5(
-  desc, author_nickname, aweme_id, content='aweme', content_rowid='rowid'
+CREATE VIRTUAL TABLE bvid_fts USING fts5(
+  desc, author_nickname, bvid, content='bvid', content_rowid='rowid'
 );
 ```
 
 ### 7.3 契约示例（Provider → 播放器）
 
-`E:\idy\data\providers\<provider>\batch-0001.jsonl`，每行一条：
+`E:\bilidown\data\providers\<provider>\batch-0001.jsonl`，每行一条：
 
 ```json
 {
-  "contract": "idy.aweme.v1",
+  "contract": "idy.bvid.v1",
   "event": "upsert",
-  "aweme": {
-    "aweme_id": "7695359740888812025",
+  "bvid": {
+    "bvid": "7695359740888812025",
     "desc": "听说你们歌和人对不上？#音乐",
     "create_time": 1764712800,
-    "aweme_type": 0,
+    "bvid_type": 0,
     "author": {"uid": "68807747778", "sec_uid": "MS4wLjAB…", "nickname": "程响Echo", "unique_id": "cx1348"},
     "video": {"duration": 23000, "width": 1080, "height": 1920, "ratio": "1080p"},
     "images": [],
@@ -424,11 +427,11 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
     "share_url": "https://www.douyin.com/video/7695359740888812025",
     "raw": {}
   },
-  "local": {"path": "F:\\抖音工具x64\\作品\\作者作品\\程响Echo\\2026年\\第4季度\\7695359740888812025_….mp4"}
+  "local": {"path": "F:\\B站工具x64\\作品\\作者作品\\程响Echo\\2026年\\第4季度\\7695359740888812025_….mp4"}
 }
 ```
 
-规则：`aweme_id` 幂等 upsert；`event=delete` 仅标记 `missing`；契约版本升级走 `contract` 字段 + `schema_meta`，播放器遇到未知版本只警告不崩溃。
+规则：`bvid` 幂等 upsert；`event=delete` 仅标记 `missing`；契约版本升级走 `contract` 字段 + `schema_meta`，播放器遇到未知版本只警告不崩溃。
 
 ---
 
@@ -445,7 +448,7 @@ Provider 层（播放器内置）
   ├─ collector（未来）：消费契约目录或 HTTP 事件流
   └─ plugin（未来）：providers/*/manifest.json 动态加载
       ▼
-统一内容库（aweme/author/mix/comment）
+统一内容库（bvid/author/mix/comment）
       ▼
 UI（与数据源无关，只读库）
 ```
@@ -456,9 +459,9 @@ UI（与数据源无关，只读库）
 2. `source` 字段贯穿所有内容表：界面可显示“数据来自：本地扫描 / 采集器”。
 3. `sync_event` 事件表：所有入库走同一个 `apply_event()`，采集器接入时复用，不新增写路径。
 4. `raw_json` 保留完整原始载荷，未来新增字段无需改表。
-5. `schema_meta.schema_version` + 迁移脚本目录 `E:\idy\app\migrations`（v1 起就有，保证升级不丢库）。
-6. UI 中所有“抖音官方能力”位置（点赞/评论/音乐/分享）预留 `provider_capability` 判定：有数据则展示真实数字，无数据展示本地语义，避免未来接入时改 UI。
-7. 契约文件目录可配置，默认 `E:\idy\data\providers\inbox`；采集器只需按契约写文件，播放器定时（30s）或手动触发导入。
+5. `schema_meta.schema_version` + 迁移脚本目录 `E:\bilidown\app\migrations`（v1 起就有，保证升级不丢库）。
+6. UI 中所有“B站官方能力”位置（点赞/评论/音乐/分享）预留 `provider_capability` 判定：有数据则展示真实数字，无数据展示本地语义，避免未来接入时改 UI。
+7. 契约文件目录可配置，默认 `E:\bilidown\data\providers\inbox`；采集器只需按契约写文件，播放器定时（30s）或手动触发导入。
 
 ### 8.3 明确不预留
 
@@ -477,14 +480,14 @@ UI（与数据源无关，只读库）
 | 前端 | 原生 HTML/CSS/JS（无框架、无打包器） | 最简；样式表可控到像素；避免构建链 |
 | 后端 | Electron 主进程（Node 22） | 文件扫描、缩略图、SQLite 同进程管理 |
 | 数据库 | better-sqlite3（同步、WAL） | 74k 行规模足够，无需服务 |
-| 媒体 | 系统 ffmpeg 副本 `E:\idy\tools\ffmpeg.exe` | 只做抽帧/探测，不转码（P2 除外） |
+| 媒体 | 系统 ffmpeg 副本 `E:\bilidown\tools\ffmpeg.exe` | 只做抽帧/探测，不转码（P2 除外） |
 | 打包 | electron-builder → NSIS | 生成安装器；可自定义安装目录 |
 | 图标/字体 | 本地自绘 SVG + 系统字体 | 不夹带官方素材 |
 
 ### 9.2 进程与目录
 
 ```
-E:\idy\
+E:\bilidown\
 ├─ PRD.md
 ├─ src\
 │  ├─ main\            # 主进程：窗口、IPC、indexer、thumbs、db、provider
@@ -500,12 +503,12 @@ E:\idy\
 └─ exports\
 ```
 
-安装后运行目录：程序 `E:\idy\IDY\`（可在安装时改），数据固定 `E:\idy\data`（可在设置中改，默认不写 C 盘用户目录）。
+安装后运行目录：程序 `E:\bilidown\BIDY\`（可在安装时改），数据固定 `E:\bilidown\data`（可在设置中改，默认不写 C 盘用户目录）。
 
 ### 9.3 播放实现
 
-- 自定义协议 `idy-media://<aweme_id>` 由主进程响应，支持 `Range`（1 MB 分块），前端 `<video>` 直接 seek。
-- 图集按 `aweme_image` 顺序渲染；内嵌视频单独 `<video>` 播放，播完自动翻页。
+- 自定义协议 `idy-media://<bvid>` 由主进程响应，支持 `Range`（1 MB 分块），前端 `<video>` 直接 seek。
+- 图集按 `bvid_image` 顺序渲染；内嵌视频单独 `<video>` 播放，播完自动翻页。
 - 悬停预览：独立轻量 `<video muted loop>` 实例池（最多 2 个），800ms 后加载；离开即销毁，避免内存泄漏。
 - 播放失败（编码/文件缺失）：Toast“该文件无法播放”并自动切下一条；连续 3 条失败停止连播并提示。
 
@@ -518,11 +521,11 @@ E:\idy\
 
 ### 9.5 缩略图
 
-`ffmpeg -ss 1 -i "<path>" -frames:v 1 -vf "scale=320:-2" -q:v 5 "<hash>.jpg"`，失败重试第 0 帧；并发 4；缓存 2GB LRU；缩略图文件按 `aweme_id 前2位/后2位` 分目录，避免单目录 5 万文件。
+`ffmpeg -ss 1 -i "<path>" -frames:v 1 -vf "scale=320:-2" -q:v 5 "<hash>.jpg"`，失败重试第 0 帧；并发 4；缓存 2GB LRU；缩略图文件按 `bvid 前2位/后2位` 分目录，避免单目录 5 万文件。
 
 ### 9.6 安装与升级
 
-- NSIS：安装目录选择、开始菜单、桌面快捷方式、卸载程序；卸载默认保留 `E:\idy\data`。
+- NSIS：安装目录选择、开始菜单、桌面快捷方式、卸载程序；卸载默认保留 `E:\bilidown\data`。
 - 不做自动更新（离线场景）；版本升级覆盖安装，启动执行迁移。
 - 未签名安装包会触发 SmartScreen 提示，README 说明；如需签名可后续加自签证书。
 
@@ -583,21 +586,21 @@ E:\idy\
 - [ ] 首索引统计与 §3.2 完全一致（作者 102、作品 55,681、总体积一致）。
 - [ ] 随机 30 条作品（覆盖三种命名、图集、合集、261 字符路径）全部可播。
 - [ ] 首页瀑布流滚动 5 分钟无卡顿、无内存持续增长（DevTools 采样）。
-- [ ] 视频详情页 UI 与抖音 PC 截图比对通过（6 组，逐项列出差异）。
+- [ ] 视频详情页 UI 与B站 PC 截图比对通过（6 组，逐项列出差异）。
 - [ ] 上下切换 50 条不丢帧、不黑屏；连播 30 条不中断。
 - [ ] 退出重进：进度/收藏/待看/窗口状态全部恢复。
 - [ ] 搜索 10 条抽样全部命中。
 - [ ] 运行前后素材目录文件数与 mtime 零变化。
 - [ ] 契约导入 10 条样例数据成功，`source=collector` 正确显示，删除事件只标 missing。
-- [ ] 卸载后 `E:\idy\data` 仍在，重装可继续使用原库。
+- [ ] 卸载后 `E:\bilidown\data` 仍在，重装可继续使用原库。
 
 ---
 
 ## 14. 风险与待确认
 
-1. **UI 基准版本**：已锁定抖音 PC 最新版（v8.x）；官方后续改版时按新版截图更新 §5。
-2. **点赞/评论/音乐数据**：已确认**允许补**。实现为 P1“一次性导入”：读取采集工具目录下的 `作品列表*.xlsx`（字段：作品ID、点赞数、评论数、收藏数、分享数），按 `aweme_id` 合并进 `aweme` 表；导入记录写 `provider`，可重复导入幂等。原型阶段该数字为演示用模拟值，导入后显示真实值。
-3. **安装目录**：默认 `E:\idy\IDY`，允许安装时修改；运行数据默认 `E:\idy\data`。
+1. **UI 基准版本**：已锁定B站 PC 最新版（v8.x）；官方后续改版时按新版截图更新 §5。
+2. **点赞/评论/音乐数据**：已确认**允许补**。实现为 P1“一次性导入”：读取采集工具目录下的 `作品列表*.xlsx`（字段：作品ID、点赞数、评论数、收藏数、分享数），按 `bvid` 合并进 `bvid` 表；导入记录写 `provider`，可重复导入幂等。原型阶段该数字为演示用模拟值，导入后显示真实值。
+3. **安装目录**：默认 `E:\bilidown\BIDY`，允许安装时修改；运行数据默认 `E:\bilidown\data`。
 4. **品牌素材**：Logo/图标由本地自绘以规避版权；若你有官方视觉资源可提供，我再替换。
 5. **采集器接口形态**：契约文件（离线、最稳）还是本机 HTTP 推送（实时）？默认两者都支持，先做文件。
 6. **图集内视频**是否默认自动连播（现在是播完自动翻页）。
@@ -605,7 +608,7 @@ E:\idy\
 
 ## 15. 网页原型（已交付 v0.2.1）
 
-位置：`E:\idy\prototype`
+位置：`E:\bilidown\prototype`
 
 | 文件 | 说明 |
 |---|---|
@@ -620,7 +623,7 @@ E:\idy\
 
 已实现的原型交互：瀑布流、悬停预览、点击进详情、播放/暂停与进度、点赞态、作者页 Tab 切换、搜索高亮、观看历史。原型用于确认布局与交互，不做真实索引与数据库。
 
-验收：原型六页与 PRD §5 布局一致；抖音 PC 最新版截图对比由开发阶段执行（M5）。
+验收：原型六页与 PRD §5 布局一致；B站 PC 最新版截图对比由开发阶段执行（M5）。
 
 ---
 

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { Library } = require('../src/main/library');
 const { Config } = require('../src/main/config');
 
-const DATA_DIR = process.env.IDY_DATA_DIR || path.join(__dirname, '..', 'data');
+const DATA_DIR = process.env.BIDY_DATA_DIR || path.join(__dirname, '..', 'data');
 const mode = process.argv.includes('--full') ? 'full' : 'incremental';
 
 (async () => {
@@ -15,7 +15,7 @@ const mode = process.argv.includes('--full') ? 'full' : 'incremental';
   const lib = new Library(DATA_DIR, { sourceRoot: cfg.get('sourceRoot', '') });
   if (!lib.sourceRoot || !fs.existsSync(lib.sourceRoot)) {
     console.error('素材根目录不存在：' + (lib.sourceRoot || '未设置'));
-    console.error('请先在软件设置页选择素材目录，或设置环境变量 IDY_SOURCE_ROOT。');
+    console.error('请先在软件设置页选择素材目录，或设置环境变量 BIDY_SOURCE_ROOT。');
     lib.close();
     process.exitCode = 1;
     return;

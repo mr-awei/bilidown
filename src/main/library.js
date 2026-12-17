@@ -118,7 +118,7 @@ class Library {
     this.thumbQueueLow = [];
     this.thumbRunning = 0;
     this.thumbWaiters = new Map();
-    this.thumbDyTried = new Set();   // 本次进程里试过抖音封面的作品，避免反复走网络
+    this.thumbDyTried = new Set();   // 本次进程里试过B站封面的作品，避免反复走网络
     this.thumbFailed = new Map();    // 抽帧失败的作品 → 失败时间，短时间内不再重试
     this.feeds = new Map();
     this.scanProgress = null;
@@ -231,7 +231,7 @@ class Library {
         collection_id TEXT NOT NULL, work_id TEXT NOT NULL, added_at INTEGER,
         PRIMARY KEY(collection_id, work_id)
       );
-      -- 作者身份变更审计：SEC_UID / 抖音号 / 昵称的每次写入留痕，出事可回溯
+      -- 作者身份变更审计：MID / B站号 / 昵称的每次写入留痕，出事可回溯
       CREATE TABLE IF NOT EXISTS author_audit(
         id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, author_id TEXT, author_name TEXT,
         action TEXT, field TEXT, old_value TEXT, new_value TEXT, source TEXT, result TEXT, detail TEXT
@@ -567,15 +567,15 @@ class Library {
     const rwIds = new Set(works.map((w) => w.id));
     // 重扫会清表，订阅状态要保住；顺手算出本次新增量给订阅作者
     const subs = new Map(db.prepare('SELECT id,subscribed,dy_new_count FROM author WHERE subscribed=1').all().map((a) => [a.id, a]));
-    // 重扫会 DELETE author，抖音侧补来的头像缓存 / SEC_UID / 同步时间必须原样带回去，否则每扫一次就丢一次
+    // 重扫会 DELETE author，B站侧补来的头像缓存 / MID / 同步时间必须原样带回去，否则每扫一次就丢一次
     const oldAuthors = new Map(db.prepare('SELECT * FROM author').all().map((a) => [a.id, a]));
     const prevScan = Date.parse(this.meta('last_scan') || '') || 0;
     const newBy = new Map();
     if (prevScan) for (const w of works) if ((w.created_at || 0) > prevScan) newBy.set(w.author_id, (newBy.get(w.author_id) || 0) + 1);
-    // 抖音置顶与作者手动置顶同样不能被重扫清掉
+    // B站置顶与作者手动置顶同样不能被重扫清掉
     const tops = db.prepare("SELECT douyin_id FROM work WHERE dy_top=1 AND douyin_id<>''").all().map((r) => r.douyin_id);
     const pins = db.prepare('SELECT id,pin_at FROM work WHERE pin_at>0').all();
-    // 抖音真实发布时间/置顶一样要跨重扫保留
+    // B站真实发布时间/置顶一样要跨重扫保留
     const dates = db.prepare('SELECT id,dy_create_time FROM work WHERE dy_create_time>0').all();
     // 已进回收站的作品重扫不复活：文件还在，但用户已经删过
     const trashed = new Set(db.prepare("SELECT id FROM work WHERE status='trash'").all().map((r) => r.id));
@@ -648,7 +648,7 @@ class Library {
             old: `${o.sec_uid || ''}|${o.douyin_id || ''}|${o.uid || ''}`,
             next: `${nextSec}|${nextDouyinId}|${nextUid}`,
             source: 'author-info-txt',
-            detail: '扫描作者信息.txt 校正身份，并清空上一绑定的抖音资料缓存；本地作品不删除。',
+            detail: '扫描作者信息.txt 校正身份，并清空上一绑定的B站资料缓存；本地作品不删除。',
           });
         }
         await tick();
@@ -1207,7 +1207,7 @@ class Library {
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
       try { return fs.statSync(dest).size; } catch { return 0; }
     };
-    // 设置文件时间为作品发布时间（资源管理器里按时间排序 = 抖音发布时间）
+    // 设置文件时间为作品发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
       if (!opts.setFileTime || !item.createTime) return;
       try { const d = new Date(item.createTime); await fsp.utimes(file, d, d); } catch { }
@@ -1755,7 +1755,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       if (row.cover_path !== out) this.setCover(workId, out, row.cover_from || 'auto');
       return out;
     }
-    // 2) 只有已知抖音封面地址（同步过的作品）才走网络，且每个作品最多试一次；
+    // 2) 只有已知B站封面地址（同步过的作品）才走网络，且每个作品最多试一次；
     //    详情接口不再挡在列表渲染路径上，否则 60 张卡片会排队卡十几秒到几分钟
     if (row.dy_cover_url && !this.thumbDyTried.has(workId)) {
       this.thumbDyTried.add(workId);
@@ -1782,7 +1782,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     try { this.db.prepare('UPDATE work SET cover_path=?,cover_from=? WHERE id=?').run(file, from || 'auto', workId); } catch { }
   }
 
-  // 单条作品详情补数据（封面/文案/互动数/SEC_UID），结果落库
+  // 单条作品详情补数据（封面/文案/互动数/MID），结果落库
   async fetchDetail(awemeId) {
     try {
       const dy = require('./bilibili').default;
@@ -1792,7 +1792,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         dy_likes=?, dy_comments=?, dy_collects=?, dy_shares=?, dy_plays=?, dy_cover_url=?, dy_duration_ms=?, dy_synced_at=?
         WHERE douyin_id=?`)
         .run(d.desc, d.desc, d.likes, d.comments, d.collects, d.shares, d.plays, d.coverUrl || '', d.durationMs || 0, Date.now(), awemeId);
-      // 详情接口只回写作品字段，不再改作者身份：按作品反查 author 可能因重复作品/错位数据把作者 SEC_UID 改错
+      // 详情接口只回写作品字段，不再改作者身份：按作品反查 author 可能因重复作品/错位数据把作者 MID 改错
       try {
         const { BrowserWindow } = require('electron');
         for (const w of BrowserWindow.getAllWindows()) {
@@ -1819,7 +1819,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     } catch { return false; }
   }
 
-  // 没写进库的图集，抖音 id 就在文件夹名里（"图集<awemeId>"）
+  // 没写进库的图集，B站 id 就在文件夹名里（"图集<awemeId>"）
   dyIdOf(row) {
     if (row.douyin_id) return row.douyin_id;
     const m = String(path.basename(path.dirname(row.abs_path))).match(/\d{15,}/);
@@ -1947,7 +1947,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return null;
   }
 
-  // 批量补头像：有头像地址直接下，没有就按 SEC_UID 拉资料，不因缺 SEC_UID 被整体跳过
+  // 批量补头像：有头像地址直接下，没有就按 MID 拉资料，不因缺 MID 被整体跳过
   async fillAvatars({ onProgress = () => { }, shouldStop = () => false } = {}) {
     const miss = this.db.prepare('SELECT id,name,avatar_path FROM author').all()
       .filter((r) => !r.avatar_path || !fs.existsSync(r.avatar_path));
@@ -1991,7 +1991,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     }
   }
 
-  // 老库回填作者资料（作者信息.txt 里的 SEC_UID / 头像地址 / 抖音作品数）
+  // 老库回填作者资料（作者信息.txt 里的 MID / 头像地址 / B站作品数）
   async backfillAuthors() {
     const rows = this.db.prepare("SELECT id,dir_rel,sec_uid,avatar_url,avatar_path FROM author WHERE sec_uid IS NULL OR sec_uid='' OR avatar_url IS NULL OR avatar_path IS NULL").all();
     let n = 0;
@@ -2014,7 +2014,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return this.db.prepare('SELECT id,name,sec_uid FROM author ORDER BY last_at DESC').all();
   }
 
-  // 拉一位作者的抖音资料 + 最近若干页作品，并回填到本地同名作品上
+  // 拉一位作者的B站资料 + 最近若干页作品，并回填到本地同名作品上
   async syncAuthor(authorId, dy, pages = 2) {
     const a = this.db.prepare('SELECT id,name,alias,sec_uid,dy_nickname,douyin_id,uid,avatar_url FROM author WHERE id=?').get(authorId);
     if (!a) return { skipped: 'no-author' };
@@ -2023,9 +2023,9 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (!sec) {
       // 缺 SEC 时不按本地作品详情自动绑定：本地目录可能已有历史串号作品，风控详情也可能返回空/异常。
       // 统一由 作者信息.txt、Excel 导入或用户显式粘贴主页链接建立可信绑定。
-      return { skipped: 'missing-sec', error: '缺少可信 SEC_UID，未自动按作品详情改绑；请用作者主页链接或作者信息.txt 校正。' };
+      return { skipped: 'missing-sec', error: '缺少可信 MID，未自动按作品详情改绑；请用作者主页链接或作者信息.txt 校正。' };
     }
-    // 同步前先核验绑定，SEC_UID 挂错账号时宁可不改资料
+    // 同步前先核验绑定，MID 挂错账号时宁可不改资料
     const chk = await this.verifyAuthorIdentity({ ...a, sec_uid: sec }, dy);
     if (!chk.ok) return { skipped: 'identity-mismatch', error: chk.reason };
     if (chk.secUid) sec = chk.secUid;
@@ -2078,7 +2078,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         unmatched.push({ sec: sec.slice(0, 20) + '…', nick: msg });
         continue;
       }
-      const r = this.setAuthorSec(a.id, sec, { source: 'bulk-sec', detail: `抖音昵称「${n}」` });
+      const r = this.setAuthorSec(a.id, sec, { source: 'bulk-sec', detail: `B站昵称「${n}」` });
       if (!r.ok) { unmatched.push({ sec: sec.slice(0, 20) + '…', nick: r.error }); continue; }
       this.applyAuthorProfile(a.id, p, 'bulk-sec');
       matched.push(a.name);
@@ -2109,7 +2109,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       this.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: sec, source: 'manual-sync', result: 'rejected', detail: msg });
       return { ok: false, error: msg };
     }
-    const r = this.setAuthorSec(a.id, sec, { source: 'manual-sync', detail: `抖音昵称「${p.nickname}」` });
+    const r = this.setAuthorSec(a.id, sec, { source: 'manual-sync', detail: `B站昵称「${p.nickname}」` });
     if (!r.ok) return r;
     this.applyAuthorProfile(a.id, p, 'manual-sync');
     await this.ensureAvatar(a.id).catch(() => null);
@@ -2138,7 +2138,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       if (!sec) {
         // 后台置顶任务不做作品反查/昵称搜索改绑：风控空响应和同名账号都可能给出错误 SEC。
         // 缺绑定时只报告，由作者页粘贴本人主页链接或扫描权威 作者信息.txt 后再执行。
-        reason = '缺少可信 SEC_UID，未自动反查/搜索绑定；请在作者页粘贴主页链接';
+        reason = '缺少可信 MID，未自动反查/搜索绑定；请在作者页粘贴主页链接';
       }
       let items = null;
       if (sec) {
@@ -2240,7 +2240,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       onProgress({ done, total: authors.length, ok, failed, tops, name: a.name, reason });
       await sleep(delay);
     }
-    // 收尾：顺手补缺的头像（有头像地址或 SEC_UID 就能取）
+    // 收尾：顺手补缺的头像（有头像地址或 MID 就能取）
     try {
       const av = await this.fillAvatars({
         onProgress: (p) => onProgress({ done, total: authors.length, ok, failed, tops, name: p.name, reason: '补头像' }),
@@ -2371,7 +2371,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return out;
   }
 
-  // 重新获取所有视频封面：删掉旧缓存和失败记忆，强制走「抖音封面 / 本地抽帧」重新生成一遍
+  // 重新获取所有视频封面：删掉旧缓存和失败记忆，强制走「B站封面 / 本地抽帧」重新生成一遍
   async rebuildThumbs(onProgress = () => { }, shouldStop = () => false) {
     const rows = this.db.prepare("SELECT id FROM work WHERE kind='video' AND status='ok' ORDER BY id").all();
     let done = 0, generated = 0;
@@ -2398,7 +2398,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   async refreshWorkFromDouyin(workId, dy) {
     const row = this.db.prepare(`SELECT w.*, a.sec_uid FROM work w LEFT JOIN author a ON a.id=w.author_id WHERE w.id=?`).get(workId);
     if (!row) return { ok: false, reason: '作品不存在' };
-    if (!row.douyin_id) return { ok: false, reason: '该作品没有抖音 ID，无法刷新' };
+    if (!row.douyin_id) return { ok: false, reason: '该作品没有B站 ID，无法刷新' };
     let item = await dy.detail(row.douyin_id).catch(() => null);
     if (!item) {
       let sec = row.sec_uid || '';
@@ -2415,7 +2415,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         }
       }
     }
-    if (!item) return { ok: false, reason: '抖音未返回该作品（可能已删除或设为私密）' };
+    if (!item) return { ok: false, reason: 'B站未返回该作品（可能已删除或设为私密）' };
     this.db.prepare(`UPDATE work SET dy_desc=?, dy_likes=?, dy_comments=?, dy_collects=?, dy_shares=?, dy_plays=?,
       dy_cover_url=?, dy_duration_ms=?, dy_synced_at=?,
       dy_create_time=CASE WHEN ?>0 THEN ? ELSE dy_create_time END WHERE id=?`)
@@ -2459,11 +2459,11 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     const out = [];
     for (const a of authors) {
       const issues = [];
-      if (!a.sec_uid) issues.push('缺 SEC_UID');
+      if (!a.sec_uid) issues.push('缺 MID');
       else if (!/^\d{5,12}$/.test(a.sec_uid)) issues.push('MID 异常');
-      if (a.sec_uid && (secCnt.get(a.sec_uid) || 0) > 1) issues.push('SEC_UID 与其他作者重复');
+      if (a.sec_uid && (secCnt.get(a.sec_uid) || 0) > 1) issues.push('MID 与其他作者重复');
       const d = String(a.douyin_id || '').trim();
-      if (d && d !== '0' && (douCnt.get(d) || 0) > 1) issues.push('抖音号与其他作者重复');
+      if (d && d !== '0' && (douCnt.get(d) || 0) > 1) issues.push('B站号与其他作者重复');
       if (!a.avatar_path || !fs.existsSync(a.avatar_path)) issues.push('缺头像');
       if (!a.pin_synced_at) issues.push('置顶未同步');
       if (issues.length) out.push({ id: a.id, name: a.name, dyName: a.dy_nickname || '', secUid: a.sec_uid || '', issues });
@@ -2481,7 +2481,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     } catch { }
   }
 
-  // 唯一写 SEC_UID 的入口：格式校验 + 禁止重复绑定 + 身份资料先清空（等核验后回填）+ 审计留痕
+  // 唯一写 MID 的入口：格式校验 + 禁止重复绑定 + 身份资料先清空（等核验后回填）+ 审计留痕
   setAuthorSec(authorId, sec, opt = {}) {
     const s = String(sec || '').trim();
     if (!/^\d{5,12}$/.test(s)) return { ok: false, error: 'MID 格式不正确（应为纯数字，空间主页 space.bilibili.com/数字）' };
@@ -2489,8 +2489,8 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (!a) return { ok: false, error: '作者不存在' };
     const dup = this.db.prepare('SELECT id,name FROM author WHERE sec_uid=? AND id<>? LIMIT 1').get(s, a.id);
     if (dup) {
-      this.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: s, source: opt.source || 'manual', result: 'rejected', detail: `该 SEC_UID 已被「${dup.name}」占用` });
-      return { ok: false, error: `该 SEC_UID 已绑定给作者「${dup.name}」，拒绝重复绑定` };
+      this.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: s, source: opt.source || 'manual', result: 'rejected', detail: `该 MID 已被「${dup.name}」占用` });
+      return { ok: false, error: `该 MID 已绑定给作者「${dup.name}」，拒绝重复绑定` };
     }
     const changed = (a.sec_uid || '') !== s;
     if (changed) {
@@ -2512,7 +2512,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return { ok: true };
   }
 
-  // 写抖音资料前强制校验：资料必须完整且 secUid 属于当前作者绑定；身份字段变化写审计
+  // 写B站资料前强制校验：资料必须完整且 secUid 属于当前作者绑定；身份字段变化写审计
   applyAuthorProfile(authorId, prof, source = 'profile') {
     const nick = String((prof && prof.nickname) || '').trim();
     if (!nick) return { ok: false, error: '资料为空（昵称为空），拒绝写入' };
@@ -2520,7 +2520,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (!a) return { ok: false, error: '作者不存在' };
     if (prof.secUid && a.sec_uid && String(prof.secUid) !== String(a.sec_uid)) {
       this.auditAuthor(a.id, 'reject-profile', { field: 'sec_uid', old: a.sec_uid, next: prof.secUid, source, result: 'rejected', detail: `资料指向「${nick}」，与当前绑定不一致` });
-      return { ok: false, error: `资料指向「${nick}」与当前 SEC_UID 不一致，拒绝写入` };
+      return { ok: false, error: `资料指向「${nick}」与当前 MID 不一致，拒绝写入` };
     }
     const profileUid = String(prof.uid || '').trim();
     if (a.uid && profileUid && String(a.uid) !== profileUid) {
@@ -2546,8 +2546,8 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   }
 
   // 采集/同步前的身份核验。
-  // 权威顺序：本地 作者信息.txt 的 UID/SEC_UID → 数据库已绑定 UID/SEC_UID → 接口实时资料。
-  // 昵称、抖音号、头像、签名和统计都可变，只用于展示；UID 冲突或 SEC 冲突一律停止。
+  // 权威顺序：本地 作者信息.txt 的 UID/MID → 数据库已绑定 UID/MID → 接口实时资料。
+  // 昵称、B站号、头像、签名和统计都可变，只用于展示；UID 冲突或 SEC 冲突一律停止。
   async reconcileIdentityFromInfoFile(authorId) {
     const a = this.db.prepare('SELECT id,name,dir_rel,sec_uid,uid,douyin_id FROM author WHERE id=?').get(authorId);
     if (!a || !a.dir_rel) return { changed: false, secUid: a && a.sec_uid, uid: a && a.uid };
@@ -2575,7 +2575,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (secChanged) {
       const bound = this.setAuthorSec(a.id, fileSec, {
         source: 'author-info-txt',
-        detail: '采集前按本地 作者信息.txt 的 SEC_UID 校正',
+        detail: '采集前按本地 作者信息.txt 的 MID 校正',
       });
       if (!bound.ok) return { changed: false, error: bound.error, secUid: a.sec_uid, uid: a.uid };
     }
@@ -2595,7 +2595,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       old: `${a.sec_uid || ''}|${a.douyin_id || ''}|${a.uid || ''}`,
       next: `${nextSec || ''}|${fileDouyinId || a.douyin_id || ''}|${nextUid || ''}`,
       source: 'author-info-txt',
-      detail: '采集前按本地 作者信息.txt 校正 UID/SEC_UID，并清空旧实时资料缓存；本地作品不删除。',
+      detail: '采集前按本地 作者信息.txt 校正 UID/MID，并清空旧实时资料缓存；本地作品不删除。',
     });
     return { changed: true, secUid: nextSec, uid: nextUid };
   }
@@ -2633,8 +2633,8 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
 
     if (secConflict || uidConflict) {
       const reason = secConflict
-        ? `SEC_UID 硬冲突：本地/作者信息.txt 为「${String(row.sec_uid).slice(0, 24)}…」，接口当前为「${profileSec.slice(0, 24)}…」（${prof.nickname || '未知'}）。已停止采集；请核对作者信息.txt 或使用正确主页链接手动绑定。`
-        : `UID 硬冲突：本地/作者信息.txt 为「${storedUid}」，接口当前为「${profileUid}」（${prof.nickname || '未知'}）。昵称或抖音号相似也不能视为同一账号，已停止下载；请核对后手动绑定。`;
+        ? `MID 硬冲突：本地/作者信息.txt 为「${String(row.sec_uid).slice(0, 24)}…」，接口当前为「${profileSec.slice(0, 24)}…」（${prof.nickname || '未知'}）。已停止采集；请核对作者信息.txt 或使用正确主页链接手动绑定。`
+        : `UID 硬冲突：本地/作者信息.txt 为「${storedUid}」，接口当前为「${profileUid}」（${prof.nickname || '未知'}）。昵称或B站号相似也不能视为同一账号，已停止下载；请核对后手动绑定。`;
       this.auditAuthor(row.id, 'identity-mismatch', {
         field: secConflict ? 'sec_uid' : 'uid',
         old: secConflict ? row.sec_uid : storedUid,
@@ -3233,7 +3233,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         emptyAlbum ? `${emptyAlbum} 个图集体积被记成 0，建议重算图集体积` : '',
         orphanImages ? `${orphanImages} 条图集图片记录没有对应作品，建议清理` : '',
         noThumb ? `${noThumb} 条视频还没有封面，可运行缩略图预热` : '',
-        noSec ? `${noSec} 位作者缺 SEC_UID，抖音数据无法同步` : '',
+        noSec ? `${noSec} 位作者缺 MID，B站数据无法同步` : '',
         cache.total > 2 * 1024 * 1024 * 1024 ? '缓存已超过 2GB，建议清理' : '',
         walSize > 64 * 1024 * 1024 ? 'WAL 文件较大，建议执行数据库维护' : '',
         this.meta('needs_rescan') === '1' ? '上次扫描中途中断，库可能不完整，建议立即全量重建索引' : '',
@@ -3292,7 +3292,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return { before, after, saved: Math.max(0, before - after) };
   }
 
-  // 播放结束后的「下一条」：先同作者其他作品，再补抖音相关推荐
+  // 播放结束后的「下一条」：先同作者其他作品，再补B站相关推荐
   async playerSuggest(workId, limit = 12) {
     const row = this.db.prepare('SELECT * FROM work WHERE id=?').get(workId);
     if (!row) return [];

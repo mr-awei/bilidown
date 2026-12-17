@@ -45,14 +45,14 @@ function New-RoundedIconPng {
     $emSize = $Size * 0.36
     $font = New-Object System.Drawing.Font($family, $emSize, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
     try {
-      $measured = $g.MeasureString('IDY', $font, $Size * 2, $format)
+      $measured = $g.MeasureString('BIDY', $font, $Size * 2, $format)
       if ($measured.Width -gt 0) {
         $emSize = $emSize * ($Size * 0.76) / $measured.Width
         $font.Dispose()
         $font = New-Object System.Drawing.Font($family, $emSize, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
       }
       $rect = [System.Drawing.RectangleF]::new(0, [single](-$Size * 0.025), [single]$Size, [single]$Size)
-      $g.DrawString('IDY', $font, [System.Drawing.Brushes]::White, $rect, $format)
+      $g.DrawString('BIDY', $font, [System.Drawing.Brushes]::White, $rect, $format)
     } finally {
       $font.Dispose()
       $format.Dispose()

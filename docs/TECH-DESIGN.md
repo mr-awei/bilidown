@@ -1,8 +1,11 @@
-# IDY 技术设计文档（TECH-DESIGN v1.1）
+# BIDY 技术设计文档（TECH-DESIGN v1.1）
 
-> 目标：把 IDY 做成「桌面版抖音 1:1 复刻 UI + 本地作者素材库播放器」，并在 **百万级视频 / 百 TB 级素材 / 几十 GB 单文件** 三个量级上做到不卡、不串、不崩。
-> 基线：PRD v4.0（`E:\idy\PRD.md`）、prototype-v2（`E:\idy\prototype-v2`）。
-> 范围：只读素材目录 `F:\抖音工具x64\作品\作者作品`，所有产物只写 `E:\idy` 与安装后的用户数据目录，不往素材目录写任何文件。
+> 文档说明：本文档由 IDY（抖音版）移植而来，平台相关表述已按哔哩哔哩版替换（IDY→BIDY、抖音号→B站号、SEC_UID→MID、aweme→bvid）；未展开的通用架构与交互设计仍然适用，B 站接口口径以 README 为准。
+
+
+> 目标：把 BIDY 做成「桌面版B站 1:1 复刻 UI + 本地作者素材库播放器」，并在 **百万级视频 / 百 TB 级素材 / 几十 GB 单文件** 三个量级上做到不卡、不串、不崩。
+> 基线：PRD v4.0（`E:\bilidown\PRD.md`）、prototype-v2（`E:\bilidown\prototype-v2`）。
+> 范围：只读素材目录 `F:\B站工具x64\作品\作者作品`，所有产物只写 `E:\bilidown` 与安装后的用户数据目录，不往素材目录写任何文件。
 > 本文只解决「怎么做到」，不重复 PRD 的功能清单；功能编号（F-xxx）与验收编号（AC-xxx）直接引用 PRD v4.0。
 
 ---
@@ -14,14 +17,14 @@
 | 版本 | 1.1（2026-12-04） |
 | 状态 | 待评审，评审通过后作为开发基线 |
 | 变更 | 1.1 新增账号与个人数据预留（5.8 / 9.5 / 10.4），令牌边界与双账号隔离 |
-| 作者 | IDY 技术组 |
+| 作者 | BIDY 技术组 |
 | 关联文档 | `PRD.md` v4.0、`docs/PRD-v3.0.md`、`prototype-v2/README.md` |
 | 适用端 | Windows 10 1809+ / Windows 11，x64，本地 NTFS 磁盘为主 |
 | 非目标 | 直播、放映厅、短剧、热点、游戏、云同步、多端账号体系 |
 
 ### 0.1 术语
 
-- **源（Source）**：一个被用户添加的素材根目录，例如 `F:\抖音工具x64\作品\作者作品`。每个源有独立 UUID 与独立数据库文件。
+- **源（Source）**：一个被用户添加的素材根目录，例如 `F:\B站工具x64\作品\作者作品`。每个源有独立 UUID 与独立数据库文件。
 - **作品（Work）**：一条视频、一个图集或一个合集条目，对应磁盘上的一个文件或一组文件。
 - **L0/L1/L2 索引**：路径级索引 / 媒体元数据索引 / 关键帧与缩略图索引，见第 6 章。
 - **首帧时间（TTFF）**：从用户点击播放到画面出现第一帧的耗时。
@@ -46,7 +49,7 @@
 
 ## 1. 结论先行
 
-1. **桌面壳选 Electron，不选 Tauri。** 理由不是体积，而是两件硬需求：① 1:1 复刻抖音 Web 版 UI，需要与设计稿完全一致的 Chromium 渲染；② 视频帧要作为纹理合成进网页层，才能让弹幕式互动栏、评论抽屉、缩放、小窗全部盖在画面上。Tauri 的 WebView2 在「原生纹理 → DOM 合成」这条链上没有成熟方案，Electron 有 `sharedTexture` 通道。代价是安装包 150~250 MB、空载内存 200~300 MB，对媒体播放器可接受。
+1. **桌面壳选 Electron，不选 Tauri。** 理由不是体积，而是两件硬需求：① 1:1 复刻B站 Web 版 UI，需要与设计稿完全一致的 Chromium 渲染；② 视频帧要作为纹理合成进网页层，才能让弹幕式互动栏、评论抽屉、缩放、小窗全部盖在画面上。Tauri 的 WebView2 在「原生纹理 → DOM 合成」这条链上没有成熟方案，Electron 有 `sharedTexture` 通道。代价是安装包 150~250 MB、空载内存 200~300 MB，对媒体播放器可接受。
 2. **播放内核用 libmpv，不走 `<video>`。** `<video>` 对 MKV/HEVC/TrueHD/HDR/蓝光基本无解；libmpv 是 mpv 的库形态，硬解、HDR 直通、音频直通、精确 seek、字幕全部现成。渲染用 **libmpv render API + D3D11 共享纹理**，而不是把 mpv 塞成子窗口；官方明确推荐 render API，窗口嵌入在 GUI 工具链下问题多。
 3. **元数据与搜索用 SQLite + FTS5 trigram，一源一库。** 100 万行对 SQLite 是小数据；trigram 让「任意子串」走索引，而不是 `LIKE '%x%'` 全表扫。分库是「不串库」的物理保证，不是靠 SQL 写得好。
 4. **重活全部离开 UI 线程。** 扫描、ffprobe、缩略图、FTS 写入放在独立 Rust sidecar；mpv 放在独立 utility process；渲染进程只做布局与绘制。任何同步文件 IO、任何 `COUNT(*)`、任何一次性 1 万条 IPC 都是禁止项。
@@ -68,7 +71,7 @@
 | 小窗播放 | 独立置顶窗口 + 同一 mpv 实例转移 | 双窗口争用 GPU |
 | 设置/数据源/安装目录 | 全局 `app.db` + 源注册表 + NSIS 安装器 | 路径迁移、权限 |
 | 采集器升级预留 | `ingest` 协议 + `source` 抽象 + 事件总线 | 采集器直接写库导致 schema 耦合 |
-| 抖音登录 / 个人数据（预留） | `AccountProvider` + `profile.db` + 主进程会话保管 | 平台接口变化、账号风控、合规 |
+| B站登录 / 个人数据（预留） | `AccountProvider` + `profile.db` + 主进程会话保管 | 平台接口变化、账号风控、合规 |
 
 ---
 
@@ -140,11 +143,11 @@
 
 ### 4.2 借鉴清单（按借鉴点，不按名气）
 
-| 项目 | 借鉴什么 | IDY 怎么落地 |
+| 项目 | 借鉴什么 | BIDY 怎么落地 |
 |---|---|---|
 | **Everything (voidtools)** | 直接读 NTFS MFT 建轻量索引；USN Change Journal 做增量；搜索编译成字节码执行 | 首扫用 `FindFirstFileExW` 并行枚举（不直接解析 MFT，避免驱动风险）；增量用 USN；查询用 SQLite 预编译语句 |
 | **mpv / mpv.net** | libmpv 作为可嵌入内核；属性/命令/事件三件套；`--hr-seek` 的精确 seek 成本模型 | Media Host 封装 libmpv，统一 `command/property/event` |
-| **mpvQt / Jellyfin Desktop / Plex Media Player** | Qt 前端 + libmpv 渲染层叠加；媒体中心的信息架构 | 证明「Web UI + 原生播放层」可行；IDY 把 Qt 换成 Electron |
+| **mpvQt / Jellyfin Desktop / Plex Media Player** | Qt 前端 + libmpv 渲染层叠加；媒体中心的信息架构 | 证明「Web UI + 原生播放层」可行；BIDY 把 Qt 换成 Electron |
 | **electron-libmpv** | libmpv render context + 零拷贝 GPU 共享纹理进 Electron；软件渲染回退 | 直接按此路线做 `idy-mpv` 原生插件；Windows 用 ANGLE/D3D11 共享 NT handle |
 | **SQLite FTS5** | trigram 分词支持任意子串；可加速 `LIKE '%x%'`/`GLOB` | 标题/作者/标签/文件名建 trigram 索引；<3 字符走前缀索引 |
 | **TanStack Virtual** | 只渲染可视区，10 万项冷挂载毫秒级 | 首页/作者页/搜索页统一虚拟网格 |
@@ -165,7 +168,7 @@
 ### 5.1 物理布局
 
 ```
-%LOCALAPPDATA%\IDY\
+%LOCALAPPDATA%\BIDY\
 ├─ app.db                      # 全局：设置、源注册、账号索引、窗口状态（小，MB 级）
 ├─ libraries\
 │  └─ <source-uuid>\
@@ -174,7 +177,7 @@
 │     └─ library.db-shm
 ├─ profiles\
 │  └─ <account-uuid>\
-│     └─ profile.db            # 该抖音账号的点赞/收藏/关注/同步游标（与源库解耦）
+│     └─ profile.db            # 该B站账号的点赞/收藏/关注/同步游标（与源库解耦）
 ├─ cache\
 │  ├─ thumbs\<h2>\<hash>.webp  # 封面/缩略图，两级散列目录
 │  ├─ sprites\<uuid>\<work>.jpg + .vtt
@@ -183,13 +186,13 @@
 └─ logs\
 ```
 
-账号令牌不落盘明文：写入 **Windows Credential Manager**（`IDY/douyin/<account-uuid>`），DB 里只存 `secret_ref`。凭据管理器不可用时，退化为 DPAPI 加密的 `secrets\<account-uuid>.bin`，密钥绑定当前 Windows 用户。
+账号令牌不落盘明文：写入 **Windows Credential Manager**（`BIDY/douyin/<account-uuid>`），DB 里只存 `secret_ref`。凭据管理器不可用时，退化为 DPAPI 加密的 `secrets\<account-uuid>.bin`，密钥绑定当前 Windows 用户。
 
 安装目录与数据目录分离：
 
-- 程序：用户安装时自选，默认 `C:\Program Files\IDY`。
-- 数据：默认 `%LOCALAPPDATA%\IDY`，设置页可迁移；迁移是「复制 → 校验 → 切换指针 → 保留旧目录 7 天」，不做原地移动。
-- **素材目录零写入**：所有缓存、缩略图、日志、DB 都在数据目录。启动时对源做只读探测，若发现源内出现 IDY 生成物，告警并停止写入。
+- 程序：用户安装时自选，默认 `C:\Program Files\BIDY`。
+- 数据：默认 `%LOCALAPPDATA%\BIDY`，设置页可迁移；迁移是「复制 → 校验 → 切换指针 → 保留旧目录 7 天」，不做原地移动。
+- **素材目录零写入**：所有缓存、缩略图、日志、DB 都在数据目录。启动时对源做只读探测，若发现源内出现 BIDY 生成物，告警并停止写入。
 
 ### 5.2 一源一库：不串库的物理保证
 
@@ -230,7 +233,7 @@ CREATE TABLE account (
 规则：
 
 1. DB 文件名为 `<uuid>.db`，**不按作者/年份命名**，避免改名即换库。
-2. 每个 DB 头部写 `PRAGMA application_id = 0x49445931`（"IDY1"）+ `user_version`；打开时校验，不匹配直接拒绝，不尝试「修复」。
+2. 每个 DB 头部写 `PRAGMA application_id = 0x49445931`（"BIDY1"）+ `user_version`；打开时校验，不匹配直接拒绝，不尝试「修复」。
 3. DB 内 `meta` 表存 `source_uuid` 与 `root`；打开时与 `app.db` 比对。路径不一致（盘符变化）先走「重新定位」，确认卷序列号一致后才更新，不静默接受。
 4. 所有业务表都带 `source_id` 列（冗余但必要），所有仓储方法强制传入 `source_id`，SQL 层再加 `WHERE source_id = ?` 双保险。
 5. **禁止 `ATTACH` 跨源做 JOIN**。跨源搜索是「分别查、内存归并」。
@@ -275,7 +278,7 @@ CREATE TABLE work (
   id           TEXT PRIMARY KEY,
   source_id    TEXT NOT NULL,
   author_id    TEXT NOT NULL REFERENCES author(id),
-  douyin_id    TEXT,               -- 原始抖音 ID，可重复，仅展示/去重参考
+  douyin_id    TEXT,               -- 原始B站 ID，可重复，仅展示/去重参考
   kind         TEXT NOT NULL,      -- video | image | album | mix
   title        TEXT NOT NULL,
   description  TEXT,
@@ -382,7 +385,7 @@ CREATE VIRTUAL TABLE work_fts USING fts5(
 ### 5.5 ID 与去重
 
 - `author.id = sha1(source_uuid + '\0' + dir_rel)`，目录改名 = 新作者，旧数据按缺失清理。
-- `work.id = sha1(source_uuid + '\0' + rel_path)`。**不用抖音 ID 做主键**：同一 ID 可能重复（实测 66 组），跨源更会撞。
+- `work.id = sha1(source_uuid + '\0' + rel_path)`。**不用B站 ID 做主键**：同一 ID 可能重复（实测 66 组），跨源更会撞。
 - `douyin_id` 只做展示与原站跳转。去重是「同源内 content_hash 相同」的弱去重：列表标灰、可手动隐藏，不自动删文件。
 - 任何跨源比较都必须带 `source_id`，UI 上跨源结果卡片显示源标签。
 
@@ -408,7 +411,7 @@ CREATE VIRTUAL TABLE work_fts USING fts5(
 
 ### 5.8 账号与个人数据（预留，V1 默认关闭）
 
-目标：首版不要求登录，但数据层与 UI 从第一天就按「可多账号、可同步、可退出、可换号」设计，后续接抖音登录时**不改表、不迁移、不返工**。
+目标：首版不要求登录，但数据层与 UI 从第一天就按「可多账号、可同步、可退出、可换号」设计，后续接B站登录时**不改表、不迁移、不返工**。
 
 #### 5.8.1 三层模型
 
@@ -416,9 +419,9 @@ CREATE VIRTUAL TABLE work_fts USING fts5(
 |---|---|---|---|
 | 身份层 | `app.db.account` | 账号 ID、昵称、头像、状态、scopes | 本地，平台回填 |
 | 个人数据层 | `profiles/<uuid>/profile.db` | 点赞、收藏、关注、同步游标、操作队列 | 本地缓存，平台为源 |
-| 关联层 | `profile.db.social_link` | `aweme_id` ↔ 本地 `work_id` | 派生缓存，可重建 |
+| 关联层 | `profile.db.social_link` | `bvid` ↔ 本地 `work_id` | 派生缓存，可重建 |
 
-关键原则：**账号数据永远不写进 `library.db`**。源库回答「我有哪些文件」，账号库回答「我喜欢过什么」。两边只通过 `aweme_id` 做运行时/缓存映射，避免「换号后收藏串了」和「删源把账号数据带走了」。
+关键原则：**账号数据永远不写进 `library.db`**。源库回答「我有哪些文件」，账号库回答「我喜欢过什么」。两边只通过 `bvid` 做运行时/缓存映射，避免「换号后收藏串了」和「删源把账号数据带走了」。
 
 #### 5.8.2 profile.db Schema
 
@@ -430,10 +433,10 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- account_uuid, platform, schema_ver, last_full_sync
 
 CREATE TABLE social_item (
-  id            TEXT PRIMARY KEY,   -- sha1(account_uuid + kind + aweme_id)
+  id            TEXT PRIMARY KEY,   -- sha1(account_uuid + kind + bvid)
   account_uuid  TEXT NOT NULL,
   kind          TEXT NOT NULL,      -- like | fav | follow | collection
-  aweme_id      TEXT,               -- 作品 ID（follow 时为空）
+  bvid      TEXT,               -- 作品 ID（follow 时为空）
   sec_uid       TEXT,               -- 作者 ID（follow 用）
   title         TEXT,
   author_name   TEXT,
@@ -446,15 +449,15 @@ CREATE TABLE social_item (
   synced_at     INTEGER NOT NULL
 );
 CREATE INDEX ix_social_kind_time ON social_item(account_uuid, kind, collected_at DESC);
-CREATE INDEX ix_social_aweme ON social_item(account_uuid, aweme_id);
+CREATE INDEX ix_social_bvid ON social_item(account_uuid, bvid);
 
 CREATE TABLE social_link (           -- 映射缓存，不是真相
   account_uuid TEXT NOT NULL,
   source_uuid  TEXT NOT NULL,
-  aweme_id     TEXT NOT NULL,
+  bvid     TEXT NOT NULL,
   work_id      TEXT NOT NULL,
   linked_at    INTEGER NOT NULL,
-  PRIMARY KEY (account_uuid, source_uuid, aweme_id)
+  PRIMARY KEY (account_uuid, source_uuid, bvid)
 );
 CREATE INDEX ix_link_work ON social_link(source_uuid, work_id);
 
@@ -472,7 +475,7 @@ CREATE TABLE action_outbox (         -- 补点赞/补评论：先入队，再串
   id          TEXT PRIMARY KEY,
   account_uuid TEXT NOT NULL,
   kind        TEXT NOT NULL,         -- like | unlike | comment
-  target_id   TEXT NOT NULL,         -- aweme_id
+  target_id   TEXT NOT NULL,         -- bvid
   payload     TEXT,                  -- 评论内容等
   state       TEXT NOT NULL,         -- pending | running | done | failed | canceled
   attempts    INTEGER NOT NULL DEFAULT 0,
@@ -486,7 +489,7 @@ CREATE TABLE action_outbox (         -- 补点赞/补评论：先入队，再串
 
 #### 5.8.3 与本地作品的匹配
 
-1. 只按 `douyin_id` 匹配：`social_item.aweme_id` ↔ `work.douyin_id`，且限定在同一 `source_uuid`。
+1. 只按 `douyin_id` 匹配：`social_item.bvid` ↔ `work.douyin_id`，且限定在同一 `source_uuid`。
 2. 匹配结果写 `social_link` 缓存，避免每次打开「我的」都扫全库。
 3. 一个云端条目可能匹配多个源/多个重复文件：`social_link` 允许多行，UI 选「路径最短且未标记 missing」的一条作为主入口。
 4. 本地有、云端无：正常显示，标「仅本地」。
@@ -523,8 +526,8 @@ AccountProvider
   ├─ fetchLikes(cursor) -> Page<SocialItem>
   ├─ fetchFavorites(cursor) -> Page<SocialItem>
   ├─ fetchFollowing(cursor) -> Page<SocialItem>
-  ├─ like(awemeId) / unlike(awemeId)
-  └─ comment(awemeId, text)
+  ├─ like(bvid) / unlike(bvid)
+  └─ comment(bvid, text)
 ```
 
 - 适配器版本化（`provider.v1`），平台接口变了只换适配器，不动 DB 与 UI。
@@ -642,7 +645,7 @@ query("关键词")
 | 作者名精确 | ≤ 5 ms | B-tree |
 | 首次冷查询（索引未进页缓存） | ≤ 250 ms | `mmap` + 预热常用词 |
 
-> 参照：第三方 100 万条文件名索引的最坏全表查询约 170~320 ms；IDY 要求 60 ms，靠的是「不全表扫」，不是更快的 CPU。
+> 参照：第三方 100 万条文件名索引的最坏全表查询约 170~320 ms；BIDY 要求 60 ms，靠的是「不全表扫」，不是更快的 CPU。
 
 ### 7.6 慢查询治理
 
@@ -807,7 +810,7 @@ ffprobe -v error -select_streams v:0 \
 | 位置 | 预留内容 | 未登录态 | 登录后态 |
 |---|---|---|---|
 | 顶栏右侧 | 头像/登录按钮 | 「登录」胶囊按钮 | 头像 + 昵称下拉（切换账号/退出） |
-| 我的页 | 账号卡 | 扫码登录卡 + 「登录后同步点赞、收藏、关注」 | 昵称、抖音号、同步时间、手动刷新 |
+| 我的页 | 账号卡 | 扫码登录卡 + 「登录后同步点赞、收藏、关注」 | 昵称、B站号、同步时间、手动刷新 |
 | 我的页 Tab | 作品/点赞/收藏/关注 | 本地点赞/收藏照常；「云端」Tab 显示空态 | 合并展示，角标区分「本地/云端」 |
 | 收藏页 | 来源切换 | 本地收藏 | 全部/本地/云端 三段 |
 | 关注页 | 作者列表 | 本地作者 | 云端关注 + 本地作者合并，可筛选「未收录」 |
@@ -821,7 +824,7 @@ ffprobe -v error -select_streams v:0 \
 
 - 登录弹窗是独立 BrowserWindow（`partition: persist:douyin-<uuid>`），应用主窗口不接触 cookie；二维码图片由主进程取回后以 data URL 给 UI。
 - 账号切换是全局上下文切换：先关 profile.db 连接，再换 `account_uuid`，列表重新取数；禁止两个账号数据同时挂在同一个 store。
-- 「云端有、本地无」的卡片用远程封面（缓存到 `cache\remote`），点击进详情页只显示元信息 + 「打开抖音」，不伪造本地播放。
+- 「云端有、本地无」的卡片用远程封面（缓存到 `cache\remote`），点击进详情页只显示元信息 + 「打开B站」，不伪造本地播放。
 - 所有同步状态用同一套 `SyncBadge` 组件：同步中/已同步/失败/已过期，避免各页面文案不一致。
 - Feature flag：`account.enabled=false` 时入口仍渲染（用于验收布局），点击只展示说明；`true` 时走真实 Provider。
 
@@ -871,7 +874,7 @@ ffprobe -v error -select_streams v:0 \
 | `account:switch` | renderer → main | `{accountId}` | 全局上下文切换，旧查询取消 |
 | `account:sync` | renderer → main | `{accountId, kind}` | 只触发，不等结果；进度走事件 |
 | `social:page` | renderer → indexer | `{accountId, kind, cursor, limit}` | 分页 ≤ 50，禁止全量 |
-| `social:link` | indexer 内部 | `{accountId, sourceId, awemeId}` | 不暴露给 renderer |
+| `social:link` | indexer 内部 | `{accountId, sourceId, bvid}` | 不暴露给 renderer |
 | `outbox:enqueue` | renderer → main | `{kind, targetId, payload}` | 只允许已登录 + 已开写权限 |
 
 安全规则：
@@ -890,7 +893,7 @@ ffprobe -v error -select_streams v:0 \
 
 ### 11.1 安装器
 
-- NSIS（electron-builder），per-machine 安装，默认 `C:\Program Files\IDY`，允许用户改目录。
+- NSIS（electron-builder），per-machine 安装，默认 `C:\Program Files\BIDY`，允许用户改目录。
 - 安装包内置 VC++ 运行库检测；libmpv DLL 随包，不依赖系统。
 - 卸载保留用户数据（默认），提供「同时删除数据」勾选。
 - 自动更新：差分更新（blockmap），失败回滚到上一版；更新前 checkpoint DB。
@@ -969,7 +972,7 @@ ffprobe -v error -select_streams v:0 \
 
 依赖顺序：M0 的纹理方案若失败，立即切备选 B 并重估 M2 的小窗与缩放工作量。
 
-账号预留不单独立项，拆进现有阶段：M1 建 `account` 表、`profile.db` schema 与双账号隔离夹具；M2 出全部「未登录态」UI、`AccountProvider` 空实现 + MockProvider；真实抖音登录作为 **M5 独立迭代**（需先确认接口合规与扫码方案），不阻塞首版发布。
+账号预留不单独立项，拆进现有阶段：M1 建 `account` 表、`profile.db` schema 与双账号隔离夹具；M2 出全部「未登录态」UI、`AccountProvider` 空实现 + MockProvider；真实B站登录作为 **M5 独立迭代**（需先确认接口合规与扫码方案），不阻塞首版发布。
 
 ---
 
@@ -984,7 +987,7 @@ ffprobe -v error -select_streams v:0 \
 | 网络源（SMB）WAL 不可用 | 中 | 中 | DB 永远本地；网络源只读+定时刷新 |
 | 缩放 + 高 DPI 下文本模糊 | 低 | 中 | CSS `zoom` 而非 transform；按 DPR 取图 |
 | 评论/点赞与未来采集器 schema 冲突 | 中 | 中 | `origin` 字段 + 版本化 `ingest` 协议 |
-| 抖音登录为非官方接口，可能触发风控/失效 | 高 | 中 | 默认只读、低频同步、明确风险提示、适配器可替换、提供纯本地模式 |
+| B站登录为非官方接口，可能触发风控/失效 | 高 | 中 | 默认只读、低频同步、明确风险提示、适配器可替换、提供纯本地模式 |
 | 账号数据合规与隐私 | 中 | 高 | 本地存储、显式授权、可一键删除、不出本机、日志脱敏 |
 
 **待评审拍板**：

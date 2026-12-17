@@ -39,7 +39,7 @@ B 站电脑版风格的本地素材采集下载播放器，素材目录只读，
 ## 开发
 
 ```powershell
-cd E:\idy
+cd E:\bilidown
 npm start          # 启动桌面版
 npm run scan       # 增量扫描（只处理变化目录）
 npm run scan:full  # 全量重建索引
@@ -54,9 +54,9 @@ npm run dist       # 生成 Windows 安装包到 release\
 
 | 路径 | 用途 |
 |---|---|
-| `PRD.md` | 当前有效需求文档 v4.1 |
-| `docs/TECH-DESIGN.md` | 技术设计 v1.1 |
-| `prototype-v2/` | 第二版单页原型 + 截图（仅供比对） |
+| `PRD.md` | 需求文档（自 IDY 继承，平台相关口径见 B 站接口矩阵） |
+| `docs/TECH-DESIGN.md` | 技术设计（自 IDY 继承） |
+| `src/main/bilibili.js` | B 站数据通道：WBI 签名、指纹、扫码登录、DASH 播放流 |
 | `src/main/` | 主进程：窗口、`idy://` 协议、IPC、扫描、配置、日志 |
 | `src/renderer/` | 渲染层：B站风 UI、虚拟网格、播放器、小窗 |
 | `src/main/config.js` | 本地配置（素材根、窗口位置、自动连播） |
@@ -97,27 +97,19 @@ npm run dist       # 生成 Windows 安装包到 release\
 
 登录：`我的`页点「登录」弹出 520×800 窗口加载 bilibili.com，主进程轮询 `SESSDATA`/`DedeUserID` cookie，命中即关闭并显示真实昵称与关注/粉丝数。登录态保存在 `persist:bili` 分区，启动时从 `data/bili-cookies.json` 自动回灌。
 
-不走隐藏窗口的替代方案已验证失败：主进程 `session.fetch` 直连返回 `403 Blocked by ArgusSecurityPlugin Uifid Not Found`（`uifid` 由站点 JS 注入，无法自行构造），因此接口层必须保留页内 fetch。
+接口实现：主进程 Node 侧用 `electron.net.fetch` 直连 `api.bilibili.com`，会话绑定 `persist:bili` 分区（自动带 SESSDATA / buvid3 / buvid4），WBI 签名纯本地计算，不依赖隐藏窗口。
 
-## 已知坑：bitbrowser:// 协议弹窗
+## 已知坑：外链协议弹窗
 
-B站网页脚本会周期性把页面跳到 `bitbrowser://cc`（指纹浏览器探测/唤起）。普通 Chrome 静默丢弃，Electron 会转给 Windows ShellExecute，系统在无 handler 时弹出「获取打开此'bitbrowser'链接的应用」。
+B 站网页脚本可能把页面跳到 `bilibili://`、`b23.tv` 等外部协议。`main.js` 里对所有 webContents 拦截非 http(s)/file/idy 协议的 `will-navigate`、`will-frame-navigate`、`setWindowOpenHandler`，命中写 `data/nav-block.log`，避免系统弹出应用选择框。
 
-修法：`main.js` 里对所有 webContents 拦截非 http(s)/file/idy 协议的 `will-navigate`、`will-frame-navigate`、`setWindowOpenHandler`，命中写 `data/nav-block.log`。系统侧可另加静默 handler（`tools/bbhook.vbs`）兜住其它程序，不需要时 `Remove-Item 'HKCU:\Software\Classes\bitbrowser' -Recurse` 删除。
+## 作者资料采集
 
-## 作者资料采集（2026-12-05）
-
-设置页「作者资料采集 · 采集/更新」会按 MID 拉 `card` + `navnum`，补齐头像（下载缓存到 `data/cache/avatars`）、简介、UID、作品数/粉丝/关注；缺失 MID 的作者用最近 5 条本地稿件的 bvid 逐条反查，私密/已删稿件拿不到就跳过。
+设置页「作者资料采集 · 采集/更新」会按 MID 拉 `card` + `navnum`，补齐头像（下载缓存到 `data/cache/avatars`）、简介、UID、作品数/粉丝/关注；缺失 MID 的作者用最近 5 条本地稿件的 bvid 逐条反查，已删/私密稿件拿不到就跳过。
 
 作者姓名永远保持本地目录名：`author.name` 只由扫描写入，UP 主改名只更新 `dy_nickname`，作者页标题显示原姓名，副行写「UP 当前昵称：xxx」。
 
-当前覆盖：100/102 位作者有头像文件；置顶数据覆盖 100/102 位，共 187 条置顶作品（其中 8 条因本地未下载无法标记，明细见 `data/pins-missing.json`）。
-
-剩下 2 位（我是一只小小七 / 马思雨大美女）作品全部是「因作品权限设置，暂时无法查看」，作品详情接口、作品页 SSR、昵称搜索都无法定位账号，公开渠道拿不到身份信息。可在「设置 → 账号修复中心」手动粘贴主页链接，或搜索候选账号人工确认后再补头像和置顶。
-
-命令行批量补齐：`electron tools/sync-pins-cli.js all`（参数 `probe` / `pins` / `avatars` / `all`，环境变量 `PIN_DELAY` 控制作者间隔，`PIN_FORCE=0` 只补未同步作者）。
-
-## 数据维护与新能力（2026-12-06）
+## 数据维护与新能力
 
 - 增量扫描：按作者目录 mtime 跳过未变化目录；`npm run scan` 默认增量，`npm run scan:full` 全量重建；设置页对应「增量更新 / 全量重建」
 - 账号修复中心：设置页 → 账号修复中心，集中列出缺 MID / 缺头像 / 置顶未同步的作者，可粘贴主页链接、搜索候选账号人工确认，并列出本地缺失的置顶作品（打开原片 / 复制链接）

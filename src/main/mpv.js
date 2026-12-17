@@ -3,7 +3,7 @@
 // libmpv 播放引擎
 // ---------------------------------------------------------------
 // Chromium 自带的 <video> 只能解 H.264/VP9/AV1 的一部分封装，HEVC、MKV、DTS 这些
-// 抖音下载下来很常见的素材要么放不了、要么没声音。这里把解码交给 mpv：
+// B站下载下来很常见的素材要么放不了、要么没声音。这里把解码交给 mpv：
 //   · 画面：mpv 用 --wid 嵌进一块独立的 BrowserWindow，硬件解码直出，不过 CPU
 //   · 控制：--input-ipc-server 走命名管道 JSON，等价于原来 <video> 那套属性/事件
 //   · 兜底：找不到 mpv.exe 或启动失败时 available=false，渲染层原样用 <video>
@@ -154,7 +154,7 @@ class MpvEngine extends EventEmitter {
       '--input-default-bindings=no',
       '--input-vo-keyboard=no',
       '--no-window-dragging',
-      '--title=IDY 播放器',
+      '--title=BIDY 播放器',
       '--audio-client-name=BIDY',
       // 不同素材的原生响度差得很多：统一按 -16 LUFS 归一化，避免一条震耳一条听不见。
       '--af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]',
@@ -439,7 +439,7 @@ class MpvEngine extends EventEmitter {
     return this._loadFile(file, String(id), startMs);
   }
 
-  /** 抖音点赞/收藏里没有落盘的作品：直接把在线地址交给 mpv，避免浏览器自带播放器卡顿 */
+  /** B站点赞/收藏里没有落盘的作品：直接把在线地址交给 mpv，避免浏览器自带播放器卡顿 */
   async loadUrl(url, startMs = 0) {
     const u = String(url || '');
     if (!/^https?:\/\//i.test(u)) return { error: '不是有效的在线地址' };

@@ -1,15 +1,18 @@
-# IDY — 抖音作者作品本地播放器 PRD v4.1
+# BIDY — B站作者作品本地播放器 PRD v4.1
+
+> 文档说明：本文档由 IDY（抖音版）移植而来，平台相关表述已按哔哩哔哩版替换（IDY→BIDY、抖音号→B站号、SEC_UID→MID、aweme→bvid）；未展开的通用架构与交互设计仍然适用，B 站接口口径以 README 为准。
+
 
 | 项 | 内容 |
 |---|---|
 | 版本 | v4.1（在 v4.0 上新增「登录与个人数据」数据层/UI 预留，V1 不启用；功能范围不变） |
 | 日期 | 2026-12-04 |
-| 基线版本 | 抖音电脑版 **v8.8.0**（2026-11-16 发布，开发 M5 前复核一次） |
-| 原型现状 | `E:\idy\prototype-v2`（第二版单页原型，仅设计验证，不进入产品） |
-| 开发目录 | `E:\idy`（源码、构建、开发期数据在此；不污染素材） |
-| 素材目录 | `F:\抖音工具x64\作品\作者作品`（**只读**，零写入） |
-| 安装与数据 | 安装目录用户自选；运行数据默认 `%LOCALAPPDATA%\IDY\data`，首启可改 |
-| 归档 | v0.1 / v0.2.1 / v3.0 见 `E:\idy\docs`；本文件为唯一有效版本 |
+| 基线版本 | B站电脑版 **v8.8.0**（2026-11-16 发布，开发 M5 前复核一次） |
+| 原型现状 | `E:\bilidown\prototype-v2`（第二版单页原型，仅设计验证，不进入产品） |
+| 开发目录 | `E:\bilidown`（源码、构建、开发期数据在此；不污染素材） |
+| 素材目录 | `F:\B站工具x64\作品\作者作品`（**只读**，零写入） |
+| 安装与数据 | 安装目录用户自选；运行数据默认 `%LOCALAPPDATA%\BIDY\data`，首启可改 |
+| 归档 | v0.1 / v0.2.1 / v3.0 见 `E:\bilidown\docs`；本文件为唯一有效版本 |
 
 ---
 
@@ -18,10 +21,10 @@
 1. 原型只完成了「6 个静态页面 + 少量交互」，共发现 **37 项问题**，其中 **12 项阻断级**（缺图集页、缺合集页、播放器无连播/快捷键/小窗、瀑布流顺序错乱、卡片裁切、数据假值、搜索无索引、无键盘操作等）。
 2. 与官方 v8.8.0 逐项比对 **37 项**（见 §4）：保留或本地映射 **23 项**，**明确不做 14 项**；其中按你的决策，**直播、放映厅、短剧、热点、游戏 5 个导航入口直接移除**，不置灰、不保留图标。
 3. 需求拆成 **F-001 ~ F-060**，分 P0（首版必须）/P1（首版后一迭代）/P2（增强）/P3（评估）；验收编号统一为 **AC-001 ~ AC-034**。相比 v3，**小窗播放（F-025）与本地评论（F-026）从 P1 提升为 P0**，取消长辈模式与本地热点榜。F-059/F-060 为登录与个人数据预留，**V1 不交付**。
-4. 播放器从「能用」升级为「像抖音一样刷」：上下滑切换、自动连播、边看边评、小窗、长按倍速、右键 0.5–4x、全套快捷键、进度记忆。
+4. 播放器从「能用」升级为「像B站一样刷」：上下滑切换、自动连播、边看边评、小窗、长按倍速、右键 0.5–4x、全套快捷键、进度记忆。
 5. 数据从「演示假值」升级为「真实可核对」：点赞/评论以 `作品列表*.xlsx` 导入为准，缺失显示 `--`，不再伪造作者粉丝数。
 6. 视觉按 v8.8.0 重标：导航收敛为 **7 个可用入口**（精选、推荐、关注、我的、收藏、观看历史、设置），首页补「编辑精选」分区，详情页右侧互动栏回到「竖排悬浮」形态，评论抽屉改为底部浮层。
-7. 安装形态对齐普通 Windows 软件：安装向导可选目录（默认 `C:\Program Files\IDY`），数据目录首启可选，卸载保留数据。
+7. 安装形态对齐普通 Windows 软件：安装向导可选目录（默认 `C:\Program Files\BIDY`），数据目录首启可选，卸载保留数据。
 
 ---
 
@@ -29,7 +32,7 @@
 
 ### 1.1 一句话
 
-把本地 402 GB 抖音素材，做成一个和抖音电脑版 v8.8.0 长得一样、刷起来一样的离线播放器，并为未来采集器留出数据接入层。
+把本地 402 GB B站素材，做成一个和B站电脑版 v8.8.0 长得一样、刷起来一样的离线播放器，并为未来采集器留出数据接入层。
 
 ### 1.2 复刻原则
 
@@ -80,7 +83,7 @@
 
 | 等级 | 定义 | 数量 |
 |---|---|---|
-| S0 阻断 | 不做就无法称为「可用的抖音式播放器」 | 12 |
+| S0 阻断 | 不做就无法称为「可用的B站式播放器」 | 12 |
 | S1 严重 | 明显影响体验或与官方差距大 | 11 |
 | S2 一般 | 细节/状态/一致性问题 | 9 |
 | S3 优化 | 性能、可维护性、可访问性 | 5 |
@@ -189,7 +192,7 @@
 
 ### 4.3 差距结论
 
-- 真正影响「像抖音」的差距只有 7 项：图集、合集、连播、快捷键、小窗、评论浮层、右侧互动栏形态（瀑布流顺序已在原型自查中修复）。
+- 真正影响「像B站」的差距只有 7 项：图集、合集、连播、快捷键、小窗、评论浮层、右侧互动栏形态（瀑布流顺序已在原型自查中修复）。
 - 导航不做「置灰占位」：7 个入口全部可用，其余一律不渲染，界面更干净。
 - 官方联网/账号能力本地无法等价实现，直接不做，不用假 UI 冒充。
 
@@ -284,16 +287,16 @@
 
 **安装（对齐普通 Windows 软件）**
 
-- NSIS 向导：许可 → 选择安装目录（默认 `C:\Program Files\IDY`，**用户可自选任意可写目录**）→ 是否创建桌面快捷方式/开机启动 → 安装 → 完成并可勾选「立即运行」。
-- 非管理员安装：选择用户目录（如 `%LOCALAPPDATA%\Programs\IDY`）时不需要提权。
+- NSIS 向导：许可 → 选择安装目录（默认 `C:\Program Files\BIDY`，**用户可自选任意可写目录**）→ 是否创建桌面快捷方式/开机启动 → 安装 → 完成并可勾选「立即运行」。
+- 非管理员安装：选择用户目录（如 `%LOCALAPPDATA%\Programs\BIDY`）时不需要提权。
 - 卸载：移除程序与快捷方式，**询问是否保留数据目录**，默认保留。
 - 升级：覆盖安装，保留配置与数据。
 
 **首次向导（仅首次运行）**
 
 - 启动检查：配置存在→索引可用→直接进首页；否则进向导。
-- 向导三步：① 选择素材根（默认 `F:\抖音工具x64\作品\作者作品`，校验只读可访问）② 选择数据目录（默认 `%LOCALAPPDATA%\IDY\data`，可改到任意磁盘；迁移已有数据时可选旧目录）③ 开始索引（显示进度：已扫描文件/总文件/已入库/预计剩余）。
-- 数据目录选择器显示：可用空间、是否可写、是否已有 IDY 数据（有则提示「沿用/新建」）。
+- 向导三步：① 选择素材根（默认 `F:\B站工具x64\作品\作者作品`，校验只读可访问）② 选择数据目录（默认 `%LOCALAPPDATA%\BIDY\data`，可改到任意磁盘；迁移已有数据时可选旧目录）③ 开始索引（显示进度：已扫描文件/总文件/已入库/预计剩余）。
+- 数据目录选择器显示：可用空间、是否可写、是否已有 BIDY 数据（有则提示「沿用/新建」）。
 - 索引可暂停/继续；关闭窗口时询问「后台继续 / 退出」。
 - 验收：74,689 文件索引完成，统计与 §2 一致；错误路径给出明确提示；安装到自定义目录后启动正常。
 
@@ -350,7 +353,7 @@
 
 ### 7.7 作者主页（P0）
 
-- 头部：模糊封面横幅、96px 头像、昵称、抖音号、`作品 N · 获赞 X`、收藏按钮、播放全部。
+- 头部：模糊封面横幅、96px 头像、昵称、B站号、`作品 N · 获赞 X`、收藏按钮、播放全部。
 - Tab：作品 / 合集 / 图集 / 播放历史（仅本机看过该作者）。
 - 作品网格行优先、按发布时间倒序；支持年份/季度筛选；新作品角标「新」。
 - 合集 Tab：封面（首条作品）+ 名称 + 数量；点击进合集详情。
@@ -368,7 +371,7 @@
 - 顶部统计：观看过 / 收藏 / 待看 / 累计时长（真实统计）。
 - Tab：观看历史（继续观看、清空、按作者筛）、收藏（视频/作者/合集三类）、待看（队列，可拖动排序）。
 - 历史清空二次确认；支持单条删除。
-- **账号卡（预留，V1 不启用）**：未登录显示「登录抖音」卡片与说明；登录后显示昵称、头像、抖音号、最近同步时间、「同步点赞/收藏/关注」与「退出」。登录不阻断任何本地功能。
+- **账号卡（预留，V1 不启用）**：未登录显示「登录B站」卡片与说明；登录后显示昵称、头像、B站号、最近同步时间、「同步点赞/收藏/关注」与「退出」。登录不阻断任何本地功能。
 - **云端 Tab（预留）**：点赞 / 收藏 / 关注三类，未登录显示空态；登录后与本地合并展示，用角标区分「本地 / 云端」，云端有本地无的条目显示「未下载」。
 
 ### 7.10 收藏（P0）
@@ -425,7 +428,7 @@
 
 ```
 ┌ 标题栏 ────────────────────────────────────────────────┐
-│ DY 抖音 [IDY]       [搜索本地作品、作者、作品ID]      ⚙ ─ □ × │
+│ DY B站 [BIDY]       [搜索本地作品、作者、作品ID]      ⚙ ─ □ × │
 ├──┬──────────────────────────────────────────────────────┤
 │精│ 编辑精选                                   [换一批]  │
 │选│ 全部  最近一周  图集  合集  未看完  已收藏          │
@@ -457,7 +460,7 @@
 
 ```
 ┌ 模糊封面横幅 ────────────────────────────────┐
-│  (96px头像)  @昵称   抖音号:xxx              │
+│  (96px头像)  @昵称   B站号:xxx              │
 │             作品 427 · 获赞 4424w · 最近更新  │
 │             [已收藏] [播放全部]              │
 │ 作品 | 合集 12 | 图集 38 | 播放历史          │
@@ -547,7 +550,7 @@
 | F-056 | 动态壁纸（视频桌面） |
 | F-057 | 采集器事件流实时推送（HTTP 本机，默认关闭） |
 | F-058 | 多窗口（每个作者独立窗口） |
-| F-059 | **抖音登录（预留，V1 不交付）**：扫码登录、会话保管、账号切换、退出清理；数据层与 UI 先预留 |
+| F-059 | **B站登录（预留，V1 不交付）**：扫码登录、会话保管、账号切换、退出清理；数据层与 UI 先预留 |
 | F-060 | **个人数据同步（预留）**：拉取本账号点赞/收藏/关注，映射本地作品；默认只读，补点赞/补评论需显式开启写权限 |
 
 > 验收编号见附录 E（AC-001 ~ AC-034）。
@@ -574,7 +577,7 @@
 ### 9.2 队列规则
 
 - 队列来源：当前列表（作者/合集/搜索/推荐）的可见顺序。
-- 去重：同 `aweme_id` 只保留首次出现（优先年/季度路径）。
+- 去重：同 `bvid` 只保留首次出现（优先年/季度路径）。
 - 缺失文件自动跳过；连续 3 条失败暂停连播并提示。
 - 循环：列表末尾回到第一条（顺序模式默认开启循环，可关）。
 
@@ -673,15 +676,15 @@ CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT); -- schema_version=3
 CREATE TABLE author(
   uid TEXT PRIMARY KEY, sec_uid TEXT, nickname TEXT NOT NULL, unique_id TEXT,
   signature TEXT, avatar_path TEXT, follower_count INTEGER, following_count INTEGER,
-  aweme_count INTEGER, total_favorited INTEGER,
+  bvid_count INTEGER, total_favorited INTEGER,
   local_root TEXT NOT NULL, local_dir TEXT NOT NULL,
   local_work_count INTEGER, local_bytes INTEGER, last_mtime INTEGER,
   updated_at INTEGER
 );
 
-CREATE TABLE aweme(
-  aweme_id TEXT PRIMARY KEY, desc TEXT, create_time INTEGER,
-  aweme_type INTEGER, author_uid TEXT, duration_ms INTEGER,
+CREATE TABLE bvid(
+  bvid TEXT PRIMARY KEY, desc TEXT, create_time INTEGER,
+  bvid_type INTEGER, author_uid TEXT, duration_ms INTEGER,
   width INTEGER, height INTEGER, ratio TEXT, cover_path TEXT,
   local_path TEXT NOT NULL, local_root TEXT NOT NULL,
   local_size INTEGER, local_mtime INTEGER,
@@ -691,22 +694,22 @@ CREATE TABLE aweme(
   source TEXT NOT NULL DEFAULT 'local_scan', raw_json TEXT,
   indexed_at INTEGER, missing INTEGER DEFAULT 0, dup_of TEXT
 );
-CREATE INDEX idx_aweme_author_time ON aweme(author_uid, create_time DESC);
-CREATE INDEX idx_aweme_year ON aweme(year, quarter);
-CREATE INDEX idx_aweme_coll ON aweme(collection);
+CREATE INDEX idx_bvid_author_time ON bvid(author_uid, create_time DESC);
+CREATE INDEX idx_bvid_year ON bvid(year, quarter);
+CREATE INDEX idx_bvid_coll ON bvid(collection);
 
-CREATE TABLE aweme_image(
-  aweme_id TEXT, seq INTEGER, kind TEXT, path TEXT,
-  width INTEGER, height INTEGER, PRIMARY KEY(aweme_id, seq)
+CREATE TABLE bvid_image(
+  bvid TEXT, seq INTEGER, kind TEXT, path TEXT,
+  width INTEGER, height INTEGER, PRIMARY KEY(bvid, seq)
 );
 
 CREATE TABLE mix(
   mix_id TEXT PRIMARY KEY, author_uid TEXT, name TEXT, local_dir TEXT,
-  cover_path TEXT, aweme_count INTEGER, create_time INTEGER
+  cover_path TEXT, bvid_count INTEGER, create_time INTEGER
 );
 
 CREATE TABLE comment(
-  cid TEXT PRIMARY KEY, aweme_id TEXT, user_name TEXT, user_avatar TEXT,
+  cid TEXT PRIMARY KEY, bvid TEXT, user_name TEXT, user_avatar TEXT,
   content TEXT, create_time INTEGER, digg_count INTEGER, reply_cid TEXT,
   source TEXT NOT NULL DEFAULT 'local',   -- local / imported
   deleted_at INTEGER
@@ -724,14 +727,14 @@ CREATE TABLE account(
   UNIQUE(platform, platform_uid)
 );
 CREATE TABLE social_item(
-  account_id TEXT, kind TEXT, aweme_id TEXT,   -- like/fav/follow
+  account_id TEXT, kind TEXT, bvid TEXT,   -- like/fav/follow
   sec_uid TEXT, title TEXT, author_name TEXT, cover_url TEXT,
   collected_at INTEGER, remote_state TEXT,
-  PRIMARY KEY(account_id, kind, aweme_id)
+  PRIMARY KEY(account_id, kind, bvid)
 );
 CREATE TABLE social_link(
-  account_id TEXT, source_id TEXT, aweme_id TEXT, aweme_local_id TEXT,
-  PRIMARY KEY(account_id, source_id, aweme_id)
+  account_id TEXT, source_id TEXT, bvid TEXT, bvid_local_id TEXT,
+  PRIMARY KEY(account_id, source_id, bvid)
 );
 CREATE TABLE sync_state(
   account_id TEXT, kind TEXT, cursor TEXT,
@@ -743,14 +746,14 @@ CREATE TABLE action_outbox(                 -- 补点赞/补评论，串行执�
   payload TEXT, state TEXT, attempts INTEGER, next_at INTEGER, created_at INTEGER
 );
 
-CREATE TABLE history(aweme_id TEXT PRIMARY KEY, position_ms INTEGER, duration_ms INTEGER,
+CREATE TABLE history(bvid TEXT PRIMARY KEY, position_ms INTEGER, duration_ms INTEGER,
   play_count INTEGER, last_play_at INTEGER, finished INTEGER);
-CREATE TABLE watchlist(aweme_id TEXT PRIMARY KEY, added_at INTEGER, sort_order INTEGER);
+CREATE TABLE watchlist(bvid TEXT PRIMARY KEY, added_at INTEGER, sort_order INTEGER);
 CREATE TABLE playlist(id TEXT PRIMARY KEY, name TEXT, created_at INTEGER);
-CREATE TABLE playlist_item(playlist_id TEXT, aweme_id TEXT, sort_order INTEGER,
-  PRIMARY KEY(playlist_id, aweme_id));
+CREATE TABLE playlist_item(playlist_id TEXT, bvid TEXT, sort_order INTEGER,
+  PRIMARY KEY(playlist_id, bvid));
 CREATE TABLE tag(id TEXT PRIMARY KEY, name TEXT);
-CREATE TABLE aweme_tag(aweme_id TEXT, tag_id TEXT, PRIMARY KEY(aweme_id, tag_id));
+CREATE TABLE bvid_tag(bvid TEXT, tag_id TEXT, PRIMARY KEY(bvid, tag_id));
 
 CREATE TABLE provider(
   id TEXT PRIMARY KEY, kind TEXT, name TEXT, root TEXT,
@@ -762,22 +765,22 @@ CREATE TABLE import_job(
 );
 CREATE TABLE sync_event(
   id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT, event TEXT,
-  aweme_id TEXT, payload TEXT, created_at INTEGER, applied INTEGER DEFAULT 0
+  bvid TEXT, payload TEXT, created_at INTEGER, applied INTEGER DEFAULT 0
 );
 CREATE TABLE scan_run(
   id INTEGER PRIMARY KEY AUTOINCREMENT, root TEXT, started_at INTEGER,
   finished_at INTEGER, files INTEGER, added INTEGER, updated INTEGER, removed INTEGER, status TEXT
 );
 
-CREATE VIRTUAL TABLE aweme_fts USING fts5(
-  desc, author_nickname, aweme_id, content='aweme', content_rowid='rowid',
+CREATE VIRTUAL TABLE bvid_fts USING fts5(
+  desc, author_nickname, bvid, content='bvid', content_rowid='rowid',
   tokenize='unicode61'
 );
 ```
 
 迁移：`migrations/001_init.sql`（v0.2 已有内容）；`002_comments_favorites.sql`（v3 新增）；`003_comment_soft_delete.sql`（v4 新增 `deleted_at`）；启动比对 `schema_version`，只升不降，升级前自动备份 `index.db.bak`。
 
-账号迁移预留：`004_account.sql` 暂不执行；启用登录时，账号表建在**独立 `profiles/<account-uuid>/profile.db`**，不并入源库。源库只保留 `aweme_id` 供匹配，账号库通过 `social_link` 做映射缓存；因此首版不建表也不影响后续升级。技术细节见 `docs/TECH-DESIGN.md` §5.8。
+账号迁移预留：`004_account.sql` 暂不执行；启用登录时，账号表建在**独立 `profiles/<account-uuid>/profile.db`**，不并入源库。源库只保留 `bvid` 供匹配，账号库通过 `social_link` 做映射缓存；因此首版不建表也不影响后续升级。技术细节见 `docs/TECH-DESIGN.md` §5.8。
 
 ---
 
@@ -793,26 +796,26 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| contract | string | 是 | `idy.aweme.v1` |
+| contract | string | 是 | `idy.bvid.v1` |
 | event | string | 是 | `upsert`/`delete`/`meta` |
-| aweme.aweme_id | string | 是 | 19 位数字 |
-| aweme.desc | string | 否 | 含 #话题 |
-| aweme.create_time | int | 否 | 秒级时间戳 |
-| aweme.aweme_type | int | 否 | 0 视频 / 68 图集 |
-| aweme.author.uid/sec_uid/nickname/unique_id/avatar_url | 混合 | nickname 必填 | 作者 |
-| aweme.video.duration/width/height/ratio | int/string | 否 | 毫秒、像素 |
-| aweme.images[] | array | 否 | 图集，含 seq/url/width/height |
-| aweme.music.title/author | string | 否 | 原声信息 |
-| aweme.statistics.digg/comment/collect/share | int | 否 | 互动数 |
-| aweme.mix_info.name | string | 否 | 合集 |
-| aweme.share_url | string | 否 | 原始链接 |
-| aweme.raw | object | 否 | 原始载荷 |
-| local.path | string | 否 | 素材绝对路径；缺省则按 aweme_id 在索引中查找 |
+| bvid.bvid | string | 是 | 19 位数字 |
+| bvid.desc | string | 否 | 含 #话题 |
+| bvid.create_time | int | 否 | 秒级时间戳 |
+| bvid.bvid_type | int | 否 | 0 视频 / 68 图集 |
+| bvid.author.uid/sec_uid/nickname/unique_id/avatar_url | 混合 | nickname 必填 | 作者 |
+| bvid.video.duration/width/height/ratio | int/string | 否 | 毫秒、像素 |
+| bvid.images[] | array | 否 | 图集，含 seq/url/width/height |
+| bvid.music.title/author | string | 否 | 原声信息 |
+| bvid.statistics.digg/comment/collect/share | int | 否 | 互动数 |
+| bvid.mix_info.name | string | 否 | 合集 |
+| bvid.share_url | string | 否 | 原始链接 |
+| bvid.raw | object | 否 | 原始载荷 |
+| local.path | string | 否 | 素材绝对路径；缺省则按 bvid 在索引中查找 |
 | meta.schema | string | 否 | 提供方 schema 标识 |
 
 ### 11.3 合并规则
 
-- 主键 `aweme_id`；`upsert` 只覆盖非空字段，不清空本地已有值。
+- 主键 `bvid`；`upsert` 只覆盖非空字段，不清空本地已有值。
 - `source=collector` 优先展示契约中的互动数；与 xlsx 导入冲突时以 `updated_at` 更晚者为准，并记录 `stats_source`。
 - `delete` 仅置 `missing=1`，不删除个人状态。
 - 未知 `contract` 版本：整批拒绝并记录日志，不影响本地扫描数据。
@@ -821,7 +824,7 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 
 | 表格列 | 目标字段 |
 |---|---|
-| 作品ID | `aweme.aweme_id`（匹配键） |
+| 作品ID | `bvid.bvid`（匹配键） |
 | 作者昵称 | 校验用，不覆盖 |
 | 文案 | 仅空时回填 `desc` |
 | 发布时间 | 仅空时回填 `create_time` |
@@ -838,13 +841,13 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 
 ```json
 {
-  "contract": "idy.aweme.v1",
+  "contract": "idy.bvid.v1",
   "event": "upsert",
-  "aweme": {
-    "aweme_id": "7695359740888812025",
+  "bvid": {
+    "bvid": "7695359740888812025",
     "desc": "想你的风吹到哪里了？#季候风 #清唱",
     "create_time": 1763000000,
-    "aweme_type": 0,
+    "bvid_type": 0,
     "author": {
       "uid": "68807747778",
       "sec_uid": "MS4wLjABAAAANFwl5kv_YrBrpvz0hobrhek6AylaOBTw7cLrtur7Fiw",
@@ -858,10 +861,10 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
     "statistics": {"digg_count": 29400, "comment_count": 832, "collect_count": 9600, "share_count": 210},
     "mix_info": null,
     "share_url": "https://www.douyin.com/video/7695359740888812025",
-    "raw": {"aweme_type": 0}
+    "raw": {"bvid_type": 0}
   },
   "local": {
-    "path": "F:\\抖音工具x64\\作品\\作者作品\\程响Echo\\2026年\\第4季度\\7695359740888812025_想你的风吹到哪里了？….mp4"
+    "path": "F:\\B站工具x64\\作品\\作者作品\\程响Echo\\2026年\\第4季度\\7695359740888812025_想你的风吹到哪里了？….mp4"
   }
 }
 ```
@@ -869,11 +872,11 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 事件类型示例：
 
 ```json
-{"contract":"idy.aweme.v1","event":"delete","aweme_id":"7695359740888812025"}
+{"contract":"idy.bvid.v1","event":"delete","bvid":"7695359740888812025"}
 ```
 
 ```json
-{"contract":"idy.aweme.v1","event":"meta","meta":{"schema":"idy.aweme.v1","provider":"collector-v2","capabilities":["stats","comments","music"]}}
+{"contract":"idy.bvid.v1","event":"meta","meta":{"schema":"idy.bvid.v1","provider":"collector-v2","capabilities":["stats","comments","music"]}}
 ```
 
 ---
@@ -897,8 +900,8 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 | 壳 | Electron 28+（Chromium 120+，Node 20） | 视频解码、UI 还原、跨版本稳定 |
 | 前端 | 原生 HTML/CSS/JS | 无构建链；组件以函数式模板组织 |
 | 主进程 | Node 20 + better-sqlite3 | 索引、缩略图、协议、Provider |
-| 媒体协议 | `idy-media://aweme/<id>` | Range 1MB 分块，支持 seek |
-| 缩略图 | ffmpeg 副本 `E:\idy\tools\ffmpeg.exe` | 抽帧 320px JPEG q80，并发 4 |
+| 媒体协议 | `idy-media://bvid/<id>` | Range 1MB 分块，支持 seek |
+| 缩略图 | ffmpeg 副本 `E:\bilidown\tools\ffmpeg.exe` | 抽帧 320px JPEG q80，并发 4 |
 | 账号（预留） | 主进程独立 session + ProfileStore | 扫码登录、凭据管理器、`profiles/<uuid>/profile.db`；V1 关闭 |
 | 打包 | electron-builder + NSIS | 安装目录用户自选；程序与数据分离 |
 | 图标 | 自绘 SVG + 系统字体 | 不携带官方资源 |
@@ -907,11 +910,11 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 
 | 项 | 默认 | 可改 |
 |---|---|---|
-| 安装目录 | `C:\Program Files\IDY` | 安装向导任意可写目录；用户级安装默认 `%LOCALAPPDATA%\Programs\IDY` |
-| 数据目录 | `%LOCALAPPDATA%\IDY\data` | 首启向导或设置页可改；迁移时复制并校验 |
+| 安装目录 | `C:\Program Files\BIDY` | 安装向导任意可写目录；用户级安装默认 `%LOCALAPPDATA%\Programs\BIDY` |
+| 数据目录 | `%LOCALAPPDATA%\BIDY\data` | 首启向导或设置页可改；迁移时复制并校验 |
 | 缓存 | `<数据目录>\cache\thumbs` | 设置页可改上限，位置随数据目录 |
 | 日志 | `<数据目录>\logs` | 只读展示，「打开日志目录」 |
-| 配置 | `%APPDATA%\IDY\config.json` | 仅记录数据目录指针与窗口状态 |
+| 配置 | `%APPDATA%\BIDY\config.json` | 仅记录数据目录指针与窗口状态 |
 | 账号数据（预留） | `<数据目录>\profiles\<account-uuid>\profile.db` | 与源库分离；退出登录可单独删除 |
 | 卸载 | 保留数据（默认） | 卸载时可勾选一并删除 |
 
@@ -941,7 +944,7 @@ CREATE VIRTUAL TABLE aweme_fts USING fts5(
 ### 13.2 目录（开发期）
 
 ```
-E:\idy\                      ← 仅开发目录
+E:\bilidown\                      ← 仅开发目录
 ├─ PRD.md / README.md / docs\
 ├─ src\main\  src\renderer\  src\shared\  migrations\
 ├─ tools\ffmpeg.exe
@@ -950,7 +953,7 @@ E:\idy\                      ← 仅开发目录
 └─ data\                     ← 仅开发调试用；安装版数据在用户目录
 ```
 
-安装版：程序在安装目录，数据在 `%LOCALAPPDATA%\IDY\data`（或用户自选）。
+安装版：程序在安装目录，数据在 `%LOCALAPPDATA%\BIDY\data`（或用户自选）。
 
 ---
 
@@ -978,7 +981,7 @@ E:\idy\                      ← 仅开发目录
 ## 15. 安全与隐私
 
 - 素材只读：写入 API 白名单仅「安装目录 + 数据目录 + 日志目录」；启动与退出记录素材文件数基线，异常变化报警。
-- 默认无网络请求；仅当用户在设置中开启「账号同步」后才联网，且只访问抖音官方域名；关闭即停。
+- 默认无网络请求；仅当用户在设置中开启「账号同步」后才联网，且只访问B站官方域名；关闭即停。
 - 账号令牌只存 Windows 凭据管理器，不写 DB、不进日志、不回传 renderer；退出登录必须删除令牌。
 - 登录只扫码，不收账号密码、不代过验证码；默认只读权限，补点赞/补评论需单独开启并限速。
 - 账号数据不出本机，不做云同步、不上传诊断包；支持一键删除该账号全部离线数据。
@@ -1077,7 +1080,7 @@ E:\idy\                      ← 仅开发目录
 ### 19.1 安装与运行
 
 - [ ] 干净 Win10/Win11 安装成功，快捷方式可用。
-- [ ] 安装目录可选（默认 `C:\Program Files\IDY`），改装到用户目录不需要提权。
+- [ ] 安装目录可选（默认 `C:\Program Files\BIDY`），改装到用户目录不需要提权。
 - [ ] 数据目录首启可选；迁移数据后索引与状态完整。
 - [ ] 卸载询问保留数据，重装可续用；选择一并删除时数据被清空。
 - [ ] 单实例；二次启动唤起原窗口。
@@ -1226,7 +1229,7 @@ E:\idy\                      ← 仅开发目录
 |---|---|
 | 导航 | 12 项 → 7 项；直播/放映厅/短剧/热点/游戏/朋友/消息全部移除，不置灰 |
 | 优先级 | F-025 小窗、F-026 本地评论 → P0；M2 工期 5→6 天，M4 4→3 天 |
-| 安装 | 安装目录用户自选（默认 `C:\Program Files\IDY`）；数据默认 `%LOCALAPPDATA%\IDY\data`，首启可选、可迁移 |
+| 安装 | 安装目录用户自选（默认 `C:\Program Files\BIDY`）；数据默认 `%LOCALAPPDATA%\BIDY\data`，首启可选、可迁移 |
 | 删除 | 长辈模式、本地热点榜、AI 笔记（P3 仅保留手写笔记评估） |
 | 新增 | §7.1 安装流程、§9.9 本地评论规格、§13.0 安装与数据布局、AC-029/033/034 |
 | 数据结构 | `comment` 增加 `deleted_at`；schema_version=3 |

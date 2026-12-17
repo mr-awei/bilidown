@@ -45,4 +45,4 @@ public class IdyZ {
   }
 }
 "@
-[IdyZ]::Dump($env:IDY_ZFILTER) | ForEach-Object { $_ }
+[IdyZ]::Dump($env:BIDY_ZFILTER) | ForEach-Object { $_ }
