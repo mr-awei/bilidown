@@ -1,0 +1,38 @@
+{
+  "name": "idy",
+  "version": "0.2.0",
+  "description": "抖音 PC 风格的本地素材播放器，素材目录只读，不污染。",
+  "main": "src/main/main.js",
+  "private": true,
+  "author": "IDY",
+  "scripts": {
+    "start": "electron .",
+    "scan": "node tools/scan.js",
+    "scan:full": "node tools/scan.js --full",
+    "lint": "node tools/lint.js",
+    "mpv:check": "node tools/mpv-check.js",
+    "smoke": "node tools/player-smoke.js",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.idy.localplayer",
+    "productName": "IDY",
+    "directories": { "output": "release" },
+    "files": ["src/**/*", "package.json", "build/icon.png", "build/icon.ico", "!data/**/*", "!release/**/*"],
+    "extraResources": [{ "from": "vendor/mpv", "to": "mpv", "filter": ["mpv.exe", "fonts.conf"] }],
+    "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "IDY 抖音本地版"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

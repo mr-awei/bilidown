@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>IDY 画面</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* 画面窗口：mpv 的原生画面在下面，这一层透明网页负责画浮层（浮层在画面之上） */
+  html,body{margin:0;padding:0;width:100%;height:100%;background:transparent!important;overflow:hidden;cursor:pointer}
+  #ov{position:absolute;inset:0;pointer-events:none}
+  #ov>*{pointer-events:auto}
+</style>
+</head>
+<body>
+<div id="ov"></div>
+<script>
+  // 画面窗口做两件事：
+  //   1) 承载中间浮层（收藏/截帧/更多/信息/进度条），它们画在 mpv 画面之上
+  //   2) 把鼠标事件转回主窗口，播放逻辑仍由渲染层决定
+  const post = (payload) => {
+    if (!window.surface) return;
+    window.surface.send(payload);
+  };
+
+  let lastInputAt = 0;
+  let lastState = {};
+
+  function renderOverlay(html) {
+    const box = document.getElementById('ov');
+    if (!box) return;
+    box.innerHTML = html || '';
+    // 重建后把最新状态补回去，否则进度条会停在初始值 0
+    applyState(lastState, true);
+  }
+
+  // 右键菜单：原生画面会盖住主窗口里的 DOM，所以菜单画在浮层窗口这一层
+  function renderCtx(m) {
+    let menu = document.getElementById('ctx');
+    if (!m || !m.items || !m.items.length) { if (menu) menu.remove(); return; }
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'ctx';
+      menu.className = 'ctx-menu';
+      document.body.appendChild(menu);
+    }
+    menu.innerHTML = m.items.map((it) => it.sep
+      ? '<div class="ctx-sep"></div>'
+      : `<button class="ctx-item" data-i="${it.i}">${it.label}${it.hint ? `<span class="ctx-hint">${it.hint}</span>` : ''}</button>`).join('');
+    menu.style.left = Math.min(m.x, window.innerWidth - menu.offsetWidth - 8) + 'px';
+    menu.style.top = Math.min(m.y, window.innerHeight - menu.offsetHeight - 8) + 'px';
+  }
+
+  function setState(s) {
+    if (!s) return;
+    lastState = Object.assign({}, lastState, s);
+    applyState(s, false);
+  }
+
+  function applyState(s, force) {
+    if (!s) return;
+    const g = (id) => document.getElementById(id);
+    // 用户正在拖动进度条时不要回写，否则会跟手抖
+    if (s.seek !== undefined && (force || Date.now() - lastInputAt > 700)) {
+      const el = g('seek');
+      if (el) el.value = s.seek;
+    }
+    if (s.cur !== undefined) { const el = g('curTime'); if (el) el.textContent = s.cur; }
+    if (s.dur !== undefined) { const el = g('durTime'); if (el) el.textContent = s.dur; }
+    if (s.play !== undefined) { const el = g('playBtn'); if (el) el.textContent = s.play; }
+    if (s.speed !== undefined) { const el = g('speedBtn'); if (el) el.textContent = s.speed; }
+    if (s.vol !== undefined) { const el = g('vol'); if (el) el.value = s.vol; }
+    if (s.muted !== undefined) { const el = g('muteBtn'); if (el) el.textContent = s.muted; }
+  }
+
+  document.addEventListener('click', (e) => {
+    const ctxItem = e.target && e.target.closest ? e.target.closest('#ctx .ctx-item') : null;
+    if (ctxItem) {
+      post({ type: 'ctx-act', i: Number(ctxItem.dataset.i) });
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (document.getElementById('ctx')) {
+      post({ type: 'ctx-close' });
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const hit = e.target && e.target.closest ? e.target.closest('#ov [id]') : null;
+    if (hit && hit.tagName === 'INPUT') {
+      // 滑块（进度条/音量）走 input 事件回传，这里不能再当按钮点一次，
+      // 否则浏览器会重置滑块值，表现为"每次都先跳到开头"
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (hit) {
+      // 浮层上的控件：把 id 传回主窗口，由主窗口执行原来的处理逻辑
+      post({ type: 'act', id: hit.id });
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    post({ type: 'ov-click', x: e.clientX, y: e.clientY });
+  });
+  document.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    post({ type: 'ov-context', x: e.clientX, y: e.clientY });
+  });
+  document.addEventListener('wheel', (e) => {
+    // 浮层内部自己滚动，不触发上下切换
+    if (e.target && e.target.closest && e.target.closest('#ov')) return;
+    e.preventDefault();
+    post({ type: 'ov-wheel', x: e.clientX, y: e.clientY, deltaY: e.deltaY });
+  }, { passive: false });
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el || !el.id) return;
+    lastInputAt = Date.now();
+    post({ type: 'range', id: el.id, value: el.value });
+  });
+
+  if (window.surface) {
+    window.surface.onOverlay(renderOverlay);
+    window.surface.onState(setState);
+    window.surface.onCtx(renderCtx);
+    // 告诉主窗口"我准备好了"，让它把浮层 HTML 和状态重发一次
+    window.surface.ready();
+  }
+</script>
+</body>
+</html>

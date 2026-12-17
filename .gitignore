@@ -1,0 +1,8 @@
+node_modules/
+data/
+release/
+.chrome/
+cache/
+logs/
+*.log
+vendor/mpv/mpv.exe

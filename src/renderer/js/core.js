@@ -1,0 +1,214 @@
+'use strict';
+
+// 全局状态、格式化工具、卡片模板、列表页悬停预览
+// 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let STATE = { stats: {}, scanning: false, sourceRoot: '', dataDir: '', autoplay: true };
+let AUTOPLAY = true;
+let renderSeq = 0;
+let ROUTE_EPOCH = 0;
+const routeAlive = (epoch) => epoch === ROUTE_EPOCH;
+let feed = null;
+let paged = null;      // 收藏/历史/搜索/作者用到的分批列表，换页要销毁
+let playerWork = null;
+let playerQueue = [];
+let pageQueue = [];   // 当前页面渲染出的作品顺序，搜索/收藏页没有 feed 时靠它连播
+let albumIndex = 0;
+let saveAt = 0;
+let autoScan = false;
+let searchHistOpen = false;
+const TASKS = new Map();
+
+// 换页清理：页面自己注册的事件退订 / 定时器 / 全局监听，离开路由时统一执行一次
+const LEAVE_CLEANUPS = [];
+function onLeave(fn) { if (typeof fn === 'function') LEAVE_CLEANUPS.push(fn); }
+function runLeaveCleanups() {
+  while (LEAVE_CLEANUPS.length) {
+    try { LEAVE_CLEANUPS.pop()(); } catch { /* 单项清理失败不影响其它 */ }
+  }
+}
+
+// 全局状态的唯一刷新入口：页面改完数据只调这里，不要再各写一遍 window.idy.state()
+async function refreshState() {
+  try { STATE = await window.idy.state(); } catch { /* 取不到就沿用旧状态 */ }
+  return STATE;
+}
+
+const DENSITY_KEY = 'idy-density';
+function density() { return localStorage.getItem(DENSITY_KEY) || 'std'; }
+function setDensity(v) { localStorage.setItem(DENSITY_KEY, v); }
+function setDensityUI() {
+  $$('[data-density]').forEach((b) => b.classList.toggle('on', b.dataset.density === density()));
+}
+
+function fmtCount(n) {
+  n = Number(n || 0);
+  if (n >= 100000000) return (n / 100000000).toFixed(1).replace(/\.0$/, '') + '亿';
+  if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+  return String(n);
+}
+function fmtDur(ms) {
+  if (!ms) return '';
+  const s = Math.round(ms / 1000);
+  const m = Math.floor(s / 60);
+  return String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function fmtTime(sec) {
+  if (!Number.isFinite(sec)) return '00:00';
+  const s = Math.floor(sec);
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function fmtBytes(b) {
+  b = Number(b || 0);
+  if (b >= 1e12) return (b / 1e12).toFixed(2) + ' TB';
+  if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB';
+  if (b >= 1e6) return (b / 1e6).toFixed(0) + ' MB';
+  return (b / 1e3).toFixed(0) + ' KB';
+}
+function fmtDate(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function fmtYmd(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.add('hidden'), 2400);
+}
+function copyText(t, okMsg = '已复制') {
+  const text = String(t || '');
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    document.body.removeChild(ta);
+    toast(ok ? okMsg : '复制失败，请手动复制');
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast(okMsg)).catch(fallback);
+  } else fallback();
+}
+function avatarHTML(name, cls = '', id = '') {
+  const ch = esc((name || '?').slice(0, 1));
+  return `<div class="avatar ${cls}">${id ? `<img src="idy://avatar/${esc(id)}" onerror="this.remove()">` : ch}</div>`;
+}
+function authorAvatar(authorId) {
+  return authorId ? `idy://avatar/${authorId}` : '';
+}
+
+// 二级页面（作者主页 / 抖音列表 / 搜索 / 回收站…）返回按钮统一走这里：
+// 有上一页就原路退回，没有就回落到所属父级，避免点「返回」直接把应用退掉
+const ROUTE_PARENT = {
+  '#/author': '#/authors', '#/mix': '#/collections', '#/col': '#/collections',
+  '#/search': '#/home', '#/dy': '#/me', '#/trash': '#/settings',
+  '#/repair': '#/me', '#/storage': '#/settings', '#/source': '#/settings',
+  '#/logs': '#/health', '#/dashboard': '#/health',
+};
+function parentRoute(hash = location.hash || '#/home') {
+  const head = hash.split('?')[0].split('/').slice(0, 2).join('/');
+  return ROUTE_PARENT[head] || '#/home';
+}
+function goBack() {
+  if (history.length > 1) { history.back(); return; }
+  location.hash = parentRoute();
+}
+
+let HY = '';
+function hy(s) {
+  const e = esc(s);
+  if (!HY) return e;
+  const q = esc(HY).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return e.replace(new RegExp(q, 'gi'), (m) => `<mark class="hl">${m}</mark>`);
+}
+function cardHTML(w) {
+  const badge = w.kind === 'album' ? '<span class="badge album">图集</span>' : (w.mixId ? '<span class="badge mix">合集</span>' : '');
+  const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
+  const text = w.desc || w.title || '无文案';
+  const likes = w.likes > 0 ? `<span class="lk">♥ ${fmtCount(w.likes)}</span>` : '';
+  return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || ''}">
+    <div class="cover">
+      <div class="ph">▶</div>
+      <img src="idy://thumb/${w.id}" loading="lazy" decoding="async" onload="this.previousElementSibling.style.display='none'" onerror="this.style.display='none'">
+      <div class="cov-top">${badge}${pin}</div>
+      <div class="cov-bot">${likes}${w.durationMs ? `<span class="dur">${fmtDur(w.durationMs)}</span>` : ''}</div>
+    </div>
+    <div class="card-info">
+      <div class="card-desc">${hy(text)}</div>
+      <div class="card-author"><span class="avatar" style="width:20px;height:20px;font-size:9px"><img src="idy://avatar/${w.authorId}" loading="lazy" onerror="this.remove()">${esc((w.author || '?')[0])}</span><span data-author="${w.authorId}">${hy(w.author)}</span><span class="date">${fmtDate(w.createdAt)}</span></div>
+    </div>
+  </div>`;
+}
+
+/* ---------- 列表页悬停无声预览 ---------- */
+// 鼠标停 400ms 才起播，同一时刻只留一个预览，滚走/移开/换页立刻销毁
+const HOVER = { timer: 0, el: null, card: null };
+function stopHoverPreview() {
+  clearTimeout(HOVER.timer);
+  HOVER.timer = 0;
+  if (HOVER.el) {
+    try { HOVER.el.pause(); } catch { }
+    HOVER.el.removeAttribute('src');
+    HOVER.el.remove();
+  }
+  HOVER.el = null;
+  if (HOVER.card) HOVER.card.classList.remove('hovering');
+  HOVER.card = null;
+}
+function startHoverPreview(card) {
+  if (HOVER.card === card) return;
+  stopHoverPreview();
+  const id = card.dataset.work;
+  if (!id || card.dataset.kind !== 'video') return;
+  HOVER.card = card;
+  HOVER.timer = setTimeout(() => {
+    HOVER.timer = 0;
+    if (HOVER.card !== card || !card.isConnected) return;
+    const cover = card.querySelector('.cover');
+    if (!cover) return;
+    const v = document.createElement('video');
+    v.className = 'card-preview';
+    v.muted = true;
+    v.defaultMuted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.src = 'idy://media/' + id;
+    cover.appendChild(v);
+    HOVER.el = v;
+    card.classList.add('hovering');
+    v.play().catch(() => { });
+  }, 400);
+}
+document.addEventListener('mouseover', (e) => {
+  const card = e.target && e.target.closest ? e.target.closest('.card[data-work]') : null;
+  if (card) startHoverPreview(card);
+});
+document.addEventListener('mouseout', (e) => {
+  const card = e.target && e.target.closest ? e.target.closest('.card[data-work]') : null;
+  if (!card || HOVER.card !== card) return;
+  const to = e.relatedTarget;
+  if (to && card.contains(to)) return;
+  stopHoverPreview();
+});
+window.addEventListener('scroll', stopHoverPreview, true);
+
+async function loadWorksPage(opt, offset, limit) {
+  if (opt.mode === 'featured') return window.idy.featured(limit, offset);
+  return window.idy.works({ ...opt, offset, limit });
+}
+

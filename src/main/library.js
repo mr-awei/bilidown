@@ -1,0 +1,3322 @@
+'use strict';
+
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const { Readable } = require('node:stream');
+const { logError } = require('./log');
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+function electronNet() { try { return require('electron').net; } catch { return null; } }
+
+// 抽帧用的 ffmpeg：先认常见安装位置，最后才交给 PATH，免得打包版从快捷方式启动时找不到
+let ffmpegBin = '';
+function ffmpegBinPath() {
+  if (ffmpegBin) return ffmpegBin;
+  const cands = [process.env.IDY_FFMPEG, 'D:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffmpeg.exe'];
+  for (const c of cands) {
+    if (c && fs.existsSync(c)) { ffmpegBin = c; return ffmpegBin; }
+  }
+  ffmpegBin = 'ffmpeg';
+  return ffmpegBin;
+}
+
+const VIDEO_EXT = new Set(['.mp4', '.mkv', '.mov', '.avi', '.webm', '.flv', '.ts', '.m2ts', '.m4v']);
+const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic']);
+// 默认值只作为兜底，真实根目录来自 data/config.json
+const DEFAULT_SOURCE_ROOT = process.env.IDY_SOURCE_ROOT || 'F:\\抖音工具x64\\作品\\作者作品';
+const SOURCE_ROOT = DEFAULT_SOURCE_ROOT;
+function isInside(root, file) {
+  const r = path.resolve(root).toLowerCase();
+  const f = path.resolve(file).toLowerCase();
+  return f.startsWith(r + path.sep) || f === r;
+}
+
+function idOf(text) {
+  return crypto.createHash('sha1').update(text).digest('hex').slice(0, 16);
+}
+function normAuthorKey(s) {
+  return String(s || '').replace(/[\s_\-·.．（）()\u{1F300}-\u{1FAFF}]/gu, '').toLowerCase();
+}
+
+// 目录指纹：递归收集所有子目录的 mtime（只 readdir + stat 目录，不碰文件内容）。
+// 只比作者根目录 mtime 的话，往「合集 / 年份」子目录里加文件是看不出来的。
+async function dirSignature(dir) {
+  const parts = [];
+  const walk = async (d, rel, depth) => {
+    let es;
+    try { es = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      if (!e.isDirectory()) continue;
+      const p = path.join(d, e.name);
+      let m = 0;
+      try { m = (await fsp.stat(p)).mtimeMs; } catch { }
+      parts.push(rel + '/' + e.name + ':' + Math.round(m));
+      if (depth < 3) await walk(p, rel + '/' + e.name, depth + 1);
+    }
+  };
+  await walk(dir, '', 0);
+  let rm = 0;
+  try { rm = (await fsp.stat(dir)).mtimeMs; } catch { }
+  parts.push('@' + Math.round(rm));
+  return crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 16);
+}
+
+// 大文件分片复制：逐块 await，主进程事件循环不会被整块 copyFile 占满
+async function copyThrottled(src, dst, onProgress) {
+  const CHUNK = 4 * 1024 * 1024;
+  const total = (await fsp.stat(src)).size;
+  let done = 0;
+  const rs = fs.createReadStream(src, { highWaterMark: CHUNK });
+  const ws = fs.createWriteStream(dst);
+  await new Promise((resolve, reject) => {
+    rs.on('data', (buf) => {
+      done += buf.length;
+      if (onProgress) onProgress(Math.min(100, Math.round(done / Math.max(1, total) * 100)));
+    });
+    rs.on('error', reject);
+    ws.on('error', reject);
+    ws.on('finish', resolve);
+    rs.pipe(ws);
+  });
+  return total;
+}
+
+function isSqliteFile(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(16);
+      fs.readSync(fd, buf, 0, 16, 0);
+      return buf.toString('utf8', 0, 15) === 'SQLite format 3';
+    } finally { fs.closeSync(fd); }
+  } catch { return false; }
+}
+
+function q(name) {
+  return '"' + String(name).replace(/"/g, '""') + '"';
+}
+
+class Library {
+  constructor(dataDir, opts = {}) {
+    this.dataDir = dataDir;
+    this.sourceRoot = String(opts.sourceRoot || DEFAULT_SOURCE_ROOT).trim();
+    this.thumbDir = path.join(dataDir, 'cache', 'thumbs');
+    this.avatarDir = path.join(dataDir, 'cache', 'avatars');
+    this.dbPath = path.join(dataDir, 'library.db');
+    fs.mkdirSync(this.thumbDir, { recursive: true });
+    fs.mkdirSync(this.avatarDir, { recursive: true });
+    this.db = new DatabaseSync(this.dbPath);
+    this.thumbQueue = [];
+    this.thumbQueueLow = [];
+    this.thumbRunning = 0;
+    this.thumbWaiters = new Map();
+    this.thumbDyTried = new Set();   // 本次进程里试过抖音封面的作品，避免反复走网络
+    this.thumbFailed = new Map();    // 抽帧失败的作品 → 失败时间，短时间内不再重试
+    this.feeds = new Map();
+    this.scanProgress = null;
+    this.scanning = false;
+    this.backingUp = false;
+    this.storageCache = null;
+    this.initSchema();
+    this.autoPrune();
+  }
+
+  // 历史与扫描记录只增不减：启动时做一次保留，别等用户手动清理
+  autoPrune() {
+    const last = Number(this.meta('prune_at') || 0);
+    if (last && Date.now() - last < 24 * 3600 * 1000) return null;
+    const r = this.pruneLogs();
+    this.meta('prune_at', Date.now());
+    return r;
+  }
+
+  pruneLogs({ scans = 50, watch = 3000 } = {}) {
+    const out = { scans: 0, watch: 0, trash: 0 };
+    try {
+      out.scans = this.db.prepare(`DELETE FROM scan_run WHERE id NOT IN
+        (SELECT id FROM scan_run ORDER BY started_at DESC LIMIT ?)`).run(scans).changes;
+      out.watch = this.db.prepare(`DELETE FROM watch WHERE work_id NOT IN
+        (SELECT work_id FROM watch ORDER BY updated_at DESC LIMIT ?)`).run(watch).changes;
+      // 回收站只保留 30 天，超期清掉索引记录（磁盘文件不动）
+      out.trash = this.purgeTrash(30).n;
+    } catch (e) { logError('pruneLogs', e); }
+    return out;
+  }
+
+  // 老库平滑升级：补列，不重建
+  ensureColumns(table, cols) {
+    const have = new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const [name, type] of cols) {
+      if (!have.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
+  }
+
+  initSchema() {
+    const db = this.db;
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA cache_size = -65536;
+      PRAGMA mmap_size = 2147483648;
+
+      CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS author(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, dir_rel TEXT NOT NULL UNIQUE,
+        avatar_path TEXT, uid TEXT, douyin_id TEXT, signature TEXT,
+        work_count INTEGER DEFAULT 0, like_count INTEGER DEFAULT 0,
+        follower_count INTEGER DEFAULT 0, following_count INTEGER DEFAULT 0,
+        last_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS ix_author_name ON author(name);
+
+      CREATE TABLE IF NOT EXISTS mix(
+        id TEXT PRIMARY KEY, author_id TEXT NOT NULL, title TEXT NOT NULL,
+        dir_rel TEXT NOT NULL, cover_path TEXT, item_count INTEGER DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS work(
+        id TEXT PRIMARY KEY, author_id TEXT NOT NULL, author_name TEXT NOT NULL,
+        douyin_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL, filename TEXT,
+        rel_path TEXT NOT NULL, abs_path TEXT NOT NULL, size INTEGER DEFAULT 0,
+        mtime INTEGER, duration_ms INTEGER, width INTEGER, height INTEGER,
+        cover_path TEXT, mix_id TEXT, year INTEGER, quarter INTEGER,
+        created_at INTEGER, status TEXT DEFAULT 'ok'
+      );
+      CREATE INDEX IF NOT EXISTS ix_work_author_time ON work(author_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS ix_work_time ON work(created_at DESC, id);
+      CREATE INDEX IF NOT EXISTS ix_work_title ON work(title);
+      CREATE INDEX IF NOT EXISTS ix_work_douyin ON work(douyin_id);
+
+      CREATE TABLE IF NOT EXISTS work_image(
+        work_id TEXT NOT NULL, idx INTEGER NOT NULL, rel_path TEXT NOT NULL,
+        abs_path TEXT NOT NULL, PRIMARY KEY(work_id, idx)
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS work_fts USING fts5(
+        title, author_name, filename, dy_desc, content='work', content_rowid='rowid',
+        tokenize='trigram'
+      );
+
+      CREATE TABLE IF NOT EXISTS comment(
+        id TEXT PRIMARY KEY, work_id TEXT NOT NULL, user_name TEXT,
+        text TEXT NOT NULL, like_count INTEGER DEFAULT 0, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS ix_comment_work ON comment(work_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS fav(work_id TEXT PRIMARY KEY, created_at INTEGER);
+      CREATE TABLE IF NOT EXISTS watch(
+        work_id TEXT PRIMARY KEY, pos_ms INTEGER DEFAULT 0, dur_ms INTEGER DEFAULT 0,
+        updated_at INTEGER, finished INTEGER DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS like_state(work_id TEXT PRIMARY KEY, liked INTEGER DEFAULT 1, updated_at INTEGER);
+      CREATE TABLE IF NOT EXISTS scan_run(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, root TEXT, started_at INTEGER,
+        finished_at INTEGER, files INTEGER, works INTEGER, authors INTEGER, status TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS collection(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT DEFAULT 'collection', created_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS collection_item(
+        collection_id TEXT NOT NULL, work_id TEXT NOT NULL, added_at INTEGER,
+        PRIMARY KEY(collection_id, work_id)
+      );
+      -- 作者身份变更审计：SEC_UID / 抖音号 / 昵称的每次写入留痕，出事可回溯
+      CREATE TABLE IF NOT EXISTS author_audit(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, author_id TEXT, author_name TEXT,
+        action TEXT, field TEXT, old_value TEXT, new_value TEXT, source TEXT, result TEXT, detail TEXT
+      );
+      CREATE INDEX IF NOT EXISTS ix_author_audit ON author_audit(author_id, at DESC);
+    `);
+
+    this.ensureColumns('author', [
+      ['sec_uid', 'TEXT'], ['dy_nickname', 'TEXT'], ['dy_signature', 'TEXT'],
+      ['dy_work_count', 'INTEGER DEFAULT 0'], ['dy_like_count', 'INTEGER DEFAULT 0'],
+      ['dy_follower_count', 'INTEGER DEFAULT 0'], ['dy_following_count', 'INTEGER DEFAULT 0'],
+      ['avatar_url', 'TEXT'], ['last_aweme_id', 'TEXT'], ['dy_synced_at', 'INTEGER'],
+      ['subscribed', 'INTEGER DEFAULT 0'], ['dy_new_count', 'INTEGER DEFAULT 0'], ['pin_work_id', 'TEXT'],
+      ['pin_synced_at', 'INTEGER'], ['hidden', 'INTEGER DEFAULT 0'], ['collect_removed', 'INTEGER DEFAULT 0'], ['collect_dismissed', 'INTEGER DEFAULT 0'], ['auto_download', 'INTEGER DEFAULT 0'],
+      ['blocked', 'INTEGER DEFAULT 0'], ['alias', 'TEXT']
+    ]);
+    this.ensureColumns('work', [
+      ['dy_desc', 'TEXT'], ['dy_likes', 'INTEGER DEFAULT 0'], ['dy_comments', 'INTEGER DEFAULT 0'],
+      ['dy_collects', 'INTEGER DEFAULT 0'], ['dy_shares', 'INTEGER DEFAULT 0'], ['dy_plays', 'INTEGER DEFAULT 0'],
+      ['dy_cover_url', 'TEXT'], ['dy_duration_ms', 'INTEGER DEFAULT 0'], ['dy_synced_at', 'INTEGER'],
+      ['cover_from', 'TEXT'], ['dy_checked', 'INTEGER'],
+      ['music_path', 'TEXT'], ['music_title', 'TEXT'], ['music_author', 'TEXT'],
+      ['music_duration_ms', 'INTEGER DEFAULT 0'], ['music_at', 'INTEGER'], ['music_state', 'TEXT'],
+      ['shown_at', 'INTEGER'], ['shown_count', 'INTEGER DEFAULT 0'], ['dy_top', 'INTEGER DEFAULT 0'],
+      ['pin_at', 'INTEGER DEFAULT 0'], ['dy_create_time', 'INTEGER DEFAULT 0'],
+      // 回收站：软删除只改状态，30 天后由 autoPrune 清理磁盘引用
+      ['trashed_at', 'INTEGER'], ['video_url', 'TEXT']
+    ]);
+    // FTS 老表没有 dy_desc 列，重建一次（trigram 分词，3 字以上中文可直接 MATCH）
+    const fts = this.db.prepare("SELECT sql FROM sqlite_master WHERE name='work_fts'").get();
+    if (fts && !String(fts.sql).includes('dy_desc')) {
+      this.db.exec("DROP TABLE IF EXISTS work_fts");
+      this.db.exec(`CREATE VIRTUAL TABLE work_fts USING fts5(title, author_name, filename, dy_desc, content='work', content_rowid='rowid', tokenize='trigram')`);
+      this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')");
+    }
+    // 旧的单条 pin_work_id 迁移成本地置顶标记（新逻辑用 work.pin_at，每位作者最多 10 条）
+    this.db.exec("UPDATE work SET pin_at=1 WHERE pin_at=0 AND id IN (SELECT pin_work_id FROM author WHERE pin_work_id IS NOT NULL AND pin_work_id<>'')");
+    // 纯数字文件名标题没有意义，清掉（一次性，代价很小）
+    this.db.exec("UPDATE work SET title='' WHERE length(title)>0 AND title NOT GLOB '*[^0-9]*'");
+  }
+
+  meta(key, value) {
+    if (value === undefined) {
+      const row = this.db.prepare('SELECT value FROM meta WHERE key=?').get(key);
+      return row ? row.value : null;
+    }
+    this.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, String(value));
+    return value;
+  }
+
+  stats() {
+    const one = (sql) => this.db.prepare(sql).get().n;
+    return {
+      authors: one('SELECT COUNT(*) n FROM author WHERE COALESCE(hidden,0)=0'),
+      works: one("SELECT COUNT(*) n FROM work WHERE kind='video' AND status='ok'"),
+      albums: one("SELECT COUNT(*) n FROM work WHERE kind='album' AND status='ok'"),
+      mixes: one('SELECT COUNT(*) n FROM mix'),
+      comments: one('SELECT COUNT(*) n FROM comment'),
+      favs: one('SELECT COUNT(*) n FROM fav'),
+      trash: one("SELECT COUNT(*) n FROM work WHERE status='trash'"),
+      missing: one("SELECT COUNT(*) n FROM work WHERE status='missing'"),
+      bytes: this.db.prepare("SELECT COALESCE(SUM(size),0) s FROM work WHERE status='ok'").get().s,
+      root: this.sourceRoot,
+      rootExists: !!(this.sourceRoot && fs.existsSync(this.sourceRoot)),
+      lastScan: this.meta('last_scan'),
+      lastReconcile: this.meta('last_reconcile'),
+      dbPath: this.dbPath
+    };
+  }
+
+  // 作者/合集的条数是缓存列，增量扫描和下载不会全量重算，久了必然对不上。
+  // 统一按 work 表现状回算，显示层也可以直接查，不再信过期缓存。
+  refreshCounts() {
+    this.db.exec(`UPDATE author SET work_count=(
+      SELECT COUNT(*) FROM work w WHERE w.author_id=author.id AND w.status='ok')`);
+    this.db.exec(`UPDATE mix SET item_count=(
+      SELECT COUNT(*) FROM work w WHERE w.mix_id=mix.id AND w.status='ok')`);
+    this.storageCache = null;
+  }
+
+  authorWorkCount(id) {
+    return this.db.prepare("SELECT COUNT(*) n FROM work WHERE author_id=? AND status='ok'").get(id).n;
+  }
+
+  mixItemCount(id) {
+    return this.db.prepare("SELECT COUNT(*) n FROM work WHERE mix_id=? AND status='ok'").get(id).n;
+  }
+
+  // incremental=true 时按「目录指纹」跳过；deep=true 时强制遍历全部文件，用于校验原地覆盖
+  async scan(onProgress = () => {}, { incremental = false, deep = false } = {}) {
+    this.scanStop = false;
+    this.scanning = true;
+    const started = Date.now();
+    if (!this.sourceRoot) throw new Error('尚未设置素材根目录');
+    if (!fs.existsSync(this.sourceRoot)) throw new Error('素材根目录不存在：' + this.sourceRoot);
+    // 上次扫描如果是被强杀/关机打断的，会留下 running 记录，先结掉，避免体检页一直报「上次扫描中断」
+    try {
+      this.db.prepare("UPDATE scan_run SET status='aborted', finished_at=? WHERE status='running'").run(started);
+    } catch { }
+    const run = this.db.prepare('INSERT INTO scan_run(root,started_at,status) VALUES(?,?,?)').run(this.sourceRoot, started, 'running');
+    const runId = run.lastInsertRowid;
+    const emit = (p) => {
+      this.scanProgress = p;
+      try { onProgress(p); } catch { }
+    };
+    let files = 0;
+    try {
+      const authors = [];
+      const works = [];
+      const images = [];
+      const mixes = [];
+      // 指纹没变 / 扫描被打断的作者：只登记「保留」，不重写行。
+      // 之前这些作者会把整批作品再写一遍（5.7 万行），增量扫描等于全量，WAL 也一直涨。
+      const keep = { authors: new Set(), mixes: new Set() };
+      let carriedWorks = 0;
+      const prevSigs = incremental ? (() => { try { return JSON.parse(this.meta('author_sigs') || '{}'); } catch { return {}; } })() : {};
+      const sigs = {};
+      // 用户在界面上删掉的作者不再自动收录（文件还在，但已被明确隐藏）
+      // 按目录相对路径记隐藏，避免「同名作者」在点赞/收藏分组里被连带隐藏
+      const hiddenNames = new Set(this.db.prepare('SELECT dir_rel,name FROM author WHERE COALESCE(hidden,0)=1').all().map((r) => r.dir_rel || r.name));
+
+      const rootEntries = await fsp.readdir(this.sourceRoot, { withFileTypes: true });
+      // 「我的点赞 / 我的收藏」按普通作者目录处理：下载直接落这一层，不再套一层作者目录
+      const entries = rootEntries
+        .filter((e) => e.isDirectory())
+        .map((e) => ({ name: e.name, dir: path.join(this.sourceRoot, e.name), key: e.name }));
+      const totalDirs = entries.length;
+      let doneDirs = 0;
+      let stopped = false;
+      emit({ phase: 'start', done: 0, total: totalDirs, percent: 0, incremental });
+      for (const ae of entries) {
+        const authorName = ae.name;
+        const relPrefix = '';        // 保留变量名，ID 公式与历史库完全一致
+        const authorKey = ae.key;
+        if (hiddenNames.has(authorKey)) continue;
+        const authorDir = ae.dir;
+        const sig = await dirSignature(authorDir);
+        sigs[authorKey] = sig;
+        doneDirs++;
+        // 取消后不再遍历，但把未处理作者从库里原样带回，避免整体重建时丢作者
+        if (this.scanStop) {
+          stopped = true;
+          const n = this.carryAuthor(keep, relPrefix + authorName);
+          if (n > 0) { carriedWorks += n; files += n; }
+          continue;
+        }
+        if (incremental && !deep && prevSigs[authorKey] && prevSigs[authorKey] === sig) {
+          const n = this.carryAuthor(keep, relPrefix + authorName);
+          if (n >= 0) {
+            carriedWorks += n;
+            files += n;
+            emit({ phase: 'skip', authors: keep.authors.size + authors.length, works: carriedWorks + works.length, current: authorName, done: doneDirs, total: totalDirs, percent: Math.round(doneDirs / Math.max(1, totalDirs) * 100) });
+            continue;
+          }
+        }
+        const info = await this.readAuthorInfo(path.join(authorDir, '作者信息.txt'));
+        const avatar = await this.pickFile(authorDir, ['作者头像.jpg', '作者头像.png', 'avatar.jpg']);
+        const authorId = idOf('author:' + relPrefix + authorName);
+        let authorLastAt = 0;
+
+        const walk = async (dir, rel, ctx) => {
+          if (this.scanStop) return;   // 目录内部也响应取消，大作者目录不会卡住取消操作
+          let entries;
+          try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+          const directVideos = [];
+          const directImages = [];
+          for (const e of entries) {
+            if (e.isFile()) {
+              const ext = path.extname(e.name).toLowerCase();
+              if (VIDEO_EXT.has(ext)) directVideos.push(e.name);
+              else if (IMAGE_EXT.has(ext)) directImages.push(e.name);
+            }
+          }
+
+          if (directImages.length) {
+            const first = directImages[0];
+            const workRel = path.join(rel, first);
+            const workId = idOf('album:' + relPrefix + authorName + '/' + workRel);
+            const st = await fsp.stat(path.join(dir, first)).catch(() => null);
+            const imgStats = await Promise.all(directImages.map((n) => fsp.stat(path.join(dir, n)).catch(() => null)));
+            const totalSize = imgStats.reduce((s, x) => s + (x ? x.size : 0), 0);
+            const title = cleanTitle(path.basename(dir));
+            const douyinId = (path.basename(dir).match(/^(\d{8,})/) || [])[1] || '';
+            const t = st ? st.mtimeMs : Date.now();
+            authorLastAt = Math.max(authorLastAt, t);
+            works.push({
+              id: workId, author_id: authorId, author_name: authorName, douyin_id: douyinId,
+              kind: 'album', title, filename: path.basename(dir), rel_path: relPrefix + workRel,
+              abs_path: path.join(dir, first), size: totalSize, mtime: t, duration_ms: 0,
+              width: 0, height: 0, cover_path: null, mix_id: ctx.mixId || null,
+              year: ctx.year || 0, quarter: ctx.quarter || 0, created_at: t, status: 'ok'
+            });
+            for (let i = 0; i < directImages.length; i++) {
+              images.push({ work_id: workId, idx: i, rel_path: relPrefix + path.join(rel, directImages[i]), abs_path: path.join(dir, directImages[i]) });
+            }
+            files += directImages.length;
+            return;
+          }
+
+          for (const v of directVideos) {
+            const vRel = path.join(rel, v);
+            const vId = idOf('video:' + relPrefix + vRel);
+            const st = await fsp.stat(path.join(dir, v)).catch(() => null);
+            const meta = parseName(v);
+            const t = st ? st.mtimeMs : Date.now();
+            authorLastAt = Math.max(authorLastAt, t);
+            works.push({
+              id: vId, author_id: authorId, author_name: authorName, douyin_id: meta.id,
+              kind: 'video', title: meta.title, filename: v, rel_path: relPrefix + vRel,
+              abs_path: path.join(dir, v), size: st ? st.size : 0, mtime: t,
+              duration_ms: 0, width: 0, height: 0, cover_path: null, mix_id: ctx.mixId || null,
+              year: ctx.year || 0, quarter: ctx.quarter || 0, created_at: t, status: 'ok'
+            });
+            files++;
+          }
+
+          for (const e of entries) {
+            if (!e.isDirectory()) continue;
+            const name = e.name;
+            const subRel = path.join(rel, name);
+            const year = (name.match(/^(\d{4})年/) || [])[1];
+            const quarter = (name.match(/第(\d)季度/) || [])[1];
+            if (year) {
+              await walk(path.join(dir, name), subRel, { ...ctx, year: Number(year), quarter: Number(quarter || 0) });
+            } else if (quarter) {
+              await walk(path.join(dir, name), subRel, { ...ctx, quarter: Number(quarter) });
+            } else if (path.dirname(rel) === '' && !ctx.isYear) {
+              // 作者根下的非年份目录 = 合集
+              const mixId = idOf('mix:' + relPrefix + authorName + '/' + subRel);
+              mixes.push({ id: mixId, author_id: authorId, title: name, dir_rel: subRel, cover_path: null, item_count: 0 });
+              await walk(path.join(dir, name), subRel, { ...ctx, mixId, isYear: false });
+            } else {
+              await walk(path.join(dir, name), subRel, ctx);
+            }
+          }
+        };
+
+        // 作者根：年份目录按年/季度下钻；非年份目录作为合集
+        const authorEntries = await fsp.readdir(authorDir, { withFileTypes: true });
+        for (const e of authorEntries) {
+          if (e.isDirectory()) {
+            const name = e.name;
+            const year = (name.match(/^(\d{4})年/) || [])[1];
+            if (year) {
+              await walk(path.join(authorDir, name), name, { year: Number(year), quarter: 0, isYear: true });
+            } else if (name !== '作者头像.jpg') {
+              const mixId = idOf('mix:' + relPrefix + authorName + '/' + name);
+              mixes.push({ id: mixId, author_id: authorId, title: name, dir_rel: name, cover_path: null, item_count: 0 });
+              await walk(path.join(authorDir, name), name, { mixId, isYear: false });
+            }
+          } else {
+            const ext = path.extname(e.name).toLowerCase();
+            if (VIDEO_EXT.has(ext)) {
+              const st = await fsp.stat(path.join(authorDir, e.name)).catch(() => null);
+              const meta = parseName(e.name);
+              const t = st ? st.mtimeMs : Date.now();
+              authorLastAt = Math.max(authorLastAt, t);
+              works.push({
+                id: idOf('video:' + relPrefix + authorName + '/' + e.name), author_id: authorId, author_name: authorName,
+                douyin_id: meta.id, kind: 'video', title: meta.title, filename: e.name,
+                rel_path: relPrefix + e.name, abs_path: path.join(authorDir, e.name), size: st ? st.size : 0,
+                mtime: t, duration_ms: 0, width: 0, height: 0, cover_path: null, mix_id: null,
+                year: 0, quarter: 0, created_at: t, status: 'ok'
+              });
+              files++;
+            }
+          }
+        }
+        authors.push({
+          id: authorId, name: authorName, dir_rel: relPrefix + authorName, avatar_path: avatar,
+          uid: info['作者UID'] || '', douyin_id: info['作者抖音号'] || '', signature: info['签名'] || '',
+          work_count: 0, like_count: Number(info['获赞数'] || 0),
+          follower_count: Number(info['粉丝数'] || 0), following_count: Number(info['关注数'] || 0),
+          sec_uid: info['作者SEC_UID'] || '', avatar_url: info['头像地址'] || '',
+          dy_work_count: Number(info['作品数'] || 0), last_aweme_id: info['最后作品ID'] || '',
+          last_at: authorLastAt
+        });
+        if (this.scanStop) stopped = true;
+        emit({ phase: 'scan', authors: authors.length, works: works.length, current: authorName, done: doneDirs, total: totalDirs, percent: Math.round(doneDirs / Math.max(1, totalDirs) * 100) });
+      }
+
+      const deduped = [];
+      const byId = new Map();
+      for (const w of works) {
+        const prev = byId.get(w.id);
+        if (prev) {
+          if (prev.rel_path === w.rel_path) continue;
+          w.id = idOf(w.id + ':' + w.rel_path);
+        }
+        byId.set(w.id, w);
+        deduped.push(w);
+      }
+      const mixSeen = new Set();
+      for (let i = mixes.length - 1; i >= 0; i--) {
+        if (mixSeen.has(mixes[i].id)) mixes.splice(i, 1); else mixSeen.add(mixes[i].id);
+      }
+      works.length = 0;
+      works.push(...deduped);
+      // 增量扫描且目录全没变：一行都不用写，直接收尾（原来是重刷 5 万多行）
+      const nothingChanged = !authors.length && !works.length && !images.length && !mixes.length && keep.authors.size > 0;
+      if (!nothingChanged) {
+        // 写库阶段可能几秒到几十秒，必须给进度，否则界面看着就是「卡在 100%」
+        await this.writeAll(authors, works, images, mixes, (done, total) => {
+          emit({ phase: 'write', done, total, percent: total ? Math.round(done / total * 100) : 0, current: '写入索引' });
+        }, keep);
+      }
+      this.meta('needs_rescan', '0');
+      this.db.prepare("UPDATE scan_run SET finished_at=?,files=?,works=?,authors=?,status='ok' WHERE id=?")
+        .run(Date.now(), files, works.length, authors.length, runId);
+      this.meta('last_scan', new Date().toISOString());
+      this.meta('source_root', this.sourceRoot);
+      this.meta('author_sigs', JSON.stringify(sigs));
+      this.meta('author_mtimes', JSON.stringify(sigs)); // 兼容老版本字段
+      emit({ phase: 'done', authors: authors.length, works: works.length, incremental, deep, stopped, done: doneDirs, total: totalDirs, percent: 100 });
+      return { ...this.stats(), stopped, deep, incremental };
+    } catch (err) {
+      this.db.prepare("UPDATE scan_run SET finished_at=?,status='error' WHERE id=?").run(Date.now(), runId);
+      logError('scan', err);
+      throw err;
+    } finally {
+      this.scanStop = false;
+      this.scanning = false;
+    }
+  }
+
+  // 用「插入或更新 + 保留表」代替「整表删除后重插」：
+  // 中途失败最多留下多余数据（不会变成空库），因此可以按批提交并让出事件循环，
+  // 几万条作品也不会把主进程卡住几秒。
+  async writeAll(authors, works, images, mixes, onProgress = () => {}, keep = null) {
+    const db = this.db;
+    const totalRows = Math.max(1, authors.length + works.length + images.length);
+    let wroteRows = 0;
+    const rwIds = new Set(works.map((w) => w.id));
+    // 重扫会清表，订阅状态要保住；顺手算出本次新增量给订阅作者
+    const subs = new Map(db.prepare('SELECT id,subscribed,dy_new_count FROM author WHERE subscribed=1').all().map((a) => [a.id, a]));
+    // 重扫会 DELETE author，抖音侧补来的头像缓存 / SEC_UID / 同步时间必须原样带回去，否则每扫一次就丢一次
+    const oldAuthors = new Map(db.prepare('SELECT * FROM author').all().map((a) => [a.id, a]));
+    const prevScan = Date.parse(this.meta('last_scan') || '') || 0;
+    const newBy = new Map();
+    if (prevScan) for (const w of works) if ((w.created_at || 0) > prevScan) newBy.set(w.author_id, (newBy.get(w.author_id) || 0) + 1);
+    // 抖音置顶与作者手动置顶同样不能被重扫清掉
+    const tops = db.prepare("SELECT douyin_id FROM work WHERE dy_top=1 AND douyin_id<>''").all().map((r) => r.douyin_id);
+    const pins = db.prepare('SELECT id,pin_at FROM work WHERE pin_at>0').all();
+    // 抖音真实发布时间/置顶一样要跨重扫保留
+    const dates = db.prepare('SELECT id,dy_create_time FROM work WHERE dy_create_time>0').all();
+    // 已进回收站的作品重扫不复活：文件还在，但用户已经删过
+    const trashed = new Set(db.prepare("SELECT id FROM work WHERE status='trash'").all().map((r) => r.id));
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS keep_work(id TEXT PRIMARY KEY)');
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS keep_author(id TEXT PRIMARY KEY)');
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS keep_mix(id TEXT PRIMARY KEY)');
+    // rw_work：本次真正要重写的作品。图集图片只删这些作品的旧图，
+    // 否则「原样保留」的作品图片会被清掉却没重插。
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS rw_work(id TEXT PRIMARY KEY)');
+    db.exec('DELETE FROM keep_work; DELETE FROM keep_author; DELETE FROM keep_mix; DELETE FROM rw_work;');
+    const insKA = db.prepare('INSERT OR IGNORE INTO keep_author(id) VALUES(?)');
+    const insKW = db.prepare('INSERT OR IGNORE INTO keep_work(id) VALUES(?)');
+    const insKM = db.prepare('INSERT OR IGNORE INTO keep_mix(id) VALUES(?)');
+    const insRW = db.prepare('INSERT OR IGNORE INTO rw_work(id) VALUES(?)');
+    let batch = 0;
+    // 每 800 行提交一次并让出事件循环，UI 不会整段卡死
+    const tick = async () => {
+      wroteRows++;
+      if (++batch % 800 !== 0) return;
+      db.exec('COMMIT');
+      await new Promise((r) => setImmediate(r));
+      db.exec('BEGIN IMMEDIATE');
+      // 每 800 行汇报一次写库进度，界面才不会像卡死
+      try { onProgress(wroteRows, totalRows); } catch { }
+    };
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      // 「原样保留」的作者：登记到 keep_author（+ 它们的合集），后面的 DELETE 就不会碰它们
+      if (keep) {
+        for (const id of keep.authors) insKA.run(id);
+        for (const id of keep.mixes) insKM.run(id);
+      }
+      const insA = db.prepare(`INSERT INTO author(id,name,dir_rel,avatar_path,uid,douyin_id,signature,work_count,like_count,follower_count,following_count,sec_uid,avatar_url,dy_work_count,last_aweme_id,last_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, dir_rel=excluded.dir_rel,
+          avatar_path=COALESCE(excluded.avatar_path, author.avatar_path),
+          uid=COALESCE(NULLIF(excluded.uid,''), author.uid),
+          douyin_id=COALESCE(NULLIF(excluded.douyin_id,''), author.douyin_id),
+          signature=CASE WHEN excluded.signature<>'' THEN excluded.signature ELSE author.signature END,
+          sec_uid=COALESCE(NULLIF(excluded.sec_uid,''), author.sec_uid),
+          avatar_url=COALESCE(NULLIF(excluded.avatar_url,''), author.avatar_url),
+          work_count=excluded.work_count, like_count=excluded.like_count,
+          follower_count=excluded.follower_count, following_count=excluded.following_count,
+          dy_work_count=CASE WHEN author.dy_synced_at IS NOT NULL THEN author.dy_work_count ELSE excluded.dy_work_count END,
+          last_aweme_id=CASE WHEN author.dy_synced_at IS NOT NULL THEN author.last_aweme_id ELSE excluded.last_aweme_id END,
+          last_at=excluded.last_at`);
+      const resetDyProfileOnIdentityChange = db.prepare(`UPDATE author
+        SET dy_nickname=NULL, dy_signature='', dy_like_count=0, dy_follower_count=0, dy_following_count=0,
+          dy_work_count=?, last_aweme_id=?, dy_synced_at=NULL WHERE id=?`);
+      for (const a of authors) {
+        const o = oldAuthors.get(a.id) || {};
+        const avatarPath = a.avatar_path || (o.avatar_path && fs.existsSync(o.avatar_path) ? o.avatar_path : null);
+        const nextSec = a.sec_uid || o.sec_uid || '';
+        const nextUid = a.uid || o.uid || '';
+        const nextDouyinId = a.douyin_id || o.douyin_id || '';
+        const secChanged = !!(o.sec_uid && nextSec && o.sec_uid !== nextSec);
+        const uidChanged = !!(o.uid && nextUid && String(o.uid) !== String(nextUid));
+        const douyinChanged = !!(o.douyin_id && nextDouyinId && String(o.douyin_id) !== String(nextDouyinId));
+        const identityChanged = secChanged || uidChanged || douyinChanged;
+        insKA.run(a.id);
+        insA.run(a.id, a.name, a.dir_rel, avatarPath,
+          nextUid, nextDouyinId, a.signature || o.signature || '',
+          0, a.like_count || o.like_count || 0, a.follower_count || o.follower_count || 0, a.following_count || o.following_count || 0,
+          nextSec, a.avatar_url || o.avatar_url || '',
+          a.dy_work_count || o.dy_work_count || 0, a.last_aweme_id || o.last_aweme_id || '', a.last_at);
+        if (identityChanged) {
+          resetDyProfileOnIdentityChange.run(Number(a.dy_work_count) || 0, a.last_aweme_id || '', a.id);
+          this.auditAuthor(a.id, secChanged ? 'rebind-sec' : 'identity-reconcile', {
+            field: 'sec_uid|uid|douyin_id',
+            old: `${o.sec_uid || ''}|${o.douyin_id || ''}|${o.uid || ''}`,
+            next: `${nextSec}|${nextDouyinId}|${nextUid}`,
+            source: 'author-info-txt',
+            detail: '扫描作者信息.txt 校正身份，并清空上一绑定的抖音资料缓存；本地作品不删除。',
+          });
+        }
+        await tick();
+      }
+
+      const insW = db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,duration_ms,width,height,cover_path,mix_id,year,quarter,created_at,status)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET author_id=excluded.author_id, author_name=excluded.author_name,
+          douyin_id=excluded.douyin_id, kind=excluded.kind, title=excluded.title, filename=excluded.filename,
+          rel_path=excluded.rel_path, abs_path=excluded.abs_path, size=excluded.size, mtime=excluded.mtime,
+          duration_ms=excluded.duration_ms, width=excluded.width, height=excluded.height,
+          cover_path=COALESCE(work.cover_path, excluded.cover_path), mix_id=excluded.mix_id,
+          year=excluded.year, quarter=excluded.quarter, created_at=excluded.created_at, status='ok'`);
+      const counts = new Map();
+      for (const w of works) {
+        insKW.run(w.id);
+        insRW.run(w.id);
+        // 回收站里的作品只保留索引占位，不再回写成正常作品
+        if (trashed.has(w.id)) { counts.set(w.author_id, (counts.get(w.author_id) || 0) + 1); continue; }
+        insW.run(w.id, w.author_id, w.author_name, w.douyin_id, w.kind, w.title, w.filename, w.rel_path, w.abs_path, w.size, w.mtime, w.duration_ms, w.width, w.height, w.cover_path, w.mix_id, w.year, w.quarter, w.created_at, w.status);
+        counts.set(w.author_id, (counts.get(w.author_id) || 0) + 1);
+        await tick();
+      }
+      const updA = db.prepare('UPDATE author SET work_count=? WHERE id=?');
+      for (const [id, n] of counts) updA.run(n, id);
+      const subA = db.prepare('UPDATE author SET subscribed=1, dy_new_count=? WHERE id=?');
+      for (const [id, a] of subs) if (counts.has(id)) subA.run((a.dy_new_count || 0) + (newBy.get(id) || 0), id);
+      // 这两类只可能出现在「本次重写过」的行上（新 id 对不上旧记录），
+      // 所以只回填 rw_work 里的，别再对全库几万行空跑一遍 UPDATE
+      if (pins.length) {
+        const setPin = db.prepare('UPDATE work SET pin_at=? WHERE id=?');
+        for (const p of pins) if (rwIds.has(p.id)) setPin.run(p.pin_at, p.id);
+      }
+      if (tops.length) {
+        const setTop = db.prepare('UPDATE work SET dy_top=1 WHERE douyin_id=?');
+        for (const t of tops) setTop.run(t);
+      }
+      if (dates.length) {
+        const setDate = db.prepare('UPDATE work SET dy_create_time=? WHERE id=?');
+        for (const d of dates) if (rwIds.has(d.id)) setDate.run(d.dy_create_time, d.id);
+      }
+
+      // 图集图片：只清本次重写作品的旧图，保留作者（没扫）的图片绝不能动
+      db.exec('DELETE FROM work_image WHERE work_id IN (SELECT id FROM rw_work)');
+      const insI = db.prepare('INSERT OR REPLACE INTO work_image(work_id,idx,rel_path,abs_path) VALUES(?,?,?,?)');
+      for (const i of images) {
+        insI.run(i.work_id, i.idx, i.rel_path, i.abs_path);
+        await tick();
+      }
+
+      const insM = db.prepare(`INSERT INTO mix(id,author_id,title,dir_rel,cover_path,item_count) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET author_id=excluded.author_id, title=excluded.title,
+          dir_rel=excluded.dir_rel, item_count=excluded.item_count`);
+      const mixCount = new Map();
+      for (const w of works) if (w.mix_id) mixCount.set(w.mix_id, (mixCount.get(w.mix_id) || 0) + 1);
+      for (const m of mixes) {
+        insKM.run(m.id);
+        insM.run(m.id, m.author_id, m.title, m.dir_rel, m.cover_path, mixCount.get(m.id) || 0);
+      }
+
+      // 清理磁盘上已不存在的记录（回收站里的作品除外）：
+      // 整个作者被跳过时它的作品没进 keep_work，靠 keep_author 兜住，不能当成「文件已删」
+      db.exec(`DELETE FROM work WHERE id NOT IN (SELECT id FROM keep_work)
+        AND author_id NOT IN (SELECT id FROM keep_author) AND status<>'trash'`);
+      db.exec(`DELETE FROM work_image WHERE work_id NOT IN (SELECT id FROM keep_work)
+        AND work_id NOT IN (SELECT id FROM rw_work)
+        AND work_id NOT IN (SELECT id FROM work WHERE author_id IN (SELECT id FROM keep_author))`);
+      // 隐藏作者（用户手动删除过）不随重扫消失，否则下次扫描又会冒出来
+      db.exec('DELETE FROM author WHERE id NOT IN (SELECT id FROM keep_author) AND COALESCE(hidden,0)=0');
+      db.exec('DELETE FROM mix WHERE id NOT IN (SELECT id FROM keep_mix) AND author_id NOT IN (SELECT id FROM keep_author)');
+      // 增量扫描会跳过未变动的作者，必须按全库重算一次，否则作者页继续显示 0
+      this.refreshCounts();
+
+      db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')");
+      db.exec('COMMIT');
+      // 扫描完把 WAL 并回主库：不并的话 -wal 会一直涨（之前积到 30MB+）
+      try { db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch { }
+      this.storageCache = null;
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch { }
+      // 半途失败：标记一次全量重扫，数据体检里会提示
+      try { this.meta('needs_rescan', '1'); } catch { }
+      throw e;
+    }
+  }
+
+  async readAuthorInfo(file) {
+    const out = {};
+    let text = '';
+    try { text = await fsp.readFile(file, 'utf8'); } catch { return out; }
+    let lastKey = null;
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^([^：:]+)[：:](.*)$/);
+      if (m) {
+        lastKey = m[1].trim();
+        out[lastKey] = m[2].trim();
+      } else if (lastKey && line.trim()) {
+        out[lastKey] = (out[lastKey] ? out[lastKey] + '\n' : '') + line.trim();
+      }
+    }
+    return out;
+  }
+
+  authorInfoPath(dirRel) {
+    return path.join(this.sourceRoot, String(dirRel || ''), '作者信息.txt');
+  }
+
+  formatAuthorInfo(a) {
+    const oneLine = (v) => String(v == null ? '' : v).replace(/\s*\r?\n+\s*/g, ' ').trim();
+    const num = (...vals) => {
+      for (const v of vals) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) return Math.round(n);
+      }
+      return 0;
+    };
+    const signature = String(a.dy_signature || a.signature || '').trim();
+    return [
+      `作者昵称：${oneLine(a.dy_nickname || a.name)}`,
+      `作者SEC_UID：${oneLine(a.sec_uid)}`,
+      `作者UID：${oneLine(a.uid)}`,
+      `作者抖音号：${oneLine(a.douyin_id)}`,
+      `作品数：${num(a.dy_work_count, a.local_work_count)}`,
+      `获赞数：${num(a.dy_like_count, a.like_count)}`,
+      `粉丝数：${num(a.dy_follower_count, a.follower_count)}`,
+      `关注数：${num(a.dy_following_count, a.following_count)}`,
+      '喜欢作品数：0',
+      '音乐作品数：0',
+      '音乐作品被使用数：0',
+      `头像地址：${oneLine(a.avatar_url)}`,
+      `最后作品ID：${oneLine(a.last_aweme_id)}`,
+      `签名：${signature}`,
+      '',
+    ].join('\r\n');
+  }
+
+  // 只补不存在或 0 字节的 作者信息.txt，绝不覆盖下载器/用户已有文件。
+  writeMissingAuthorInfoFile(authorId) {
+    const a = this.db.prepare(`SELECT a.*,
+      (SELECT COUNT(*) FROM work w WHERE w.author_id=a.id AND w.status='ok') AS local_work_count
+      FROM author a WHERE a.id=?`).get(authorId);
+    if (!a) return { skipped: 'author-missing' };
+    if (/^(我的点赞|我的收藏)(?:\/|$)/.test(a.dir_rel || '')) return { skipped: 'virtual-group' };
+    const dir = path.join(this.sourceRoot, a.dir_rel || a.name);
+    if (!isInside(this.sourceRoot, dir)) return { skipped: 'bad-dir' };
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { skipped: 'dir-missing' };
+    const file = path.join(dir, '作者信息.txt');
+    if (fs.existsSync(file) && fs.statSync(file).size > 0) return { skipped: 'exists', file };
+    fs.writeFileSync(file, this.formatAuthorInfo(a), 'utf8');
+    if (fs.statSync(file).size <= 0) throw new Error('作者信息.txt 写入为空');
+    return { written: true, file };
+  }
+
+  backfillAuthorInfoFiles(opt = {}) {
+    const rows = this.db.prepare(`SELECT id,name,dir_rel FROM author
+      WHERE dir_rel NOT LIKE '我的点赞%' AND dir_rel NOT LIKE '我的收藏%'
+      ORDER BY name COLLATE NOCASE`).all();
+    const result = { total: rows.length, written: 0, skipped: 0, errors: [] };
+    for (const a of rows) {
+      try {
+        if (opt.dryRun) {
+          const file = this.authorInfoPath(a.dir_rel);
+          const dir = path.dirname(file);
+          const need = fs.existsSync(dir) && (!fs.existsSync(file) || fs.statSync(file).size === 0);
+          if (need) result.written++;
+          else result.skipped++;
+          continue;
+        }
+        const r = this.writeMissingAuthorInfoFile(a.id);
+        if (r.written) result.written++;
+        else result.skipped++;
+      } catch (e) {
+        result.errors.push({ name: a.name, error: e.message });
+      }
+    }
+    return result;
+  }
+
+  authorAvatarPath(dirRel, ext = 'jpg') {
+    return path.join(this.sourceRoot, String(dirRel || ''), `作者头像.${ext}`);
+  }
+
+  // 旧采集工具会在作者目录放「作者头像.jpg/png」。只补缺失文件，不覆盖用户已有头像。
+  saveAvatarToAuthorDir(authorId, sourceFile = '') {
+    const a = this.db.prepare('SELECT id,name,dir_rel,avatar_path FROM author WHERE id=?').get(authorId);
+    if (!a) return { skipped: 'author-missing' };
+    if (/^(我的点赞|我的收藏)(?:\/|$)/.test(a.dir_rel || '')) return { skipped: 'virtual-group' };
+    const dir = path.join(this.sourceRoot, a.dir_rel || a.name);
+    if (!isInside(this.sourceRoot, dir)) return { skipped: 'bad-dir' };
+    const existing = ['作者头像.jpg', '作者头像.png']
+      .map((n) => path.join(dir, n))
+      .find((f) => fs.existsSync(f) && fs.statSync(f).size > 0);
+    if (existing) return { skipped: 'exists', file: existing };
+
+    const cacheFile = path.join(this.avatarDir, a.id + '.jpg');
+    const src = [sourceFile, a.avatar_path, cacheFile].find((f) => f && fs.existsSync(f) && fs.statSync(f).size > 0);
+    if (!src) return { skipped: 'source-missing' };
+    fs.mkdirSync(dir, { recursive: true });
+    const target = this.authorAvatarPath(a.dir_rel || a.name, 'jpg');
+    fs.copyFileSync(src, target);
+    if (!fs.existsSync(target) || fs.statSync(target).size <= 0) throw new Error('作者头像.jpg 写入为空');
+    return { written: true, file: target };
+  }
+
+  backfillAuthorAvatarFiles(opt = {}) {
+    const rows = this.db.prepare(`SELECT id,name,dir_rel,avatar_path FROM author
+      WHERE dir_rel NOT LIKE '我的点赞%' AND dir_rel NOT LIKE '我的收藏%'
+      ORDER BY name COLLATE NOCASE`).all();
+    const result = { total: rows.length, written: 0, skipped: 0, missing: 0, errors: [] };
+    for (const a of rows) {
+      try {
+        if (opt.dryRun) {
+          const dir = path.join(this.sourceRoot, a.dir_rel || a.name);
+          const has = ['作者头像.jpg', '作者头像.png'].some((n) => {
+            const f = path.join(dir, n);
+            return fs.existsSync(f) && fs.statSync(f).size > 0;
+          });
+          if (has) result.skipped++;
+          else if ((a.avatar_path && fs.existsSync(a.avatar_path)) || fs.existsSync(path.join(this.avatarDir, a.id + '.jpg'))) result.written++;
+          else result.missing++;
+          continue;
+        }
+        const r = this.saveAvatarToAuthorDir(a.id);
+        if (r.written) result.written++;
+        else if (r.skipped === 'source-missing') result.missing++;
+        else result.skipped++;
+      } catch (e) {
+        result.errors.push({ name: a.name, error: e.message });
+      }
+    }
+    return result;
+  }
+
+  // 把「目录指纹没变」的作者整体标记为保留：只记 ID，不读整行，
+  // 扫描结束时这些行原样留在库里（原来会把它们再写一遍，增量扫描等于全量）
+  carryAuthor(keep, dirRel) {
+    const a = this.db.prepare('SELECT id FROM author WHERE dir_rel=?').get(dirRel);
+    if (!a) return -1;                    // 库里没有这个作者（新目录/清过库）→ 老实走完整扫描
+    keep.authors.add(a.id);
+    for (const r of this.db.prepare('SELECT id FROM mix WHERE author_id=?').all(a.id)) keep.mixes.add(r.id);
+    // 只返回条数用于统计；作品行本身不动，不必把上万个 ID 读出来再写一遍
+    return this.db.prepare('SELECT COUNT(*) n FROM work WHERE author_id=?').get(a.id).n;
+  }
+
+  cancelScan() {
+    this.scanStop = true;
+    if (this.scanProgress) this.scanProgress = { ...this.scanProgress, phase: 'cancelling' };
+    return true;
+  }
+
+  async pickFile(dir, names) {
+    for (const n of names) {
+      try { await fsp.access(path.join(dir, n)); return path.join(dir, n); } catch { }
+    }
+    return null;
+  }
+
+  listWorks({ offset = 0, limit = 40, sort = 'new', authorId = null, kind = null, mixId = null } = {}) {
+    const where = ["w.status='ok'"];
+    const args = [];
+    if (authorId) { where.push('w.author_id=?'); args.push(authorId); }
+    if (kind) { where.push('w.kind=?'); args.push(kind); }
+    if (mixId) { where.push('w.mix_id=?'); args.push(mixId); }
+    const order = authorId
+      ? `(w.pin_at>0 OR w.dy_top=1) DESC, w.pin_at DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ${sort === 'old' ? 'ASC' : 'DESC'}, w.id`
+      : (sort === 'old' ? 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ASC, w.id' : 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, w.id');
+    const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .all(...args, limit, offset);
+    return rows.map((w) => ({ ...mapWork(w), pinned: !!(w.dy_top || w.pin_at > 0), dyTop: !!w.dy_top, userPin: !!w.pin_at }));
+  }
+
+  listFeatured(limit = 40, offset = 0) {
+    const rows = this.db.prepare(`
+      WITH ranked AS (
+        SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.author_id ORDER BY COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC) rn
+        FROM work w WHERE w.status='ok'
+      )
+      SELECT * FROM ranked WHERE rn<=4 ORDER BY COALESCE(NULLIF(dy_create_time,0),created_at) DESC LIMIT ? OFFSET ?`).all(limit, offset);
+    return rows.map(mapWork);
+  }
+
+  // 首页信息流：每次进入重新洗牌。没展示过的优先，24h 内展示过的、看过（尤其看完的）降权
+  startFeed({ mode = 'home', kind = null, limit = 60 } = {}) {
+    const wt = `(CASE WHEN h.finished=1 THEN 0.10
+                      WHEN h.work_id IS NOT NULL AND h.updated_at > ? THEN 0.45
+                      WHEN h.work_id IS NOT NULL THEN 0.9 ELSE 1 END)
+                * (CASE WHEN w.shown_count IS NULL OR w.shown_count=0 THEN 1.0
+                        WHEN w.shown_at > ? THEN 0.35 ELSE 0.8 END)`;
+    const now = Date.now();
+    const args = [now - 72 * 3600 * 1000, now - 24 * 3600 * 1000];
+    let sql;
+    if (mode === 'featured') {
+      sql = `WITH ranked AS (SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.author_id ORDER BY COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC) rn
+        FROM work w WHERE w.status='ok'${kind ? ' AND w.kind=?' : ''})
+        SELECT w.id AS id, ${wt} AS wt FROM ranked w LEFT JOIN watch h ON h.work_id=w.id WHERE w.rn<=4`;
+      if (kind) args.push(kind);
+    } else {
+      sql = `SELECT w.id AS id, ${wt} AS wt FROM work w LEFT JOIN watch h ON h.work_id=w.id
+        WHERE w.status='ok'${kind ? ' AND w.kind=?' : ''}`;
+      if (kind) args.push(kind);
+    }
+    const rows = this.db.prepare(sql).all(...args);
+    const keyed = rows.map((r) => [Math.pow(Math.random(), 1 / Math.max(r.wt, 0.001)), r.id]);
+    keyed.sort((a, b) => b[0] - a[0]);
+    const feedId = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    this.feeds.set(feedId, { ids: keyed.map((k) => k[1]), at: now });
+    for (const [k, v] of this.feeds) if (this.feeds.size > 6 || now - v.at > 900000) this.feeds.delete(k);
+    return { feedId, total: rows.length, items: this.feedPage(feedId, 0, limit) };
+  }
+
+  feedPage(feedId, offset = 0, limit = 60) {
+    const f = this.feeds.get(feedId);
+    if (!f) return [];
+    const ids = f.ids.slice(offset, offset + limit);
+    if (!ids.length) return [];
+    const rows = this.db.prepare(`SELECT * FROM work WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    this.db.prepare(`UPDATE work SET shown_at=?, shown_count=COALESCE(shown_count,0)+1
+      WHERE id IN (${ids.map(() => '?').join(',')})`).run(Date.now(), ...ids);
+    return ids.map((i) => byId.get(i)).filter(Boolean).map(mapWork);
+  }
+
+  getWork(id) {
+    const row = this.db.prepare('SELECT * FROM work WHERE id=?').get(id);
+    if (!row) return null;
+    const work = mapWork(row);
+    work.dyTop = !!row.dy_top;
+    work.userPin = !!row.pin_at;
+    work.pinned = !!(row.dy_top || row.pin_at);
+    work.images = this.db.prepare('SELECT idx,abs_path FROM work_image WHERE work_id=? ORDER BY idx').all(id);
+    // 历史数据里图集体积可能被记成 0，打开时顺手按真实文件大小回填
+    if (row.kind === 'album' && !row.size && work.images.length) {
+      let bytes = 0;
+      for (const im of work.images) { try { bytes += fs.statSync(im.abs_path).size; } catch { } }
+      if (bytes) { this.db.prepare('UPDATE work SET size=? WHERE id=?').run(bytes, id); work.size = bytes; this.storageCache = null; }
+    }
+    return work;
+  }
+
+  // 作者库：支持搜索、排序、只看已关注、只看有新作品，并返回真实总数（虚拟分组「我的点赞/我的收藏」不算作者）
+  listAuthors({ offset = 0, limit = 60, q: kw = '', sort = 'recent', subscribedOnly = false, hasNew = false } = {}) {
+    const like = '%' + String(kw || '').trim() + '%';
+    const where = ["COALESCE(hidden,0)=0", "dir_rel <> '我的点赞'", "dir_rel NOT LIKE '我的点赞/%'", "dir_rel <> '我的收藏'", "dir_rel NOT LIKE '我的收藏/%'"];
+    const args = [];
+    if (String(kw || '').trim()) { where.push('(name LIKE ? OR dy_nickname LIKE ? OR douyin_id LIKE ?)'); args.push(like, like, like); }
+    if (subscribedOnly) where.push('subscribed=1');
+    if (hasNew) where.push('dy_new_count>0');
+    const order = sort === 'works' ? "(SELECT COUNT(*) FROM work w WHERE w.author_id=author.id AND w.status='ok') DESC, last_at DESC"
+      : sort === 'fans' ? 'COALESCE(dy_follower_count,follower_count) DESC, last_at DESC'
+        : sort === 'name' ? 'name COLLATE NOCASE ASC'
+          : 'last_at DESC';
+    const rows = this.db.prepare(`SELECT * FROM author WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .all(...args, Math.max(1, limit), Math.max(0, offset));
+    const counts = new Map(this.db.prepare("SELECT author_id, COUNT(*) n FROM work WHERE status='ok' GROUP BY author_id")
+      .all().map((r) => [r.author_id, r.n]));
+    const items = rows.map((a) => ({ ...mapAuthor(a), workCount: counts.get(a.id) || 0 }));
+    const total = this.db.prepare(`SELECT COUNT(*) n FROM author WHERE ${where.join(' AND ')}`).get(...args).n;
+    return { items, total };
+  }
+
+  // 多选采集用：把当前筛选条件下的全部作者 ID 一次取出来（不受分页限制）
+  authorIds({ q: kw = '', sort = 'recent', subscribedOnly = false, hasNew = false, limit = 5000 } = {}) {
+    const like = '%' + String(kw || '').trim() + '%';
+    const where = ["COALESCE(hidden,0)=0", "dir_rel <> '我的点赞'", "dir_rel NOT LIKE '我的点赞/%'", "dir_rel <> '我的收藏'", "dir_rel NOT LIKE '我的收藏/%'"];
+    const args = [];
+    if (String(kw || '').trim()) { where.push('(name LIKE ? OR dy_nickname LIKE ? OR douyin_id LIKE ?)'); args.push(like, like, like); }
+    if (subscribedOnly) where.push('subscribed=1');
+    if (hasNew) where.push('dy_new_count>0');
+    const order = sort === 'works' ? "(SELECT COUNT(*) FROM work w WHERE w.author_id=author.id AND w.status='ok') DESC, last_at DESC"
+      : sort === 'fans' ? 'COALESCE(dy_follower_count,follower_count) DESC, last_at DESC'
+        : sort === 'name' ? 'name COLLATE NOCASE ASC'
+          : 'last_at DESC';
+    return this.db.prepare(`SELECT id FROM author WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`)
+      .all(...args, Math.max(1, limit)).map((r) => r.id);
+  }
+
+  getAuthor(id) {
+    const a = this.db.prepare('SELECT * FROM author WHERE id=?').get(id);
+    if (!a) return null;
+    const mixes = this.db.prepare('SELECT * FROM mix WHERE author_id=?').all(id).map((m) => ({
+      id: m.id, authorId: m.author_id, title: m.title, itemCount: this.mixItemCount(m.id), cover: m.cover_path
+    })).sort((x, y) => y.itemCount - x.itemCount);
+    return {
+      ...mapAuthor(a),
+      workCount: this.authorWorkCount(id),
+      pinCount: this.db.prepare("SELECT COUNT(*) c FROM work WHERE author_id=? AND status='ok' AND (pin_at>0 OR dy_top=1)").get(id).c,
+      userPinCount: this.db.prepare('SELECT COUNT(*) c FROM work WHERE author_id=? AND status=\'ok\' AND pin_at>0').get(id).c,
+      pins: this.db.prepare(`SELECT w.* FROM work w
+        WHERE w.author_id=? AND w.status='ok' AND (w.pin_at>0 OR w.dy_top=1)
+        ORDER BY w.pin_at DESC, w.dy_top DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC LIMIT 12`)
+        .all(id)
+        .map((w) => ({ ...mapWork(w), pinned: true, userPin: !!w.pin_at })),
+      mixes
+    };
+  }
+
+  // 本地置顶：每位作者最多 10 条，on=false 取消
+  setAuthorPin(authorId, workId, on) {
+    const w = this.db.prepare('SELECT id,author_id,pin_at FROM work WHERE id=?').get(workId);
+    if (!w || w.author_id !== authorId) return { ok: false, msg: '作品不属于该作者' };
+    const count = this.db.prepare('SELECT COUNT(*) c FROM work WHERE author_id=? AND pin_at>0').get(authorId).c;
+    const want = on === undefined ? !w.pin_at : !!on;
+    if (want && !w.pin_at && count >= 10) return { ok: false, msg: '每位作者最多置顶 10 条' };
+    this.db.prepare('UPDATE work SET pin_at=? WHERE id=?').run(want ? Date.now() : 0, workId);
+    const n = this.db.prepare('SELECT COUNT(*) c FROM work WHERE author_id=? AND pin_at>0').get(authorId).c;
+    return { ok: true, pinned: want, count: n };
+  }
+
+  // 作者时间线：按月聚合，供右侧时间轴快速跳转（cum 为比该月新的作品数）
+  timeline(authorId) {
+    const rows = this.db.prepare(`SELECT CAST(strftime('%Y', COALESCE(NULLIF(dy_create_time,0),created_at)/1000,'unixepoch','localtime') AS INTEGER) y,
+      CAST(strftime('%m', COALESCE(NULLIF(dy_create_time,0),created_at)/1000,'unixepoch','localtime') AS INTEGER) m, COUNT(*) n,
+      SUM(CASE WHEN pin_at>0 OR dy_top=1 THEN 1 ELSE 0 END) pins,
+      MAX(COALESCE(NULLIF(dy_create_time,0),created_at)) ts
+      FROM work WHERE author_id=? AND status='ok' AND COALESCE(NULLIF(dy_create_time,0),created_at)>0
+      GROUP BY y,m ORDER BY y DESC,m DESC`).all(authorId);
+    let cum = 0;
+    return rows.map((r) => { const out = { year: r.y, month: r.m, n: r.n, pins: r.pins, cum, ts: r.ts }; cum += r.n - r.pins; return out; });
+  }
+
+  // 分页 + 真实总数 + 排序/过滤，避免「找到 N 条」其实是截断后的条数
+  search(text, { offset = 0, limit = 60, kind = null, authorId = null, sort = 'new', only = null } = {}) {
+    const s = String(text || '').trim();
+    if (!s) return { total: 0, items: [], authors: [], collections: [] };
+    const like = '%' + s + '%';
+    const order = sort === 'old' ? 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ASC'
+      : sort === 'like' ? 'w.dy_likes DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC'
+        : sort === 'size' ? 'w.size DESC'
+          : 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC';
+    const scope = authorId ? 'AND w.author_id=?' : '';
+    const scArgs = authorId ? [authorId] : [];
+    const onlySql = only === 'fav' ? "AND EXISTS(SELECT 1 FROM fav f WHERE f.work_id=w.id)"
+      : only === 'watched' ? "AND EXISTS(SELECT 1 FROM watch h WHERE h.work_id=w.id)"
+        : only === 'pinned' ? 'AND (w.pin_at>0 OR w.dy_top=1)' : '';
+    try {
+      let matchSql, matchArgs;
+      // 3 字以上走 FTS5 trigram（标题/文案/文件名/作者），短词退化 LIKE
+      if ([...s].length >= 3) {
+        matchSql = 'w.rowid IN (SELECT rowid FROM work_fts WHERE work_fts MATCH ?)';
+        matchArgs = ['"' + s.replace(/"/g, '""') + '"'];
+      } else {
+        matchSql = `(w.title LIKE ? OR w.dy_desc LIKE ? OR w.filename LIKE ? OR w.author_name LIKE ?
+          OR EXISTS(SELECT 1 FROM collection_item ci JOIN collection c ON c.id=ci.collection_id
+                    WHERE ci.work_id=w.id AND c.name LIKE ?))`;
+        matchArgs = [like, like, like, like, like];
+      }
+      const where = `${matchSql} AND w.status='ok' ${kind ? 'AND w.kind=?' : ''} ${scope} ${onlySql}`;
+      const args = [...matchArgs, ...(kind ? [kind] : []), ...scArgs];
+      const total = this.db.prepare(`SELECT COUNT(*) n FROM work w WHERE ${where}`).get(...args).n;
+      const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+        .all(...args, Math.max(1, limit), Math.max(0, offset));
+      const authors = authorId ? [] : this.db.prepare('SELECT * FROM author WHERE (name LIKE ? OR dy_nickname LIKE ?) AND COALESCE(hidden,0)=0 LIMIT 12')
+        .all(like, like).map((a) => ({ id: a.id, name: a.name, dyName: a.dy_nickname || '', avatar: a.avatar_path, workCount: this.authorWorkCount(a.id) }));
+      const collections = authorId ? [] : this.db.prepare(`SELECT c.id,c.name,c.kind,(SELECT COUNT(*) FROM collection_item i WHERE i.collection_id=c.id) n
+        FROM collection c WHERE c.name LIKE ? LIMIT 12`).all(like)
+        .map((c) => ({ id: c.id, name: c.name, kind: c.kind, count: c.n }));
+      return { total, items: rows.map(mapWork), authors, collections, offset, limit };
+    } catch (e) {
+      return { total: 0, items: [], error: e.message, authors: [], collections: [] };
+    }
+  }
+
+  // ---------- 抖音作品下载到素材根 ----------
+  static safeName(s) {
+    return String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  }
+
+  // 文件名基础名：按模板生成（默认 %ID_%Desc），文案按 descLen 截断、可选去掉 # @ 符号
+  static fileBase(item, awemeId, opts = {}) {
+    const tpl = String(opts.tpl || '%ID_%Desc');
+    const d = new Date(item.createTime || Date.now());
+    const p2 = (n) => String(n).padStart(2, '0');
+    let desc = String(item.desc || item.title || '').replace(/\r?\n/g, ' ').trim();
+    if (opts.strip !== false) desc = desc.replace(/[#@]/g, ' ');
+    desc = desc.replace(/\s+/g, ' ').trim();
+    const len = Math.max(0, Math.min(200, opts.descLen === undefined ? 88 : Number(opts.descLen) || 0));
+    if (len) desc = desc.slice(0, len);
+    const map = {
+      ID: awemeId, Desc: desc || '无文案', Author: item.nickname || item.authorName || '',
+      Date: `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`, date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+      Year: d.getFullYear(), year: d.getFullYear(), Month: p2(d.getMonth() + 1), Day: p2(d.getDate()),
+      Time: `${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`, Hour: p2(d.getHours()), Min: p2(d.getMinutes()), Sec: p2(d.getSeconds()),
+      Ratio: item.width && item.height ? (item.width / item.height).toFixed(2) : '',
+      Digg: item.likes || 0, Comment: item.comments || 0, Collect: item.collects || 0, Share: item.shares || 0,
+    };
+    let s = tpl.replace(/%(ID|Desc|Author|Date|date|Year|year|Month|Day|Time|Hour|Min|Sec|Ratio|Digg|Comment|Collect|Share)/g, (_, k) => String(map[k]));
+    s = s.replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '');
+    return s.slice(0, 110) || awemeId;
+  }
+
+  // 下载一条抖音作品到 素材根/【分组/】作者/[年份/季度/]…
+  //   group = '我的点赞' | '我的收藏' | ''（不分组，直接落作者目录）
+  //   opts.dirRel：完整相对目录（如 作者/2026年/第4季度），采集设置勾了分年/分季时传入
+  // 视频：作者/ID_标题.mp4；图文：作者/ID_标题/0001.jpg + 原声.mp3 + 文案.md
+  // 目录与 ID 规则必须和 scan() 完全一致，否则下次扫描会多出一条重复作品
+  async downloadAweme(item, onProgress = () => { }, opts = {}) {
+    const { pipeline } = require('node:stream/promises');
+    if (!this.sourceRoot) throw new Error('尚未设置素材根目录');
+    const awemeId = String(item.awemeId || item.dyId || '').replace(/\D/g, '');
+    if (!awemeId) throw new Error('缺少作品 ID');
+    // 采集防串作者：作者采集必须拿到接口返回的作品 SEC，且与目标 SEC 完全一致。
+    // 缺 SEC 也拒绝落盘（fail closed），避免接口结构异常或风控降级时把陌生作品写进作者目录。
+    const expectSec = String(opts.expectedSecUid || '').trim();
+    const itemSec = String(item.secUid || '').trim();
+    if (opts.requireAuthorMatch) {
+      if (!expectSec) throw new Error('缺少目标作者 SEC_UID，已拒绝下载');
+      if (!itemSec) throw new Error('接口作品未返回作者 SEC_UID，已拒绝下载');
+      if (itemSec !== expectSec) throw new Error('作品作者与目标 SEC_UID 不一致，已拒绝下载');
+    } else if (expectSec && itemSec && itemSec !== expectSec) {
+      throw new Error('作者身份不一致，已拒绝下载');
+    }
+    const group = ['我的点赞', '我的收藏'].includes(opts.group) ? opts.group : '';
+    const relPrefix = '';
+    const dirRel = String(opts.dirRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const subParts = dirRel ? dirRel.split('/').slice(1) : [];
+    const relSub = subParts.length ? path.join(...subParts) : '';
+    // 不再按作者再分一层：我的点赞 / 我的收藏 本身就是作者目录，作品直接铺在里面
+    // opts.authorDir：库里已有的作者目录，采集时沿用它，避免同一个作者出现两个文件夹
+    const authorName = dirRel ? dirRel.split('/')[0] : (group
+      || (opts.authorDir ? String(opts.authorDir) : (Library.safeName(item.nickname || item.authorName || '抖音下载') || '抖音下载')));
+    const authorDir = path.join(this.sourceRoot, authorName);
+    const outDir = relSub ? path.join(authorDir, relSub) : authorDir;
+    if (!isInside(this.sourceRoot, authorDir) || !isInside(this.sourceRoot, outDir)) throw new Error('作者目录不合法');
+    await fsp.mkdir(outDir, { recursive: true });
+    const rawDesc = String(item.desc || item.title || '').trim();
+    const title = Library.safeName(rawDesc) || '无文案';
+    const base = Library.fileBase(item, awemeId, opts);
+    const stamp = Date.now();
+    const authorId = idOf('author:' + relPrefix + authorName);
+    this.db.prepare(`INSERT INTO author(id,name,dir_rel,work_count,like_count,follower_count,following_count,dy_work_count,last_at)
+      VALUES(?,?,?,0,0,0,0,0,?) ON CONFLICT(id) DO UPDATE SET last_at=excluded.last_at`)
+      .run(authorId, authorName, relPrefix + authorName, stamp);
+
+    const net = electronNet();
+    if (!net || !net.fetch) throw new Error('当前环境不支持下载');
+    const get = async (url, dest) => {
+      const res = await net.fetch(url, { headers: { 'User-Agent': UA, Referer: 'https://www.douyin.com/' }, signal: AbortSignal.timeout(180000) });
+      if (!res.ok || !res.body) return 0;
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
+      try { return fs.statSync(dest).size; } catch { return 0; }
+    };
+    // 设置文件时间为作品发布时间（资源管理器里按时间排序 = 抖音发布时间）
+    const fixTime = async (file) => {
+      if (!opts.setFileTime || !item.createTime) return;
+      try { const d = new Date(item.createTime); await fsp.utimes(file, d, d); } catch { }
+    };
+    // 封面单独放缓存目录，不落素材根（素材根里的图片会被扫描当成图集作品）
+    const saveCover = async () => {
+      if (!opts.cover || !item.coverUrl) return null;
+      try {
+        const dir = path.join(this.dataDir, 'cache', 'covers');
+        await fsp.mkdir(dir, { recursive: true });
+        const dest = path.join(dir, awemeId + '.jpg');
+        return (await get(item.coverUrl, dest)) ? dest : null;
+      } catch { return null; }
+    };
+    // 只有特别长（超过 100 字）或带换行的文案才另存 md，常规文案就用文件名承载
+    const needMd = rawDesc.length > 100 || /\n/.test(rawDesc);
+    const mdText = [
+      '# ' + (Library.safeName(rawDesc) || '未命名作品'),
+      '',
+      `- 作者：${item.nickname || item.authorName || authorName}`,
+      `- 作品 ID：${awemeId}`,
+      item.createTime ? `- 发布时间：${new Date(item.createTime).toLocaleString()}` : '',
+      `- 抖音链接：https://www.douyin.com/${Array.isArray(item.imageUrls) && item.imageUrls.length ? 'note' : 'video'}/${awemeId}`,
+      `- 点赞 ${item.likes || 0} · 评论 ${item.comments || 0} · 收藏 ${item.collects || 0} · 分享 ${item.shares || 0}`,
+      '',
+      '---',
+      '',
+      rawDesc || '（无文案）',
+      '',
+    ].filter((x) => x !== null).join('\n');
+
+    const isAlbum = Array.isArray(item.imageUrls) && item.imageUrls.length > 0;
+    const ct = item.createTime || Date.now();
+    const yq = [Number(opts.year) || 0, Number(opts.quarter) || 0];
+    if (isAlbum) {
+      const dirName = base;
+      const dir = path.join(outDir, dirName);
+      await fsp.mkdir(dir, { recursive: true });
+      const images = [];
+      for (let i = 0; i < item.imageUrls.length; i++) {
+        const name = String(i + 1).padStart(4, '0') + '.jpg';
+        const size = await get(item.imageUrls[i], path.join(dir, name)).catch(() => 0);
+        if (size) { images.push({ idx: i, name, size }); await fixTime(path.join(dir, name)); }
+        onProgress({ phase: 'image', done: i + 1, total: item.imageUrls.length });
+      }
+      if (!images.length) throw new Error('图片全部下载失败');
+      // 图集原声放同一目录，切歌、整理都能一起搬走
+      let musicSize = 0;
+      if (item.musicUrl) {
+        musicSize = await get(item.musicUrl, path.join(dir, '原声.mp3')).catch(() => 0);
+      }
+      if (needMd) await fsp.writeFile(path.join(dir, '文案.md'), mdText, 'utf8').catch(() => { });
+      const first = images[0].name;
+      // 年份/季度目录里的图集不是合集（与 scan 一致：只有作者根下的目录才算合集）
+      const mixId = relSub ? null : idOf('mix:' + relPrefix + authorName + '/' + dirName);
+      if (mixId) {
+        this.db.prepare(`INSERT INTO mix(id,author_id,title,dir_rel,item_count) VALUES(?,?,?,?,1)
+          ON CONFLICT(id) DO UPDATE SET title=excluded.title, dir_rel=excluded.dir_rel`)
+          .run(mixId, authorId, title, relPrefix ? relPrefix + authorName + '/' + dirName : dirName);
+      }
+      const workId = idOf('album:' + relPrefix + authorName + '/' + path.join(relSub, dirName, first));
+      const bytes = images.reduce((s, x) => s + x.size, 0);
+      this.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,mix_id,created_at,status,year,quarter,dy_create_time,duration_ms)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'ok',?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET size=excluded.size, mtime=excluded.mtime`)
+        .run(workId, authorId, authorName, awemeId, 'album', title, first, relPrefix + path.join(relSub, dirName, first),
+          path.join(dir, first), bytes, Date.now(), mixId, ct, yq[0], yq[1], ct, 0);
+      this.db.prepare('DELETE FROM work_image WHERE work_id=?').run(workId);
+      const insI = this.db.prepare('INSERT INTO work_image(work_id,idx,rel_path,abs_path) VALUES(?,?,?,?)');
+      for (const im of images) insI.run(workId, im.idx, relPrefix + path.join(relSub, dirName, im.name), path.join(dir, im.name));
+      this.refreshCounts();
+      return { ok: true, kind: 'album', workId, file: dir, images: images.length, music: !!musicSize, md: needMd };
+    }
+
+    const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
+    if (!urls.length) throw new Error('没有可用的视频地址（可能需要登录或接口已变更）');
+    const fileName = base + '.mp4';
+    const file = path.join(outDir, fileName);
+    onProgress({ phase: 'download', percent: 0 });
+    let size = 0, usedUrl = urls[0];
+    for (const u of urls.slice(0, 8)) {
+      try {
+        const n = await get(u, file);
+        if (n) { size = n; usedUrl = u; break; }
+      } catch { }
+    }
+    if (!size) throw new Error('下载失败或文件为空');
+    const url = usedUrl;
+    await fixTime(file);
+    if (needMd) await fsp.writeFile(path.join(outDir, base + '.md'), mdText, 'utf8').catch(() => { });
+    // 可选：原声 mp3 放视频旁边（.mp3 不会被扫描当成作品）
+    if (opts.music && item.musicUrl) await get(item.musicUrl, path.join(outDir, base + '.mp3')).catch(() => 0);
+    const coverPath = await saveCover();
+    const workId = relSub ? idOf('video:' + path.join(relSub, fileName)) : idOf('video:' + relPrefix + authorName + '/' + fileName);
+    const relPath = relSub ? path.join(relSub, fileName) : relPrefix + fileName;
+    this.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,cover_path,created_at,status,video_url,duration_ms,dy_create_time,year,quarter)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'ok',?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET abs_path=excluded.abs_path, size=excluded.size, mtime=excluded.mtime, status='ok',
+        video_url=CASE WHEN excluded.video_url<>'' THEN excluded.video_url ELSE video_url END`)
+      .run(workId, authorId, authorName, awemeId, 'video', title, fileName, relPath,
+        file, size, Date.now(), coverPath, ct, url, Number(item.durationMs) || 0, ct, yq[0], yq[1]);
+    this.refreshCounts();
+    return { ok: true, kind: 'video', workId, file, size, md: needMd };
+  }
+
+  // ---------- 归档整理：把作品移进 作者/年份 目录 ----------
+  async archiveWorks(ids = [], onProgress = () => { }, shouldStop = () => false) {
+    const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
+    const moved = [], skipped = [];
+    for (let i = 0; i < list.length; i++) {
+      if (shouldStop()) { onProgress({ done: i, total: list.length, current: '已请求取消' }); break; }
+      const row = this.db.prepare('SELECT * FROM work WHERE id=?').get(list[i]);
+      if (!row) { skipped.push({ id: list[i], reason: '记录不存在' }); continue; }
+      if (row.kind !== 'video') { skipped.push({ id: row.id, reason: '图集暂不支持自动归档' }); continue; }
+      const ts = row.dy_create_time || row.created_at || Date.now();
+      const year = new Date(ts).getFullYear();
+      // 作者实际目录（点赞/收藏分组下是「我的点赞/作者A」），归档要放进同一个位置
+      const ar = this.db.prepare('SELECT dir_rel FROM author WHERE id=?').get(row.author_id);
+      const authorDirRel = (ar && ar.dir_rel) || Library.safeName(row.author_name) || '未分组';
+      const isGroup = /^(我的点赞|我的收藏)(?:\/|$)/.test(authorDirRel);
+      const authorDir = path.join(this.sourceRoot, authorDirRel);
+      const yearDir = path.join(authorDir, year + '年');
+      const dest = path.join(yearDir, path.basename(row.abs_path));
+      try {
+        if (!isInside(this.sourceRoot, dest)) throw new Error('目标路径不合法');
+        await fsp.mkdir(yearDir, { recursive: true });
+        if (dest !== row.abs_path) await fsp.rename(row.abs_path, dest);
+        // ID 规则必须与 scan() 一致：年份子目录里的视频是 idOf('video:年份文件名')；分组作者还要带上「分组/作者」
+        const relNew = path.join(year + '年', path.basename(dest));
+        const newId = idOf('video:' + (isGroup ? authorDirRel + '/' : '') + relNew);
+        // rel_path 与 scan() 保持一致：分组作者是「分组/年份/文件」
+        const relForDb = (isGroup ? authorDirRel.split('/')[0] + '/' : '') + relNew;
+        this.db.prepare('UPDATE work SET id=?, abs_path=?, rel_path=?, year=?, mix_id=NULL WHERE id=?')
+          .run(newId, dest, relForDb, year, row.id);
+        this.db.prepare('UPDATE work_image SET work_id=? WHERE work_id=?').run(newId, row.id);
+        this.db.prepare('UPDATE collection_item SET work_id=? WHERE work_id=?').run(newId, row.id);
+        // fav/watch 主键冲突时直接覆盖旧的
+        try { this.db.prepare('UPDATE OR REPLACE fav SET work_id=? WHERE work_id=?').run(newId, row.id); } catch { }
+        try { this.db.prepare('UPDATE OR REPLACE watch SET work_id=? WHERE work_id=?').run(newId, row.id); } catch { }
+        moved.push({ id: row.id, to: dest, newId });
+      } catch (e) {
+        skipped.push({ id: row.id, reason: e.message });
+      }
+      onProgress({ done: i + 1, total: list.length, current: row.title || row.filename });
+    }
+    if (moved.length) {
+      this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')");
+      this.refreshCounts();
+    }
+    return { ok: true, moved: moved.length, skipped, items: moved, cancelled: !!shouldStop() };
+  }
+
+  // ---------- 影集 HTML ----------
+  buildCollectionHtml(collectionId, title = '影集') {
+    const rows = this.db.prepare(`SELECT w.* FROM collection_item i JOIN work w ON w.id=i.work_id
+      WHERE i.collection_id=? AND w.status='ok' ORDER BY i.added_at DESC`).all(collectionId);
+    const { pathToFileURL } = require('node:url');
+    const items = rows.map((w) => {
+      const src = pathToFileURL(w.abs_path).href;
+      const media = w.kind === 'video'
+        ? `<video src="${src}" controls preload="metadata" poster=""></video>`
+        : `<img src="${src}" loading="lazy" alt="">`;
+      return `<figure><div class="m">${media}</div><figcaption><b>${escapeHtml(w.title || w.author_name)}</b>
+        <span>${escapeHtml(w.author_name)} · ${new Date(w.dy_create_time || w.created_at).toLocaleDateString()}</span>
+        ${w.douyin_id ? `<a href="https://www.douyin.com/video/${w.douyin_id}" target="_blank">原视频</a>` : ''}
+        ${w.dy_desc ? `<p>${escapeHtml(w.dy_desc)}</p>` : ''}</figcaption></figure>`;
+    }).join('');
+    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>body{margin:0;background:#fff;color:#111;font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif}
+header{padding:32px 24px;border-bottom:1px solid #e5e7eb}h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:#6b7280;font-size:13px}
+main{max-width:980px;margin:0 auto;padding:20px}figure{margin:0 0 28px;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}
+.m{background:#000}.m video,.m img{width:100%;max-height:76vh;object-fit:contain;display:block;background:#000}
+figcaption{padding:12px 16px;font-size:13px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+figcaption b{font-size:14px}figcaption span{color:#6b7280}figcaption a{color:#111;text-decoration:underline;margin-left:auto}
+figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}</style></head>
+<body><header><h1>${escapeHtml(title)}</h1><p>共 ${rows.length} 条 · 导出于 ${new Date().toLocaleString()}</p></header><main>${items || '<p>这个合集还是空的</p>'}</main></body></html>`;
+  }
+
+  // 剪映可直接拖入的素材包：素材按序号命名 + 文案清单
+  async buildCapCutPack(collectionId, destDir) {
+    const rows = this.db.prepare(`SELECT w.* FROM collection_item i JOIN work w ON w.id=i.work_id
+      WHERE i.collection_id=? AND w.status='ok' ORDER BY i.added_at DESC`).all(collectionId);
+    await fsp.mkdir(destDir, { recursive: true });
+    const lines = [];
+    let n = 0;
+    for (const w of rows) {
+      n++;
+      if (w.kind === 'video') {
+        const dest = path.join(destDir, String(n).padStart(3, '0') + path.extname(w.abs_path || '.mp4'));
+        try { await fsp.copyFile(w.abs_path, dest); } catch { continue; }
+        lines.push(`${String(n).padStart(3, '0')}\t${w.title || ''}\t${w.author_name}\t${w.douyin_id ? 'https://www.douyin.com/video/' + w.douyin_id : ''}`);
+      } else {
+        const imgs = this.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? ORDER BY idx').all(w.id);
+        for (const im of imgs) {
+          const dest = path.join(destDir, String(n).padStart(3, '0') + '_' + path.basename(im.abs_path));
+          try { await fsp.copyFile(im.abs_path, dest); } catch { }
+        }
+        lines.push(`${String(n).padStart(3, '0')}\t${w.title || ''}\t${w.author_name}\t图集 ${imgs.length} 张`);
+      }
+    }
+    await fsp.writeFile(path.join(destDir, '文案清单.txt'), '\ufeff' + lines.join('\n'), 'utf8');
+    return { ok: true, n, dir: destDir };
+  }
+
+  // 把外部文件夹（拖入的目录）里的视频/图集按“子目录=作者”入库
+  async importPaths(paths) {
+    const out = { authors: 0, works: 0, skipped: 0 };
+    const roots = paths.filter((p) => fs.existsSync(p));
+    const upsert = this.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,duration_ms,width,height,cover_path,mix_id,year,quarter,created_at,status)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET abs_path=excluded.abs_path,size=excluded.size,mtime=excluded.mtime,title=excluded.title`);
+    const upsertA = this.db.prepare(`INSERT INTO author(id,name,dir_rel,avatar_path,uid,douyin_id,signature,work_count,like_count,follower_count,following_count,sec_uid,avatar_url,dy_work_count,last_aweme_id,last_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,last_at=excluded.last_at`);
+    const walk = async (dir, depth) => {
+      let ents = [];
+      try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      const vids = [], imgs = [];
+      for (const e of ents) if (e.isFile()) {
+        const ext = path.extname(e.name).toLowerCase();
+        if (VIDEO_EXT.has(ext)) vids.push(e.name); else if (IMAGE_EXT.has(ext)) imgs.push(e.name);
+      }
+      if (vids.length || imgs.length >= 2) {
+        const authorName = path.basename(dir) || '导入';
+        const aid = idOf('author:' + authorName);
+        const st = await fsp.stat(dir).catch(() => ({ mtimeMs: Date.now() }));
+        upsertA.run(aid, authorName, path.basename(dir), null, '', '', '', 0, 0, 0, 0, '', '', 0, '', st.mtimeMs || Date.now());
+        out.authors++;
+        if (vids.length) {
+          const name = vids[0];
+          const w = await fsp.stat(path.join(dir, name)).catch(() => ({ size: 0, mtimeMs: Date.now() }));
+          upsert.run(idOf('import:' + dir + '/' + name), aid, authorName, '', 'video', cleanTitle(path.basename(dir)), name, name,
+            path.join(dir, name), w.size || 0, w.mtimeMs || Date.now(), 0, 0, 0, null, null, 0, 0, w.mtimeMs || Date.now(), 'ok');
+          out.works++;
+        }
+        if (imgs.length >= 2) {
+          const name = imgs[0];
+          const w = await fsp.stat(path.join(dir, name)).catch(() => ({ size: 0, mtimeMs: Date.now() }));
+          // 图集体积必须是整本图片之和，只记首图会让「图集体积」恒为 0
+          const all = await Promise.all(imgs.map((n) => fsp.stat(path.join(dir, n)).catch(() => null)));
+          const bytes = all.reduce((s, x) => s + (x ? x.size : 0), 0);
+          upsert.run(idOf('import:' + dir + '/' + name), aid, authorName, '', 'album', cleanTitle(path.basename(dir)), name, name,
+            path.join(dir, name), bytes, w.mtimeMs || Date.now(), 0, 0, 0, null, null, 0, 0, w.mtimeMs || Date.now(), 'ok');
+          out.works++;
+        }
+      }
+      if (depth < 3) for (const e of ents) if (e.isDirectory()) await walk(path.join(dir, e.name), depth + 1);
+    };
+    for (const p of roots) {
+      const st = await fsp.stat(p).catch(() => null);
+      if (!st) { out.skipped++; continue; }
+      if (st.isDirectory()) await walk(p, 0);
+      else {
+        const dir = path.dirname(p);
+        await walk(dir, 0);
+      }
+    }
+    try { this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')"); } catch { }
+    this.refreshCounts();
+    return out;
+  }
+
+  toggleFav(workId) {
+    const row = this.db.prepare('SELECT work_id FROM fav WHERE work_id=?').get(workId);
+    if (row) { this.db.prepare('DELETE FROM fav WHERE work_id=?').run(workId); return false; }
+    this.db.prepare('INSERT INTO fav(work_id,created_at) VALUES(?,?)').run(workId, Date.now());
+    return true;
+  }
+
+  isFav(workId) { return !!this.db.prepare('SELECT 1 FROM fav WHERE work_id=?').get(workId); }
+
+  toggleLike(workId) {
+    const row = this.db.prepare('SELECT liked FROM like_state WHERE work_id=?').get(workId);
+    const liked = row ? !row.liked : 1;
+    this.db.prepare(`INSERT INTO like_state(work_id,liked,updated_at) VALUES(?,?,?)
+      ON CONFLICT(work_id) DO UPDATE SET liked=excluded.liked,updated_at=excluded.updated_at`)
+      .run(workId, liked, Date.now());
+    return !!liked;
+  }
+
+  isLiked(workId) { const r = this.db.prepare('SELECT liked FROM like_state WHERE work_id=?').get(workId); return !!(r && r.liked); }
+
+  listFavs(offset = 0, limit = 60) {
+    const items = this.db.prepare(`SELECT w.* FROM fav f JOIN work w ON w.id=f.work_id
+      WHERE w.status='ok' ORDER BY f.created_at DESC LIMIT ? OFFSET ?`).all(limit, offset).map(mapWork);
+    const total = this.db.prepare("SELECT COUNT(*) n FROM fav f JOIN work w ON w.id=f.work_id WHERE w.status='ok'").get().n;
+    return { items, total };
+  }
+
+  saveWatch(workId, posMs, durMs, finished = false) {
+    this.db.prepare(`INSERT INTO watch(work_id,pos_ms,dur_ms,updated_at,finished) VALUES(?,?,?,?,?)
+      ON CONFLICT(work_id) DO UPDATE SET pos_ms=excluded.pos_ms,dur_ms=excluded.dur_ms,updated_at=excluded.updated_at,finished=excluded.finished`)
+      .run(workId, Math.max(0, Math.round(posMs)), Math.round(durMs || 0), Date.now(), finished ? 1 : 0);
+    return true;
+  }
+
+  getWatch(workId) {
+    return this.db.prepare('SELECT * FROM watch WHERE work_id=?').get(workId) || null;
+  }
+
+  listHistory(offset = 0, limit = 60) {
+    const items = this.db.prepare(`SELECT w.*, h.pos_ms, h.dur_ms, h.updated_at FROM watch h JOIN work w ON w.id=h.work_id
+      WHERE w.status='ok' ORDER BY h.updated_at DESC LIMIT ? OFFSET ?`).all(limit, offset)
+      .map((r) => ({ ...mapWork(r), posMs: r.pos_ms, durMs: r.dur_ms, watchedAt: r.updated_at }));
+    const total = this.db.prepare("SELECT COUNT(*) n FROM watch h JOIN work w ON w.id=h.work_id WHERE w.status='ok'").get().n;
+    return { items, total };
+  }
+
+  // 单条 / 整表清理观看记录，历史页不必"只能全删"
+  removeHistory(workId) {
+    if (!workId) return 0;
+    return this.db.prepare('DELETE FROM watch WHERE work_id=?').run(workId).changes;
+  }
+
+  clearHistory() {
+    return this.db.prepare('DELETE FROM watch').run().changes;
+  }
+
+  historyCount() {
+    return this.db.prepare('SELECT COUNT(*) n FROM watch').get().n;
+  }
+
+  // ---------- 回收站（软删除） ----------
+  // 只改索引状态，绝不动磁盘文件：误删可以原样恢复，30 天后才清记录
+  trashWorks(ids = []) {
+    const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    if (!list.length) return { ok: true, n: 0 };
+    const st = this.db.prepare('UPDATE work SET status=?, trashed_at=? WHERE id=?');
+    let n = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const id of list) n += st.run('trash', Date.now(), id).changes;
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.refreshCounts();
+    return { ok: true, n };
+  }
+
+  restoreWorks(ids = []) {
+    const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    const st = this.db.prepare("UPDATE work SET status='ok', trashed_at=NULL WHERE id=?");
+    let n = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const id of list) n += st.run(id).changes;
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.refreshCounts();
+    return { ok: true, n };
+  }
+
+  listTrash({ offset = 0, limit = 60 } = {}) {
+    const rows = this.db.prepare("SELECT * FROM work WHERE status='trash' ORDER BY trashed_at DESC LIMIT ? OFFSET ?")
+      .all(limit, offset).map((r) => ({ ...mapWork(r), trashedAt: r.trashed_at || 0 }));
+    const total = this.db.prepare("SELECT COUNT(*) n FROM work WHERE status='trash'").get().n;
+    return { items: rows, total };
+  }
+
+  purgeTrash(days = 30) {
+    const before = Date.now() - Math.max(0, days) * 86400000;
+    const ids = this.db.prepare("SELECT id FROM work WHERE status='trash' AND COALESCE(trashed_at,0) < ?").all(before).map((r) => r.id);
+    return this.purgeWorks(ids);
+  }
+
+  // 只删索引记录，磁盘文件永远不动
+  purgeWorks(ids = []) {
+    const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    if (!list.length) return { n: 0 };
+    this.db.exec('BEGIN');
+    try {
+      for (const id of list) {
+        this.db.prepare('DELETE FROM work_image WHERE work_id=?').run(id);
+        this.db.prepare('DELETE FROM collection_item WHERE work_id=?').run(id);
+        this.db.prepare('DELETE FROM fav WHERE work_id=?').run(id);
+        this.db.prepare('DELETE FROM watch WHERE work_id=?').run(id);
+        this.db.prepare('DELETE FROM like_state WHERE work_id=?').run(id);
+        this.db.prepare('DELETE FROM work WHERE id=?').run(id);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); throw e; }
+    this.refreshCounts();
+    return { n: list.length };
+  }
+
+  // 暂时屏蔽：只退出采集/自动追更，不隐藏作者、不动作品
+  setAuthorBlocked(authorId, blocked) {
+    const a = this.db.prepare('SELECT id FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    this.db.prepare('UPDATE author SET blocked=? WHERE id=?').run(blocked ? 1 : 0, authorId);
+    return { ok: true, blocked: !!blocked };
+  }
+
+  // 恢复采集项目 / 被移除作者。旧版「删除作者」会连带作品进回收站，仅在 hidden=1 时还原。
+  restoreAuthor(authorId) {
+    const a = this.db.prepare('SELECT id,hidden FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    this.db.prepare('UPDATE author SET hidden=0, collect_removed=0, collect_dismissed=0 WHERE id=?').run(authorId);
+    let ids = [];
+    if (a.hidden) {
+      ids = this.db.prepare("SELECT id FROM work WHERE author_id=? AND status='trash'").all(authorId).map((r) => r.id);
+      if (ids.length) this.restoreWorks(ids);
+    }
+    return { ok: true, hidden: false, removed: false, n: ids.length };
+  }
+
+  // 采集列表删除：只退出采集项目，不隐藏媒体库作者，也不动任何本地作品
+  setCollectRemoved(authorId, removed) {
+    const a = this.db.prepare('SELECT id FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    this.db.prepare('UPDATE author SET collect_removed=? WHERE id=?').run(removed ? 1 : 0, authorId);
+    return { ok: true, removed: !!removed };
+  }
+
+  // 彻底移出采集项目列表：采集列表不再显示，但媒体库作者、作品和关注页都保留
+  dismissCollectProject(authorId) {
+    const a = this.db.prepare('SELECT id FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    this.db.prepare('UPDATE author SET collect_removed=1, collect_dismissed=1 WHERE id=?').run(authorId);
+    return { ok: true, dismissed: true };
+  }
+
+  // 迁移/重命名作者目录（素材根目录下），同步重算作者/作品/合集 ID 与全部路径，扫描后不会出现重复作者
+  migrateAuthorDir(authorId, rawNewName) {
+    const a = this.db.prepare('SELECT id,name,dir_rel FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    const oldRel = String(a.dir_rel || a.name || '');
+    if (!oldRel || /[\\/]/.test(oldRel)) return { ok: false, error: '虚拟分组目录不能修改保存位置' };
+    const newName = String(rawNewName || '').trim();
+    if (!newName) return { ok: false, error: '新目录名不能为空' };
+    if (/[\\/:*?"<>|]/.test(newName) || newName === '.' || newName === '..' || newName.length > 80) return { ok: false, error: '目录名包含非法字符（\\ / : * ? " < > |）或过长' };
+    if (newName === oldRel) return { ok: true, id: authorId, unchanged: true, dirRel: newName };
+    const root = this.sourceRoot;
+    if (!root) return { ok: false, error: '尚未设置素材根目录' };
+    const dup = this.db.prepare('SELECT id FROM author WHERE (dir_rel=? OR name=?) AND id<>? LIMIT 1').get(newName, newName, authorId);
+    const oldAbs = path.join(root, oldRel), newAbs = path.join(root, newName);
+    if (dup || fs.existsSync(newAbs)) return { ok: false, error: `目标目录已存在：${newName}` };
+    const works = this.db.prepare('SELECT id,kind,rel_path,abs_path,mix_id FROM work WHERE author_id=?').all(authorId);
+    const mixes = this.db.prepare('SELECT id,dir_rel FROM mix WHERE author_id=?').all(authorId);
+    const newAuthorId = idOf('author:' + newName);
+    const mixMap = new Map(mixes.map((m) => [m.id, idOf('mix:' + newName + '/' + (m.dir_rel || ''))]));
+    const workMap = new Map(works.map((w) => [w.id, idOf(w.kind + ':' + newName + '/' + w.rel_path)]));
+    const moved = fs.existsSync(oldAbs);
+    if (moved) {
+      try { fs.renameSync(oldAbs, newAbs); } catch (e) { return { ok: false, error: '移动目录失败：' + e.message }; }
+    }
+    try {
+      this.db.exec('BEGIN');
+      this.db.prepare('UPDATE author SET id=?, name=?, dir_rel=? WHERE id=?').run(newAuthorId, newName, newName, authorId);
+      for (const m of mixes) {
+        this.db.prepare('UPDATE mix SET id=?, author_id=? WHERE id=?').run(mixMap.get(m.id), newAuthorId, m.id);
+      }
+      for (const w of works) {
+        const nid = workMap.get(w.id);
+        const abs = String(w.abs_path || '');
+        const nabs = abs.toLowerCase().startsWith(oldAbs.toLowerCase()) ? newAbs + abs.slice(oldAbs.length) : abs;
+        const nmix = w.mix_id ? (mixMap.get(w.mix_id) || w.mix_id) : null;
+        this.db.prepare('UPDATE work SET id=?, author_id=?, author_name=?, abs_path=?, mix_id=? WHERE id=?').run(nid, newAuthorId, newName, nabs, nmix, w.id);
+        for (const tb of ['work_image', 'comment', 'fav', 'watch', 'like_state', 'collection_item', 'work_fp']) {
+          try { this.db.prepare(`UPDATE ${tb} SET work_id=? WHERE work_id=?`).run(nid, w.id); } catch { }
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      try { this.db.exec('ROLLBACK'); } catch { }
+      if (moved) { try { fs.renameSync(newAbs, oldAbs); } catch { } }
+      return { ok: false, error: '更新数据库失败：' + e.message };
+    }
+    return { ok: true, oldId: authorId, id: newAuthorId, name: newName, dirRel: newName, works: works.length };
+  }
+
+  // 从作者集合移除：只隐藏作者入口/跳过目录扫描，不把已有作品放进回收站
+  setAuthorHidden(authorId, hidden) {
+    const a = this.db.prepare('SELECT id,name FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    this.db.prepare('UPDATE author SET hidden=? WHERE id=?').run(hidden ? 1 : 0, authorId);
+    return { ok: true, hidden: !!hidden, n: 0 };
+  }
+
+  // ---------- 评论 ----------
+  saveComments(workId, items = []) {
+    const ins = this.db.prepare(`INSERT INTO comment(id,work_id,user_name,text,like_count,created_at) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET like_count=excluded.like_count, text=excluded.text`);
+    let n = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const c of items) {
+        if (!c || !c.id) continue;
+        ins.run(String(c.id), workId, c.user || c.nickname || '', c.text || '', c.likes || 0, c.createTime || Date.now());
+        n++;
+      }
+      this.db.exec('COMMIT');
+    } catch (e) { this.db.exec('ROLLBACK'); }
+    return n;
+  }
+
+  listComments(workId, { offset = 0, limit = 50 } = {}) {
+    const items = this.db.prepare('SELECT * FROM comment WHERE work_id=? ORDER BY like_count DESC, created_at DESC LIMIT ? OFFSET ?')
+      .all(workId, limit, offset);
+    const total = this.db.prepare('SELECT COUNT(*) n FROM comment WHERE work_id=?').get(workId).n;
+    return { items: items.map((c) => ({ id: c.id, user: c.user_name, text: c.text, likes: c.like_count, at: c.created_at })), total };
+  }
+
+  async ensureThumb(workId, opt = {}) {
+    const row = this.db.prepare('SELECT id,kind,abs_path,cover_path,cover_from,dy_cover_url,douyin_id,dy_checked FROM work WHERE id=?').get(workId);
+    if (!row) return null;
+    if (row.kind === 'album') {
+      if (row.cover_path && fs.existsSync(row.cover_path)) return row.cover_path;
+      this.db.prepare('UPDATE work SET cover_path=?,cover_from=? WHERE id=?').run(row.abs_path, 'album', workId);
+      return row.abs_path;
+    }
+    const out = path.join(this.thumbDir, workId + '.jpg');
+    // 1) 缓存文件在就直接用：即便 cover_path 索引丢了（扫描中断/写入被锁），也不再重跑 ffmpeg
+    if (fs.existsSync(out)) {
+      if (row.cover_path !== out) this.setCover(workId, out, row.cover_from || 'auto');
+      return out;
+    }
+    // 2) 只有已知抖音封面地址（同步过的作品）才走网络，且每个作品最多试一次；
+    //    详情接口不再挡在列表渲染路径上，否则 60 张卡片会排队卡十几秒到几分钟
+    if (row.dy_cover_url && !this.thumbDyTried.has(workId)) {
+      this.thumbDyTried.add(workId);
+      if (await this.download(row.dy_cover_url, out)) {
+        this.setCover(workId, out, 'dy');
+        return out;
+      }
+    }
+    // 3) 本地抽帧：失败的作品短时间内不再重试，避免滚动时反复起 ffmpeg
+    const failedAt = this.thumbFailed.get(workId);
+    if (failedAt && Date.now() - failedAt < 10 * 60 * 1000) return null;
+    if (this.thumbWaiters.has(workId)) return this.thumbWaiters.get(workId);
+    const p = new Promise((resolve) => {
+      const job = { workId, src: row.abs_path, out, resolve };
+      // 预热批量任务排到队尾，保证用户当前看到的卡片先出图
+      if (opt.low) this.thumbQueueLow.push(job); else this.thumbQueue.push(job);
+      this.pumpThumbs();
+    });
+    this.thumbWaiters.set(workId, p);
+    return p;
+  }
+
+  setCover(workId, file, from) {
+    try { this.db.prepare('UPDATE work SET cover_path=?,cover_from=? WHERE id=?').run(file, from || 'auto', workId); } catch { }
+  }
+
+  // 单条作品详情补数据（封面/文案/互动数/SEC_UID），结果落库
+  async fetchDetail(awemeId) {
+    try {
+      const dy = require('./douyin').default;
+      const d = await dy.detail(awemeId);
+      if (!d) return null;
+      this.db.prepare(`UPDATE work SET dy_desc=CASE WHEN length(?)>0 THEN ? ELSE dy_desc END,
+        dy_likes=?, dy_comments=?, dy_collects=?, dy_shares=?, dy_plays=?, dy_cover_url=?, dy_duration_ms=?, dy_synced_at=?
+        WHERE douyin_id=?`)
+        .run(d.desc, d.desc, d.likes, d.comments, d.collects, d.shares, d.plays, d.coverUrl || '', d.durationMs || 0, Date.now(), awemeId);
+      // 详情接口只回写作品字段，不再改作者身份：按作品反查 author 可能因重复作品/错位数据把作者 SEC_UID 改错
+      try {
+        const { BrowserWindow } = require('electron');
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.isDestroyed()) w.webContents.send('work:dy', { awemeId, likes: d.likes, desc: d.desc });
+        }
+      } catch { }
+      return d;
+    } catch { return null; }
+  }
+
+  async download(url, out) {
+    const net = electronNet();
+    if (!net) return false;
+    try {
+      const res = await net.fetch(url, {
+        headers: { 'User-Agent': UA, Referer: 'https://www.douyin.com/' },
+        signal: AbortSignal.timeout(20000)
+      });
+      if (!res.ok) return false;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (!buf.length) return false;
+      fs.writeFileSync(out, buf);
+      return true;
+    } catch { return false; }
+  }
+
+  // 没写进库的图集，抖音 id 就在文件夹名里（"图集<awemeId>"）
+  dyIdOf(row) {
+    if (row.douyin_id) return row.douyin_id;
+    const m = String(path.basename(path.dirname(row.abs_path))).match(/\d{15,}/);
+    return m ? m[0] : '';
+  }
+
+  // 音乐统一落在 data/music，素材根保持只读（任何时候都不往素材根写文件）
+  musicFile(row) {
+    const dir = path.join(this.dataDir, 'music');
+    const name = (this.dyIdOf(row) || row.id) + '.mp3';
+    const file = path.join(dir, name);
+    // 极端情况：数据目录被设到素材根里面，也别污染只读素材，退到独立子目录
+    if (this.sourceRoot && isInside(this.sourceRoot, file)) return path.join(this.dataDir, 'cache', 'music', name);
+    return file;
+  }
+
+  // 图集背景音乐：从图文页 SSR 里取 mp3，落到 data/music（不写素材根），之后离线也能响
+  async albumMusic(workId) {
+    const row = this.db.prepare('SELECT id,kind,abs_path,douyin_id,music_path,music_title,music_author,music_duration_ms FROM work WHERE id=?').get(workId);
+    if (!row || row.kind !== 'album') return null;
+    if (row.music_path && fs.existsSync(row.music_path)) {
+      return { file: row.music_path, title: row.music_title || '', author: row.music_author || '', durationMs: row.music_duration_ms || 0 };
+    }
+    if (!row.douyin_id) { row.douyin_id = this.dyIdOf(row); if (row.douyin_id) this.db.prepare('UPDATE work SET douyin_id=? WHERE id=?').run(row.douyin_id, row.id); }
+    if (!row.douyin_id) return null;
+    const res = await require('./douyin').default.noteMusic(row.douyin_id).catch(() => null);
+    if (!res || !res.mu) {
+      this.markMusic(row.id, res && res.gone ? 'gone' : res && res.nopay ? 'nopay' : 'fail');
+      return null;
+    }
+    const out = this.musicFile(row);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    if (!await this.download(res.mu, out)) { this.markMusic(row.id, 'fail'); return null; }
+    this.db.prepare(`UPDATE work SET music_path=?, music_title=?, music_author=?, music_duration_ms=?,
+      music_at=?, music_state='ok' WHERE id=?`)
+      .run(out, res.title || '', '', 0, Date.now(), row.id);
+    return { file: out, title: res.title || '', author: '', durationMs: 0 };
+  }
+
+  markMusic(rowId, state) {
+    this.db.prepare('UPDATE work SET music_state=?, music_at=? WHERE id=?').run(state, Date.now(), rowId);
+  }
+
+  // 手动给图集指定本地音频（复制进 data/music，避免原文件被移动后失效）
+  setMusicFile(workId, srcFile) {
+    const row = this.db.prepare('SELECT id,kind FROM work WHERE id=?').get(workId);
+    if (!row || !srcFile || !fs.existsSync(srcFile)) return { ok: false, msg: '文件不存在' };
+    const dir = path.join(this.dataDir, 'music');
+    fs.mkdirSync(dir, { recursive: true });
+    const out = path.join(dir, workId + path.extname(srcFile).toLowerCase());
+    fs.copyFileSync(srcFile, out);
+    this.db.prepare(`UPDATE work SET music_path=?, music_title=?, music_author='本地', music_at=?, music_state='ok' WHERE id=?`)
+      .run(out, path.basename(srcFile, path.extname(srcFile)), Date.now(), workId);
+    return { ok: true, file: out, title: path.basename(srcFile) };
+  }
+
+  // 图文背景音乐：aweme/detail 被签名校验拦了，改走图文页 HTML 里的 SSR 音乐路径，
+  // 单条约 0.8s，先把已有音乐状态为空的图集补齐
+  async collectAlbumMusic(onProgress, shouldStop = () => false) {
+    const dy = require('./douyin').default;
+    const rows = this.db.prepare(`SELECT id, abs_path, douyin_id FROM work
+      WHERE kind='album' AND (music_state IS NULL OR music_state='fail')`).all();
+    const total = rows.length;
+    let done = 0, ok = 0, fail = 0, shells = 0, stopped = false;
+    for (const r of rows) {
+      if (shouldStop()) { stopped = true; break; }
+      if (!r.douyin_id) {
+        r.douyin_id = this.dyIdOf(r);
+        if (r.douyin_id) this.db.prepare('UPDATE work SET douyin_id=? WHERE id=?').run(r.douyin_id, r.id);
+      }
+      if (!r.douyin_id) { this.markMusic(r.id, 'noid'); continue; }
+      done++;
+      const res = await Promise.race([
+        dy.noteMusic(r.douyin_id).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 25000))
+      ]);
+      if (!res || !res.mu) {
+        this.markMusic(r.id, res && res.gone ? 'gone' : res && res.nopay ? 'nopay' : 'fail');
+        fail++;
+        // 返回的只是几百 KB 的页面空壳，说明被限速了，歇一会儿再重建页面
+        if (res && res.len && res.len < 300000) {
+          if (++shells >= 3) { shells = 0; await dy.resetSession().catch(() => { }); }
+        }
+      } else {
+        shells = 0;
+        const out = this.musicFile(r);
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        if (await this.download(res.mu, out)) {
+          this.db.prepare(`UPDATE work SET music_path=?, music_title=?, music_duration_ms=?, music_at=?,
+            music_state='ok' WHERE id=?`).run(out, res.title || '', 0, Date.now(), r.id);
+          ok++;
+        } else { this.markMusic(r.id, 'fail'); fail++; }
+      }
+      if (onProgress && (done % 20 === 0 || done === total)) onProgress({ done, total, ok, fail });
+    }
+    return { total, ok, fail, stopped };
+  }
+
+  async ensureAvatar(authorId) {
+    const row = this.db.prepare('SELECT id,avatar_path,avatar_url,sec_uid FROM author WHERE id=?').get(authorId);
+    if (!row) return null;
+    if (row.avatar_path && fs.existsSync(row.avatar_path)) {
+      try { this.saveAvatarToAuthorDir(authorId, row.avatar_path); } catch (e) { logError('saveAvatarToAuthorDir:cache', e); }
+      return row.avatar_path;
+    }
+    let url = row.avatar_url;
+    if (!url && row.sec_uid) {
+      const p = await require('./douyin').default.profile(row.sec_uid).catch(() => null);
+      if (p) {
+        url = p.avatar || '';
+        if (url) this.db.prepare('UPDATE author SET avatar_url=? WHERE id=?').run(url, authorId);
+        if (p.signature || p.douyinId) this.db.prepare(`UPDATE author SET
+          dy_signature=CASE WHEN length(?)>0 THEN ? ELSE dy_signature END,
+          douyin_id=CASE WHEN length(douyin_id)>0 THEN douyin_id ELSE ? END WHERE id=?`)
+          .run(p.signature || '', p.signature || '', p.douyinId || '', authorId);
+      }
+    }
+    if (!url) return null;
+    const out = path.join(this.avatarDir, authorId + '.jpg');
+    if (fs.existsSync(out) || await this.download(url, out)) {
+      this.db.prepare('UPDATE author SET avatar_path=? WHERE id=?').run(out, authorId);
+      try { this.saveAvatarToAuthorDir(authorId, out); } catch (e) { logError('saveAvatarToAuthorDir:download', e); }
+      return out;
+    }
+    return null;
+  }
+
+  // 批量补头像：有头像地址直接下，没有就按 SEC_UID 拉资料，不因缺 SEC_UID 被整体跳过
+  async fillAvatars({ onProgress = () => { }, shouldStop = () => false } = {}) {
+    const miss = this.db.prepare('SELECT id,name,avatar_path FROM author').all()
+      .filter((r) => !r.avatar_path || !fs.existsSync(r.avatar_path));
+    let ok = 0;
+    for (const r of miss) {
+      if (shouldStop()) break;
+      const got = await this.ensureAvatar(r.id).catch(() => null);
+      if (got) { ok++; onProgress({ name: r.name, avatar: got }); }
+      await new Promise((res) => setTimeout(res, 1200));
+    }
+    return { total: miss.length, ok };
+  }
+
+  pumpThumbs() {
+    while (this.thumbRunning < 3 && (this.thumbQueue.length || this.thumbQueueLow.length)) {
+      const job = this.thumbQueue.shift() || this.thumbQueueLow.shift();
+      this.thumbRunning++;
+      // thumbnail 滤镜在前 10 秒里挑最具代表性的一帧，避开黑场/转场
+      const args = ['-y', '-v', 'error', '-ss', '2', '-t', '10', '-i', job.src, '-map', '0:v:0',
+        '-vf', 'thumbnail=100,scale=360:-2', '-frames:v', '1', '-q:v', '4', job.out];
+      const retry = ['-y', '-v', 'error', '-i', job.src, '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '4', job.out];
+      const run = (a, next) => execFile(ffmpegBinPath(), a, { timeout: 30000, windowsHide: true }, (err) => {
+        if (!err && fs.existsSync(job.out)) return finish(true);
+        if (next) return run(next, null);
+        finish(false);
+      });
+      const finish = (ok) => {
+        this.thumbRunning--;
+        this.thumbWaiters.delete(job.workId);
+        if (ok) {
+          this.thumbFailed.delete(job.workId);
+          this.setCover(job.workId, job.out, 'auto');
+          job.resolve(job.out);
+        } else {
+          this.thumbFailed.set(job.workId, Date.now());
+          job.resolve(null);
+        }
+        this.pumpThumbs();
+      };
+      run(args, retry);
+    }
+  }
+
+  // 老库回填作者资料（作者信息.txt 里的 SEC_UID / 头像地址 / 抖音作品数）
+  async backfillAuthors() {
+    const rows = this.db.prepare("SELECT id,dir_rel,sec_uid,avatar_url,avatar_path FROM author WHERE sec_uid IS NULL OR sec_uid='' OR avatar_url IS NULL OR avatar_path IS NULL").all();
+    let n = 0;
+    for (const a of rows) {
+      const dir = path.join(this.sourceRoot, a.dir_rel);
+      const info = await this.readAuthorInfo(path.join(dir, '作者信息.txt'));
+      const avatar = a.avatar_path || await this.pickFile(dir, ['作者头像.jpg', '作者头像.png', 'avatar.jpg']);
+      if (!Object.keys(info).length) continue;
+      this.db.prepare(`UPDATE author SET sec_uid=?, avatar_url=?, dy_work_count=?, last_aweme_id=?, avatar_path=?,
+        signature=CASE WHEN length(signature)>0 THEN signature ELSE ? END WHERE id=?`)
+        .run(info['作者SEC_UID'] || a.sec_uid || '', info['头像地址'] || a.avatar_url || '',
+          Number(info['作品数'] || 0), info['最后作品ID'] || '', avatar, info['签名'] || '', a.id);
+      n++;
+    }
+    if (n) this.meta('author_backfill', new Date().toISOString());
+    return n;
+  }
+
+  authorsForSync() {
+    return this.db.prepare('SELECT id,name,sec_uid FROM author ORDER BY last_at DESC').all();
+  }
+
+  // 拉一位作者的抖音资料 + 最近若干页作品，并回填到本地同名作品上
+  async syncAuthor(authorId, dy, pages = 2) {
+    const a = this.db.prepare('SELECT id,name,alias,sec_uid,dy_nickname,douyin_id,uid,avatar_url FROM author WHERE id=?').get(authorId);
+    if (!a) return { skipped: 'no-author' };
+    const out = { author: 0, works: 0 };
+    let sec = a.sec_uid;
+    if (!sec) {
+      // 缺 SEC 时不按本地作品详情自动绑定：本地目录可能已有历史串号作品，风控详情也可能返回空/异常。
+      // 统一由 作者信息.txt、Excel 导入或用户显式粘贴主页链接建立可信绑定。
+      return { skipped: 'missing-sec', error: '缺少可信 SEC_UID，未自动按作品详情改绑；请用作者主页链接或作者信息.txt 校正。' };
+    }
+    // 同步前先核验绑定，SEC_UID 挂错账号时宁可不改资料
+    const chk = await this.verifyAuthorIdentity({ ...a, sec_uid: sec }, dy);
+    if (!chk.ok) return { skipped: 'identity-mismatch', error: chk.reason };
+    if (chk.secUid) sec = chk.secUid;
+    const p = chk.profile || await dy.profile(sec).catch(() => null);
+    if (p && p.nickname && (!p.secUid || p.secUid === sec)) {
+      this.applyAuthorProfile(a.id, p, 'syncAuthor');
+      out.author++;
+      await this.ensureAvatar(a.id).catch(() => null);
+    }
+    let cursor = 0;
+    for (let i = 0; i < pages; i++) {
+      const page = await dy.posts(sec, cursor).catch(() => null);
+      if (!page || !page.items.length) break;
+      const upd = this.db.prepare(`UPDATE work SET dy_desc=?, dy_likes=?, dy_comments=?, dy_collects=?,
+        dy_shares=?, dy_plays=?, dy_cover_url=?, dy_duration_ms=?, dy_synced_at=?, dy_top=?, dy_create_time=?
+        WHERE author_id=? AND douyin_id=?`);
+      for (const w of page.items) {
+        if (w.secUid && sec && String(w.secUid) !== String(sec)) continue;
+        const r = upd.run(w.desc, w.likes, w.comments, w.collects, w.shares, w.plays,
+          w.coverUrl || '', w.durationMs || 0, Date.now(), w.isTop ? 1 : 0, w.createTime || 0, a.id, w.awemeId);
+        if (r.changes) out.works += r.changes;
+      }
+      if (!page.hasMore) break;
+      cursor = page.cursor;
+    }
+    return out;
+  }
+
+  // 批量补 SEC_UID：粘一堆主页链接，按抖音昵称自动对号入座
+  async setSecBulk(dy, raw) {
+    const secs = [...new Set((String(raw || '').match(/MS4w[A-Za-z0-9_-]{20,}/g) || []))];
+    if (!secs.length) return { ok: false, error: '没识别到 SEC_UID 链接' };
+    const all = this.db.prepare("SELECT id,name,alias,dy_nickname,sec_uid,uid,douyin_id FROM author").all();
+    const matched = [], unmatched = [];
+    for (const sec of secs) {
+      const p = await dy.profile(sec).catch(() => null);
+      if (!p || !p.nickname || (p.secUid && p.secUid !== sec)) { unmatched.push({ sec: sec.slice(0, 20) + '…', nick: '资料读取失败' }); continue; }
+      const n = String(p.nickname || '').trim();
+      const k = normAuthorKey(n);
+      // 批量链接只接受昵称唯一精确命中；模糊包含可能把同名/改名账号绑错，交给作者页人工绑定。
+      const exact = all.filter((x) => normAuthorKey(x.name) === k || normAuthorKey(x.dy_nickname) === k);
+      const a = exact.length === 1 ? exact[0] : null;
+      if (!a) { unmatched.push({ sec: sec.slice(0, 20) + '…', nick: exact.length > 1 ? '昵称命中多位作者，需人工绑定' : (n || '未唯一匹配') }); continue; }
+      const profileUid = String(p.uid || '').trim();
+      if (a.uid && profileUid && String(a.uid) !== profileUid) {
+        const msg = `UID 冲突：本地 ${a.uid} / 链接 ${profileUid}，未自动绑定`;
+        this.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid|uid', old: a.sec_uid || '', next: sec, source: 'bulk-sec', result: 'rejected', detail: msg });
+        unmatched.push({ sec: sec.slice(0, 20) + '…', nick: msg });
+        continue;
+      }
+      const r = this.setAuthorSec(a.id, sec, { source: 'bulk-sec', detail: `抖音昵称「${n}」` });
+      if (!r.ok) { unmatched.push({ sec: sec.slice(0, 20) + '…', nick: r.error }); continue; }
+      this.applyAuthorProfile(a.id, p, 'bulk-sec');
+      matched.push(a.name);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return { ok: true, matched, unmatched };
+  }
+
+  // 手动补 SEC_UID：接受主页链接或纯 SEC_UID，先核验身份，写入后立即只补这一位的置顶
+  async setSecAndSync(dy, authorId, raw) {
+    const text = String(raw || '').trim();
+    const sec = (text.match(/MS4w[A-Za-z0-9_-]{20,}/) || [])[0] || '';
+    if (!sec) return { ok: false, error: '没识别到 SEC_UID（主页链接里应有 /user/MS4w... 这段）' };
+    const a = this.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    const p = await dy.profile(sec).catch(() => null);
+    if (!p || !p.nickname || (p.secUid && p.secUid !== sec)) return { ok: false, error: '拉取主页资料失败或返回异常，未保存绑定（检查登录/风控后重试）' };
+    const names = [a.name, a.alias, a.dy_nickname].filter(Boolean).map(normAuthorKey);
+    const pk = normAuthorKey(p.nickname);
+    let confirmed = pk && names.some((n) => n && (n === pk || (n.length >= 2 && (pk.includes(n) || n.includes(pk)))));
+    if (!confirmed) {
+      const c = this.db.prepare("SELECT douyin_id FROM work WHERE author_id=? AND douyin_id<>'' AND kind='video' ORDER BY mtime DESC LIMIT 1").get(a.id);
+      const d = c ? await dy.detail(c.douyin_id).catch(() => null) : null;
+      confirmed = !!(d && d.secUid === sec);
+    }
+    if (!confirmed) {
+      const msg = `拒绝绑定：该链接指向「${p.nickname}」，与本地作者「${a.name}」不符`;
+      this.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: sec, source: 'manual-sync', result: 'rejected', detail: msg });
+      return { ok: false, error: msg };
+    }
+    const r = this.setAuthorSec(a.id, sec, { source: 'manual-sync', detail: `抖音昵称「${p.nickname}」` });
+    if (!r.ok) return r;
+    this.applyAuthorProfile(a.id, p, 'manual-sync');
+    await this.ensureAvatar(a.id).catch(() => null);
+    return this.syncPins(dy, { delay: 1200, force: true, onlyId: authorId });
+  }
+
+  // 只补齐所有作者的置顶标记：每位作者拉第一页作品，按 isTop 重写 dy_top
+  // 慢速补齐所有作者置顶：每位作者单独记录失败原因，支持中断续跑
+  async syncPins(dy, { delay = 4000, onProgress = () => { }, shouldStop = () => false, force = false, onlyId = null } = {}) {
+    const authors = onlyId
+      ? this.db.prepare("SELECT id,name,alias,dy_nickname,sec_uid,pin_synced_at FROM author WHERE id=?").all(onlyId)
+      : this.db.prepare("SELECT id,name,alias,dy_nickname,sec_uid,pin_synced_at FROM author ORDER BY (length(coalesce(sec_uid,''))>0) DESC, pin_synced_at IS NOT NULL, name").all();
+    const failures = [];
+    let done = 0, ok = 0, tops = 0, failed = 0, skipped = 0, blockedStreak = 0, avatars = 0, unmatched = 0, riskPaused = 0;
+    const missedAll = [];
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const withT = (p, ms = 20000) => Promise.race([
+      Promise.resolve(p).catch((e) => ({ __err: e.message })),
+      new Promise((r) => setTimeout(() => r({ __timeout: true }), ms)),
+    ]);
+    for (const a of authors) {
+      if (shouldStop()) { failures.push({ name: a.name, reason: '手动停止' }); break; }
+      if (a.pin_synced_at && !force) { skipped++; continue; }
+      let sec = a.sec_uid;
+      let reason = '';
+      if (!sec) {
+        // 后台置顶任务不做作品反查/昵称搜索改绑：风控空响应和同名账号都可能给出错误 SEC。
+        // 缺绑定时只报告，由作者页粘贴本人主页链接或扫描权威 作者信息.txt 后再执行。
+        reason = '缺少可信 SEC_UID，未自动反查/搜索绑定；请在作者页粘贴主页链接';
+      }
+      let items = null;
+      if (sec) {
+        // 置顶作品一般排在最前；首页命中置顶时继续往后翻，防止置顶条数超过首页容量
+        const pages = [];
+        let cursor = 0;
+        for (let pi = 0; pi < 3; pi++) {
+          const got = await withT(dy.posts(sec, cursor), 35000);
+          const p = got && !got.__timeout && !got.__err ? got : null;
+          if (!p || !p.items || !p.items.length) {
+            if (pi === 0 && got && got.__timeout) reason = '列表请求超时（35 秒）';
+            break;
+          }
+          pages.push(p);
+          if (!p.hasMore || !p.items.some((w) => w.isTop) || !p.cursor || p.cursor === cursor) break;
+          cursor = p.cursor;
+          await sleep(600);
+        }
+        if (!pages.length) {
+          // 刚从搜索页回来时页面可能没就绪，回首页等稳了再拉一遍
+          await dy.home(); await sleep(2500);
+          const again = await withT(dy.posts(sec, 0), 35000);
+          const p2 = again && !again.__timeout && !again.__err ? again : null;
+          if (p2 && p2.items && p2.items.length) pages.push(p2);
+        }
+        if (!pages.length) {
+          // 签名接口空响应时用页面内无签名兜底
+          const gotRaw = await withT(dy.postsRaw(sec, 0), 20000);
+          const raw = gotRaw && !gotRaw.__timeout && !gotRaw.__err ? gotRaw : null;
+          if (raw && raw.items && raw.items.length) pages.push(raw);
+          else {
+            // 空列表不一定是风控：账号可能已公开作品清零，用资料页核对
+            const prof = await withT(dy.profile(sec), 15000);
+            if (prof && !prof.__timeout && !prof.__err && prof.workCount === 0) {
+              items = []; reason = '';
+            } else {
+              reason = reason || '作品列表为空（疑似触发验证/风控）';
+              onProgress({ done, total: authors.length, ok, failed, tops, name: a.name, reason: '疑似风控，冷却 30 秒后重试', cooldown: true });
+              await sleep(30000);
+              const got2 = await withT(dy.postsRaw(sec, 0), 20000);
+              const raw2 = got2 && !got2.__timeout && !got2.__err ? got2 : null;
+              if (raw2 && raw2.items && raw2.items.length) pages.push(raw2);
+            }
+          }
+        }
+        if (pages.length) {
+          const allItems = pages.flatMap((p) => p.items);
+          const mine = allItems.filter((w) => !w.secUid || !sec || w.secUid === sec);
+          if (mine.length) { items = mine; reason = ''; }
+          else { items = null; reason = '接口返回了其他作者的作品，已全部丢弃'; }
+        }
+      }
+      if (items) {
+        // 先清后写；本地没下载的置顶作品单独计数，不再静默丢失
+        this.db.prepare('UPDATE work SET dy_top=0 WHERE author_id=? AND dy_top=1').run(a.id);
+        const upd = this.db.prepare('UPDATE work SET dy_top=1 WHERE author_id=? AND douyin_id=?');
+        const updDate = this.db.prepare('UPDATE work SET dy_create_time=? WHERE author_id=? AND douyin_id=? AND dy_create_time=0');
+        const missed = [];
+        for (const w of items) {
+          if (w.isTop) {
+            const r = upd.run(a.id, w.awemeId);
+            if (r.changes) tops++;
+            else missed.push(w.awemeId);
+          }
+          if (w.createTime) updDate.run(w.createTime, a.id, w.awemeId);
+        }
+        if (missed.length) {
+          unmatched += missed.length;
+          for (const id of missed) missedAll.push({ authorId: a.id, authorName: a.name, awemeId: id, url: 'https://www.douyin.com/video/' + id });
+          failures.push({ name: a.name, reason: `${missed.length} 条置顶作品本地未找到：${missed.slice(0, 3).join(',')}` });
+        }
+        ok++; blockedStreak = 0;
+        this.db.prepare('UPDATE author SET pin_synced_at=? WHERE id=?').run(Date.now(), a.id);
+        reason = '';
+      } else {
+        failed++;
+        const apiBlocked = /列表为空|请求失败|风控/.test(reason);
+        blockedStreak = apiBlocked ? blockedStreak + 1 : 0;
+        if (!reason) reason = '未取到作品列表';
+        if (apiBlocked) {
+          // 不再整批中断：退避冷却后继续处理后面的作者；失败者保持未同步，下次可续跑
+          riskPaused++;
+          const wait = Math.min(60000, 6000 * blockedStreak);
+          onProgress({ done, total: authors.length, ok, failed, tops, name: a.name, reason: `${reason} · 冷却 ${Math.round(wait / 1000)} 秒后继续`, cooldown: true });
+          for (let s = 0; s < wait; s += 2000) {
+            if (shouldStop()) break;
+            await sleep(Math.min(2000, wait - s));
+          }
+          await dy.home().catch(() => { });
+          if (riskPaused >= 8) {
+            failures.push({ name: a.name, reason });
+            onProgress({ done: done + 1, total: authors.length, ok, failed, tops, name: a.name, reason: '连续风控过多，本轮提前结束', blocked: true });
+            break;
+          }
+        }
+      }
+      if (reason) failures.push({ name: a.name, reason });
+      done++;
+      onProgress({ done, total: authors.length, ok, failed, tops, name: a.name, reason });
+      await sleep(delay);
+    }
+    // 收尾：顺手补缺的头像（有头像地址或 SEC_UID 就能取）
+    try {
+      const av = await this.fillAvatars({
+        onProgress: (p) => onProgress({ done, total: authors.length, ok, failed, tops, name: p.name, reason: '补头像' }),
+        shouldStop,
+      });
+      avatars = av.ok;
+    } catch { }
+    // 收尾的页面复原也必须走网关，直接 loadURL 会把别人正在跑的请求切走
+    await dy.home().catch(() => { });
+    // 结果落盘，失败原因与本地缺失的置顶作品都可回溯
+    try {
+      fs.writeFileSync(path.join(this.dataDir, 'pins-missing.json'), JSON.stringify({ at: Date.now(), items: missedAll }, null, 2));
+    } catch (e) { logError('pins-missing', e); }
+    try {
+      fs.writeFileSync(path.join(this.dataDir, 'pins-log.json'), JSON.stringify({
+        at: new Date().toISOString(), total: authors.length, ok, failed, tops, skipped, avatars, unmatched, riskPaused, failures,
+      }, null, 2));
+    } catch (e) { logError('pins-log', e); }
+    return { total: authors.length, ok, failed, tops, skipped, avatars, unmatched, riskPaused, failures, stopped: done < authors.length, missingPinned: missedAll.length };
+  }
+
+  // ---------- 合集 / 标签 ----------
+  listCollections() {
+    return this.db.prepare(`SELECT c.id, c.name, c.kind, c.created_at,
+      (SELECT COUNT(*) FROM collection_item i WHERE i.collection_id=c.id) n
+      FROM collection c ORDER BY c.created_at DESC`).all()
+      .map((c) => ({ id: c.id, name: c.name, kind: c.kind || 'collection', count: c.n, at: c.created_at }));
+  }
+
+  saveCollection(name, id = null, kind = 'collection') {
+    const text = String(name || '').trim();
+    if (!text) return null;
+    if (id) { this.db.prepare('UPDATE collection SET name=? WHERE id=?').run(text, id); return { id, name: text }; }
+    const nid = idOf('col:' + text + Date.now());
+    this.db.prepare('INSERT INTO collection(id, name, kind, created_at) VALUES(?,?,?,?)').run(nid, text, kind, Date.now());
+    return { id: nid, name: text, kind };
+  }
+
+  deleteCollection(id) {
+    this.db.prepare('DELETE FROM collection_item WHERE collection_id=?').run(id);
+    this.db.prepare('DELETE FROM collection WHERE id=?').run(id);
+    return true;
+  }
+
+  collectionAdd(colId, workId) {
+    this.db.prepare('INSERT INTO collection_item(collection_id, work_id, added_at) VALUES(?,?,?) ON CONFLICT DO NOTHING').run(colId, workId, Date.now());
+    return this.db.prepare('SELECT COUNT(*) n FROM collection_item WHERE collection_id=?').get(colId).n;
+  }
+
+  collectionRemove(colId, workId) {
+    this.db.prepare('DELETE FROM collection_item WHERE collection_id=? AND work_id=?').run(colId, workId);
+    return true;
+  }
+
+  collectionWorks(colId, offset = 0, limit = 60) {
+    const rows = this.db.prepare(`SELECT w.* FROM collection_item i JOIN work w ON w.id=i.work_id
+      WHERE i.collection_id=? AND w.status='ok' ORDER BY i.added_at DESC LIMIT ? OFFSET ?`).all(colId, limit, offset);
+    return rows.map(mapWork);
+  }
+
+  collectionsOfWork(workId) {
+    return this.db.prepare(`SELECT c.id, c.name FROM collection_item i JOIN collection c ON c.id=i.collection_id
+      WHERE i.work_id=?`).all(workId);
+  }
+
+  // ---------- 订阅 ----------
+  toggleSubscribe(authorId) {
+    const a = this.db.prepare('SELECT subscribed FROM author WHERE id=?').get(authorId);
+    const v = a && a.subscribed ? 0 : 1;
+    this.db.prepare('UPDATE author SET subscribed=?, dy_new_count=? WHERE id=?').run(v, 0, authorId);
+    return !!v;
+  }
+
+  clearUpdates() {
+    this.db.prepare('UPDATE author SET dy_new_count=0').run();
+    return true;
+  }
+
+  subscribedUpdates() {
+    return this.db.prepare(`SELECT id,name,dy_new_count FROM author WHERE subscribed=1 AND dy_new_count>0 ORDER BY dy_new_count DESC`).all();
+  }
+
+  // ---------- 统计 ----------
+  statsOverview(rangeDays = 14) {
+    const days14 = Math.max(1, Math.min(3650, Number(rangeDays) || 14));
+    const watch_rows = this.db.prepare('SELECT work_id, dur_ms, finished FROM watch').all();
+    const since = Date.now() - days14 * 86400000;
+    const days = this.db.prepare(`SELECT CAST(updated_at/86400000 AS INTEGER) d, COUNT(*) n,
+      COALESCE(SUM(dur_ms),0) ms FROM watch WHERE updated_at>? GROUP BY d ORDER BY d DESC`).all(since);
+    const top = this.db.prepare(`SELECT w.author_name a, COUNT(*) n, AVG(w.dy_likes) likes
+      FROM watch h JOIN work w ON w.id=h.work_id GROUP BY a ORDER BY n DESC LIMIT 10`).all();
+    const kinds = this.db.prepare(`SELECT w.kind k, COUNT(*) n FROM watch h JOIN work w ON w.id=h.work_id GROUP BY k`).all();
+    const tot = watch_rows.length;
+    return {
+      watched: tot,
+      finished: watch_rows.filter((r) => r.finished).length,
+      totalMs: watch_rows.reduce((s, r) => s + (r.dur_ms || 0), 0),
+      days: days.map((d) => ({ day: d.d * 86400000, n: d.n, ms: d.ms })),
+      topAuthors: top.map((t) => ({ name: t.a, n: t.n, likes: Math.round(t.likes || 0) })),
+      kinds: kinds.reduce((o, k) => { o[k.k] = k.n; return o; }, {})
+    };
+  }
+
+  // ---------- 导出 ----------
+  exportRows(kind) {
+    if (kind === 'authors') {
+      return this.db.prepare('SELECT name, work_count, follower_count, sec_uid, dy_nickname FROM author ORDER BY last_at DESC').all();
+    }
+    if (kind === 'watch') {
+      return this.db.prepare(`SELECT w.author_name, w.title, w.kind, h.pos_ms, h.dur_ms, h.finished, h.updated_at
+        FROM watch h JOIN work w ON w.id=h.work_id ORDER BY h.updated_at DESC`).all();
+    }
+    return this.db.prepare(`SELECT author_name, kind, title, filename, douyin_id, size, created_at, dy_likes,
+      dy_desc FROM work WHERE status='ok' ORDER BY created_at DESC`).all();
+  }
+
+  // ---------- 缩略图预热 ----------
+  // skip 用来跳过本轮已经试过但失败的作品，否则它们会一直排在队首把后面的堵死
+  thumbPending(limit = 300, skip = null) {
+    const rows = this.db.prepare(`SELECT id FROM work WHERE kind='video' AND status='ok'
+      AND (cover_path IS NULL OR cover_path='') LIMIT ?`).all(skip && skip.size ? limit + skip.size : limit);
+    const out = [];
+    for (const r of rows) {
+      if (skip && skip.has(r.id)) continue;
+      out.push(r.id);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  // 重新获取所有视频封面：删掉旧缓存和失败记忆，强制走「抖音封面 / 本地抽帧」重新生成一遍
+  async rebuildThumbs(onProgress = () => { }, shouldStop = () => false) {
+    const rows = this.db.prepare("SELECT id FROM work WHERE kind='video' AND status='ok' ORDER BY id").all();
+    let done = 0, generated = 0;
+    for (const r of rows) {
+      if (shouldStop()) break;
+      const out = path.join(this.thumbDir, r.id + '.jpg');
+      const running = this.thumbWaiters.get(r.id);
+      if (running) await running.catch(() => null);
+      try { fs.unlinkSync(out); } catch { }
+      this.thumbFailed.delete(r.id);
+      this.thumbDyTried.delete(r.id);
+      this.db.prepare('UPDATE work SET cover_path=NULL, cover_from=NULL WHERE id=?').run(r.id);
+      await this.ensureThumb(r.id, { low: true }).catch(() => null);
+      if (fs.existsSync(out)) generated++;
+      done++;
+      onProgress({ done, total: rows.length, generated });
+      await new Promise((res) => setImmediate(res));
+    }
+    return { ok: true, kind: 'thumbs', total: rows.length, done, generated, cancelled: !!shouldStop() };
+  }
+
+  // ---------- 单条作品刷新 ----------
+  // aweme/detail 常被签名拦截，这里改成「详情 → 作者作品列表逐页找」两级回退
+  async refreshWorkFromDouyin(workId, dy) {
+    const row = this.db.prepare(`SELECT w.*, a.sec_uid FROM work w LEFT JOIN author a ON a.id=w.author_id WHERE w.id=?`).get(workId);
+    if (!row) return { ok: false, reason: '作品不存在' };
+    if (!row.douyin_id) return { ok: false, reason: '该作品没有抖音 ID，无法刷新' };
+    let item = await dy.detail(row.douyin_id).catch(() => null);
+    if (!item) {
+      let sec = row.sec_uid || '';
+      if (!sec) sec = await dy.secFromVideo(row.douyin_id).catch(() => '');
+      if (sec) {
+        let cursor = 0;
+        for (let i = 0; i < 5; i++) {
+          const page = await dy.posts(sec, cursor, 18).catch(() => null);
+          if (!page || !page.items || !page.items.length) break;
+          const hit = page.items.find((x) => String(x.awemeId) === String(row.douyin_id));
+          if (hit) { item = hit; break; }
+          if (!page.hasMore || !page.cursor || page.cursor === cursor) break;
+          cursor = page.cursor;
+        }
+      }
+    }
+    if (!item) return { ok: false, reason: '抖音未返回该作品（可能已删除或设为私密）' };
+    this.db.prepare(`UPDATE work SET dy_desc=?, dy_likes=?, dy_comments=?, dy_collects=?, dy_shares=?, dy_plays=?,
+      dy_cover_url=?, dy_duration_ms=?, dy_synced_at=?,
+      dy_create_time=CASE WHEN ?>0 THEN ? ELSE dy_create_time END WHERE id=?`)
+      .run(item.desc || '', item.likes || 0, item.comments || 0, item.collects || 0, item.shares || 0, item.plays || 0,
+        item.coverUrl || '', item.durationMs || 0, Date.now(),
+        item.createTime || 0, item.createTime || 0, workId);
+    return { ok: true, work: mapWork(this.db.prepare('SELECT * FROM work WHERE id=?').get(workId)) };
+  }
+
+  // ---------- 修复中心 ----------
+  missingPinned() {
+    try {
+      const items = JSON.parse(fs.readFileSync(path.join(this.dataDir, 'pins-missing.json'), 'utf8')).items;
+      if (Array.isArray(items)) return items;
+    } catch { }
+    // 兼容旧日志：从 pins-log.json 的失败原因里还原缺失的置顶作品
+    try {
+      const log = JSON.parse(fs.readFileSync(path.join(this.dataDir, 'pins-log.json'), 'utf8'));
+      const out = [];
+      for (const f of log.failures || []) {
+        const m = String(f.reason || '').match(/(\d+) 条置顶作品本地未找到：(.+)$/);
+        if (!m) continue;
+        for (const id of m[2].split(',')) {
+          const aweme = id.trim();
+          if (aweme) out.push({ authorName: f.name, awemeId: aweme, url: 'https://www.douyin.com/video/' + aweme });
+        }
+      }
+      return out;
+    } catch { return []; }
+  }
+
+  repairList() {
+    const authors = this.db.prepare(`SELECT id,name,sec_uid,avatar_path,avatar_url,pin_synced_at,dy_nickname,douyin_id,uid
+      FROM author ORDER BY name`).all();
+    const secCnt = new Map(), douCnt = new Map();
+    for (const a of authors) {
+      if (a.sec_uid) secCnt.set(a.sec_uid, (secCnt.get(a.sec_uid) || 0) + 1);
+      const d = String(a.douyin_id || '').trim();
+      if (d && d !== '0') douCnt.set(d, (douCnt.get(d) || 0) + 1);
+    }
+    const out = [];
+    for (const a of authors) {
+      const issues = [];
+      if (!a.sec_uid) issues.push('缺 SEC_UID');
+      else if (!/^MS4w[A-Za-z0-9_-]{30,}$/.test(a.sec_uid)) issues.push('SEC_UID 异常');
+      if (a.sec_uid && (secCnt.get(a.sec_uid) || 0) > 1) issues.push('SEC_UID 与其他作者重复');
+      const d = String(a.douyin_id || '').trim();
+      if (d && d !== '0' && (douCnt.get(d) || 0) > 1) issues.push('抖音号与其他作者重复');
+      if (!a.avatar_path || !fs.existsSync(a.avatar_path)) issues.push('缺头像');
+      if (!a.pin_synced_at) issues.push('置顶未同步');
+      if (issues.length) out.push({ id: a.id, name: a.name, dyName: a.dy_nickname || '', secUid: a.sec_uid || '', issues });
+    }
+    return { authors: out, missingPinned: this.missingPinned() };
+  }
+
+  auditAuthor(authorId, action, o = {}) {
+    try {
+      const a = this.db.prepare('SELECT name FROM author WHERE id=?').get(authorId);
+      this.db.prepare(`INSERT INTO author_audit(at,author_id,author_name,action,field,old_value,new_value,source,result,detail)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`).run(Date.now(), authorId || '', (a && a.name) || o.name || '', action || '',
+        o.field || '', String(o.old === undefined ? '' : o.old).slice(0, 300), String(o.next === undefined ? '' : o.next).slice(0, 300),
+        o.source || '', o.result || 'ok', String(o.detail || '').slice(0, 600));
+    } catch { }
+  }
+
+  // 唯一写 SEC_UID 的入口：格式校验 + 禁止重复绑定 + 身份资料先清空（等核验后回填）+ 审计留痕
+  setAuthorSec(authorId, sec, opt = {}) {
+    const s = String(sec || '').trim();
+    if (!/^MS4w[A-Za-z0-9_-]{10,}$/.test(s)) return { ok: false, error: 'SEC_UID 格式不正确（应以 MS4w 开头）' };
+    const a = this.db.prepare('SELECT id,name,sec_uid FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    const dup = this.db.prepare('SELECT id,name FROM author WHERE sec_uid=? AND id<>? LIMIT 1').get(s, a.id);
+    if (dup) {
+      this.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: s, source: opt.source || 'manual', result: 'rejected', detail: `该 SEC_UID 已被「${dup.name}」占用` });
+      return { ok: false, error: `该 SEC_UID 已绑定给作者「${dup.name}」，拒绝重复绑定` };
+    }
+    const changed = (a.sec_uid || '') !== s;
+    if (changed) {
+      if (opt.keepProfile) this.db.prepare("UPDATE author SET sec_uid=?, pin_synced_at=NULL, last_aweme_id='', dy_new_count=0 WHERE id=?").run(s, a.id);
+      else this.db.prepare(`UPDATE author SET sec_uid=?, dy_nickname=NULL, dy_signature='', douyin_id='', uid='',
+        dy_work_count=0, dy_like_count=0, dy_follower_count=0, dy_following_count=0, avatar_url='', avatar_path=NULL,
+        dy_synced_at=NULL, pin_synced_at=NULL, last_aweme_id='', dy_new_count=0 WHERE id=?`).run(s, a.id);
+    }
+    this.auditAuthor(a.id, changed ? 'rebind-sec' : 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: s, source: opt.source || 'manual', result: 'ok', detail: opt.detail || '' });
+    try { this.writeMissingAuthorInfoFile(a.id); } catch (e) { logError('writeAuthorInfoFile:sec', e); }
+    return { ok: true, secUid: s, changed };
+  }
+
+  clearAuthorSec(authorId, opt = {}) {
+    const a = this.db.prepare('SELECT id,name,sec_uid FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    this.db.prepare("UPDATE author SET sec_uid=NULL, pin_synced_at=NULL, dy_synced_at=NULL, last_aweme_id='', dy_new_count=0 WHERE id=?").run(a.id);
+    this.auditAuthor(a.id, 'clear-sec', { field: 'sec_uid', old: a.sec_uid || '', next: '', source: opt.source || 'manual', result: 'ok' });
+    return { ok: true };
+  }
+
+  // 写抖音资料前强制校验：资料必须完整且 secUid 属于当前作者绑定；身份字段变化写审计
+  applyAuthorProfile(authorId, prof, source = 'profile') {
+    const nick = String((prof && prof.nickname) || '').trim();
+    if (!nick) return { ok: false, error: '资料为空（昵称为空），拒绝写入' };
+    const a = this.db.prepare('SELECT id,name,sec_uid,dy_nickname,douyin_id,uid FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: '作者不存在' };
+    if (prof.secUid && a.sec_uid && String(prof.secUid) !== String(a.sec_uid)) {
+      this.auditAuthor(a.id, 'reject-profile', { field: 'sec_uid', old: a.sec_uid, next: prof.secUid, source, result: 'rejected', detail: `资料指向「${nick}」，与当前绑定不一致` });
+      return { ok: false, error: `资料指向「${nick}」与当前 SEC_UID 不一致，拒绝写入` };
+    }
+    const profileUid = String(prof.uid || '').trim();
+    if (a.uid && profileUid && String(a.uid) !== profileUid) {
+      this.auditAuthor(a.id, 'reject-profile', { field: 'uid', old: a.uid, next: profileUid, source, result: 'rejected', detail: `资料 UID 指向「${nick}」，与本地 UID 不一致` });
+      return { ok: false, error: `资料 UID 与本地 UID 不一致，拒绝覆盖` };
+    }
+    if (profileUid) {
+      const uidDup = this.db.prepare("SELECT id,name FROM author WHERE uid=? AND id<>? AND COALESCE(uid,'')<>'' LIMIT 1").get(profileUid, a.id);
+      if (uidDup) return { ok: false, error: `UID ${profileUid} 已绑定给作者「${uidDup.name}」，拒绝重复写入` };
+    }
+    const oldId = `${a.dy_nickname || ''}|${a.douyin_id || ''}|${a.uid || ''}`;
+    const newId = `${nick}|${prof.douyinId || ''}|${String(prof.uid || '')}`;
+    this.db.prepare(`UPDATE author SET dy_nickname=?, dy_signature=?, dy_work_count=?, dy_like_count=?,
+      dy_follower_count=?, dy_following_count=?,
+      avatar_url=CASE WHEN length(?)>0 THEN ? ELSE avatar_url END, dy_synced_at=?,
+      douyin_id=CASE WHEN length(?)>0 THEN ? ELSE douyin_id END,
+      uid=CASE WHEN length(?)>0 THEN ? ELSE uid END WHERE id=?`)
+      .run(nick, prof.signature || '', prof.workCount || 0, prof.likeCount || 0, prof.followerCount || 0, prof.followingCount || 0,
+        prof.avatar || '', prof.avatar || '', Date.now(), prof.douyinId || '', prof.douyinId || '', String(prof.uid || ''), String(prof.uid || ''), a.id);
+    if (oldId !== newId) this.auditAuthor(a.id, 'profile-change', { field: 'nickname|douyin_id|uid', old: oldId, next: newId, source, result: 'ok' });
+    try { this.writeMissingAuthorInfoFile(a.id); } catch (e) { logError('writeAuthorInfoFile:profile', e); }
+    return { ok: true };
+  }
+
+  // 采集/同步前的身份核验。
+  // 权威顺序：本地 作者信息.txt 的 UID/SEC_UID → 数据库已绑定 UID/SEC_UID → 接口实时资料。
+  // 昵称、抖音号、头像、签名和统计都可变，只用于展示；UID 冲突或 SEC 冲突一律停止。
+  async reconcileIdentityFromInfoFile(authorId) {
+    const a = this.db.prepare('SELECT id,name,dir_rel,sec_uid,uid,douyin_id FROM author WHERE id=?').get(authorId);
+    if (!a || !a.dir_rel) return { changed: false, secUid: a && a.sec_uid, uid: a && a.uid };
+    let info = {};
+    try {
+      info = await this.readAuthorInfo(this.authorInfoPath(a.dir_rel));
+    } catch {
+      return { changed: false, secUid: a.sec_uid, uid: a.uid };
+    }
+    if (!info || !Object.keys(info).length) return { changed: false, secUid: a.sec_uid, uid: a.uid };
+
+    const fileSec = String(info['作者SEC_UID'] || '').trim();
+    const fileUid = String(info['作者UID'] || '').trim();
+    const fileDouyinId = String(info['作者抖音号'] || '').trim();
+    const fileWorkCount = Number(info['作品数'] || 0) || 0;
+    const fileLastId = String(info['最后作品ID'] || '').trim();
+    const secValid = /^MS4w[A-Za-z0-9_-]{10,}$/.test(fileSec);
+    const uidValid = /^\d+$/.test(fileUid);
+    if (!secValid && !uidValid) return { changed: false, secUid: a.sec_uid, uid: a.uid };
+
+    const secChanged = !!(secValid && fileSec !== String(a.sec_uid || ''));
+    const uidChanged = !!(uidValid && fileUid !== String(a.uid || ''));
+    if (!secChanged && !uidChanged) return { changed: false, secUid: a.sec_uid, uid: a.uid };
+
+    if (secChanged) {
+      const bound = this.setAuthorSec(a.id, fileSec, {
+        source: 'author-info-txt',
+        detail: '采集前按本地 作者信息.txt 的 SEC_UID 校正',
+      });
+      if (!bound.ok) return { changed: false, error: bound.error, secUid: a.sec_uid, uid: a.uid };
+    }
+
+    this.db.prepare(`UPDATE author SET
+        uid=CASE WHEN ?<>'' THEN ? ELSE uid END,
+        douyin_id=CASE WHEN ?<>'' THEN ? ELSE douyin_id END,
+        dy_nickname=NULL, dy_signature='', dy_like_count=0, dy_follower_count=0, dy_following_count=0,
+        dy_work_count=?, last_aweme_id=?, dy_synced_at=NULL
+      WHERE id=?`)
+      .run(fileUid, fileUid, fileDouyinId, fileDouyinId, fileWorkCount, fileLastId, a.id);
+
+    const nextSec = secValid ? fileSec : a.sec_uid;
+    const nextUid = uidValid ? fileUid : a.uid;
+    this.auditAuthor(a.id, secChanged ? 'rebind-sec' : 'identity-reconcile', {
+      field: 'sec_uid|uid|douyin_id',
+      old: `${a.sec_uid || ''}|${a.douyin_id || ''}|${a.uid || ''}`,
+      next: `${nextSec || ''}|${fileDouyinId || a.douyin_id || ''}|${nextUid || ''}`,
+      source: 'author-info-txt',
+      detail: '采集前按本地 作者信息.txt 校正 UID/SEC_UID，并清空旧实时资料缓存；本地作品不删除。',
+    });
+    return { changed: true, secUid: nextSec, uid: nextUid };
+  }
+
+  async verifyAuthorIdentity(a, dy) {
+    if (!a) return { ok: true };
+    let row = this.db.prepare(`SELECT id,name,alias,dy_nickname,dir_rel,sec_uid,douyin_id,uid,work_count
+      FROM author WHERE id=?`).get(a.id) || a;
+
+    if (a.id) {
+      const local = await this.reconcileIdentityFromInfoFile(a.id).catch((e) => ({ error: e.message }));
+      if (local && local.error) {
+        return { ok: false, reason: `本地 作者信息.txt 身份校正失败：${local.error}`, secUid: row.sec_uid };
+      }
+      if (local && local.changed) {
+        row = this.db.prepare(`SELECT id,name,alias,dy_nickname,dir_rel,sec_uid,douyin_id,uid,work_count
+          FROM author WHERE id=?`).get(a.id);
+      }
+    }
+
+    if (!row.sec_uid) return { ok: true, secUid: row.sec_uid, uid: row.uid, missingSec: true };
+    const prof = await Promise.race([dy.profile(row.sec_uid).catch(() => null), new Promise((r) => setTimeout(() => r(null), 15000))]);
+    // 资料接口失败/风控时不阻断翻页：下载层仍会逐条校验作品 SEC，避免网络抖动导致完全不能采集。
+    if (!prof || !prof.nickname) return { ok: true, profile: prof, uncertain: true, secUid: row.sec_uid, uid: row.uid };
+
+    const profileSec = String(prof.secUid || '').trim();
+    const storedUid = String(row.uid || '').trim();
+    const profileUid = String(prof.uid || '').trim();
+    const storedDouyinId = String(row.douyin_id || '').trim();
+    const profileDouyinId = String(prof.douyinId || '').trim();
+    const uidMatch = !!(storedUid && profileUid && storedUid === profileUid);
+    const uidConflict = !!(storedUid && profileUid && storedUid !== profileUid);
+    const secConflict = !!(profileSec && profileSec !== String(row.sec_uid));
+    const douyinChanged = !!(storedDouyinId && profileDouyinId && storedDouyinId !== profileDouyinId);
+
+    if (secConflict || uidConflict) {
+      const reason = secConflict
+        ? `SEC_UID 硬冲突：本地/作者信息.txt 为「${String(row.sec_uid).slice(0, 24)}…」，接口当前为「${profileSec.slice(0, 24)}…」（${prof.nickname || '未知'}）。已停止采集；请核对作者信息.txt 或使用正确主页链接手动绑定。`
+        : `UID 硬冲突：本地/作者信息.txt 为「${storedUid}」，接口当前为「${profileUid}」（${prof.nickname || '未知'}）。昵称或抖音号相似也不能视为同一账号，已停止下载；请核对后手动绑定。`;
+      this.auditAuthor(row.id, 'identity-mismatch', {
+        field: secConflict ? 'sec_uid' : 'uid',
+        old: secConflict ? row.sec_uid : storedUid,
+        next: secConflict ? profileSec : profileUid,
+        source: 'verify:uid-sec-local-file',
+        result: 'blocked',
+        detail: reason,
+      });
+      return { ok: false, reason, profile: prof, secUid: row.sec_uid, uid: row.uid };
+    }
+
+    const saved = this.applyAuthorProfile(row.id, prof, uidMatch ? 'verify-uid' : 'verify-sec');
+    if (!saved.ok) {
+      return { ok: false, reason: saved.error, profile: prof, secUid: row.sec_uid, uid: row.uid };
+    }
+    return {
+      ok: true,
+      profile: prof,
+      secUid: row.sec_uid,
+      uid: profileUid || storedUid,
+      renamed: false,
+      evidence: { uidMatch, secMatch: !profileSec || profileSec === row.sec_uid, douyinChanged },
+    };
+  }
+
+  // ---------- 存储分析 ----------
+  // 同一份结果 60 秒内复用，反复打开存储页不再重扫整库
+  storageStats() {
+    const now = Date.now();
+    if (this.storageCache && now - this.storageCache.at < 60000) return this.storageCache.data;
+    const byKind = this.db.prepare(`SELECT kind, COUNT(*) n, COALESCE(SUM(size),0) bytes
+      FROM work WHERE status='ok' GROUP BY kind ORDER BY bytes DESC`).all();
+    const byAuthor = this.db.prepare(`SELECT author_name name, COUNT(*) n, COALESCE(SUM(size),0) bytes
+      FROM work WHERE status='ok' GROUP BY author_name ORDER BY bytes DESC LIMIT 20`).all();
+    const biggest = this.db.prepare(`SELECT id, author_name, title, kind, size FROM work
+      WHERE status='ok' ORDER BY size DESC LIMIT 20`).all();
+    const total = this.db.prepare("SELECT COUNT(*) n, COALESCE(SUM(size),0) bytes FROM work WHERE status='ok'").get();
+    const data = { total, byKind, byAuthor, biggest };
+    this.storageCache = { at: now, data };
+    return data;
+  }
+
+  // 精确查重（第一层）：同体积分组 → 头/中/尾各抽 64KB 做 sha1 快速筛 → 命中再整文件 sha1 确认
+  // 只比头部会被同片头/同黑帧骗到，全量哈希又太慢；这样抽样筛掉 99% 候选、只对可疑的做全量
+  async duplicateGroups(onProgress = () => { }, shouldStop = () => false) {
+    const rows = this.db.prepare("SELECT id,abs_path,title,author_name,size,kind,width,height,douyin_id FROM work WHERE status='ok' AND size>0 ORDER BY size").all();
+    const bySize = new Map();
+    for (const r of rows) {
+      if (!bySize.has(r.size)) bySize.set(r.size, []);
+      bySize.get(r.size).push(r);
+    }
+    let cand = 0;
+    for (const l of bySize.values()) if (l.length > 1) cand += l.length;
+    const CH = 65536;
+    const readAt = async (fh, pos, len) => {
+      const buf = Buffer.alloc(len);
+      const { bytesRead } = await fh.read(buf, 0, len, pos);
+      return buf.subarray(0, bytesRead);
+    };
+    const sampleHash = async (file, size) => {
+      const fh = await fsp.open(file, 'r');
+      try {
+        if (size <= CH * 3) return crypto.createHash('sha1').update(await readAt(fh, 0, size)).digest('hex');
+        const h = crypto.createHash('sha1');
+        h.update(await readAt(fh, 0, CH));
+        h.update(await readAt(fh, Math.floor(size / 2 - CH / 2), CH));
+        h.update(await readAt(fh, size - CH, CH));
+        return h.digest('hex');
+      } finally { await fh.close(); }
+    };
+    const fullHash = (file) => new Promise((resolve) => {
+      const h = crypto.createHash('sha1');
+      const s = fs.createReadStream(file, { highWaterMark: 1 << 20 });
+      s.on('data', (d) => h.update(d));
+      s.on('end', () => resolve(h.digest('hex')));
+      s.on('error', () => resolve(''));
+    });
+    const groups = [];
+    let done = 0;
+    const tick = async () => {
+      done++;
+      if (done % 8 === 0) {
+        onProgress({ done: Math.min(done, cand), total: cand });
+        await new Promise((res) => setImmediate(res));
+      }
+    };
+    for (const [size, list] of bySize) {
+      if (shouldStop()) break;
+      if (list.length < 2) continue;
+      const bySample = new Map();
+      for (const r of list) {
+        if (shouldStop()) break;
+        let h = '';
+        try { h = await sampleHash(r.abs_path, size); } catch { continue; }
+        if (!bySample.has(h)) bySample.set(h, []);
+        bySample.get(h).push(r);
+        await tick();
+      }
+      for (const [, sub] of bySample) {
+        if (shouldStop()) break;
+        if (sub.length < 2) continue;
+        const byFull = new Map();
+        for (const r of sub) {
+          if (shouldStop()) break;
+          const fh = await fullHash(r.abs_path);
+          if (!fh) continue;
+          if (!byFull.has(fh)) byFull.set(fh, []);
+          byFull.get(fh).push(r);
+          await new Promise((res) => setImmediate(res));
+        }
+        for (const [hash, items] of byFull) if (items.length > 1) {
+          // 推荐保留位：分辨率高的排前（没有分辨率信息就按体积）
+          items.sort((a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)) || b.size - a.size);
+          groups.push({ hash, size, items });
+        }
+      }
+    }
+    onProgress({ done: cand, total: cand });
+    return groups.sort((a, b) => b.size * (b.items.length - 1) - a.size * (a.items.length - 1));
+  }
+
+  // ---------- 深度查重（第二层）：视频内容指纹 ----------
+  // 每 2 秒抽 1 帧（最多 4 帧），缩成 9x8 灰度算 dHash(64 位)，存 work_fp 增量缓存
+  // 同内容不同作品 ID、改码率/改分辨率/加边角水印，通常仍有 ≥60% 帧汉明距离 ≤10
+  fpEnsure() {
+    this.db.exec('CREATE TABLE IF NOT EXISTS work_fp (work_id TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, frames INTEGER, hash TEXT, at INTEGER)');
+  }
+  fpStats() {
+    this.fpEnsure();
+    const total = this.db.prepare("SELECT COUNT(*) n FROM work WHERE status='ok' AND kind='video' AND size>0").get().n;
+    const cached = this.db.prepare('SELECT COUNT(*) n FROM work_fp WHERE frames>0').get().n;
+    return { total, cached };
+  }
+  fpExtract(file) {
+    return new Promise((resolve) => {
+      // 一次解码抽 4 帧：比每帧单独 -ss 起一次 ffmpeg 快 3 倍左右
+      execFile(ffmpegBinPath(), ['-v', 'error', '-i', file, '-vf', 'fps=1/2,scale=9:8:flags=area', '-frames:v', '4', '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'],
+        { encoding: 'buffer', timeout: 20000, windowsHide: true, maxBuffer: 1 << 20 }, (err, out) => {
+          if (err || !out || !out.length) return resolve({ frames: 0, hash: '' });
+          const n = Math.min(4, Math.floor(out.length / 72));
+          if (!n) return resolve({ frames: 0, hash: '' });
+          const parts = [];
+          for (let f = 0; f < n; f++) {
+            const base = f * 72;
+            let hi = 0, lo = 0, bit = 0;
+            for (let r = 0; r < 8; r++) {
+              for (let c = 0; c < 8; c++, bit++) {
+                if (out[base + r * 9 + c] < out[base + r * 9 + c + 1]) {
+                  if (bit < 32) hi = (hi | (1 << (31 - bit))) >>> 0;
+                  else lo = (lo | (1 << (31 - (bit - 32)))) >>> 0;
+                }
+              }
+            }
+            parts.push(hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0'));
+          }
+          resolve({ frames: n, hash: parts.join('') });
+        });
+    });
+  }
+  // 给还没指纹（或文件已变）的视频补指纹：并发 ffmpeg，可停可续
+  async fingerprintAll({ onProgress = () => { }, shouldStop = () => false, concurrency = 3 } = {}) {
+    this.fpEnsure();
+    const todo = this.db.prepare(`SELECT w.id,w.abs_path,w.size,w.mtime FROM work w LEFT JOIN work_fp f ON f.work_id=w.id
+      WHERE w.status='ok' AND w.kind='video' AND w.size>0 AND (f.work_id IS NULL OR f.size<>w.size OR f.mtime<>w.mtime)`).all();
+    const total = todo.length;
+    if (!total) return { total: 0, done: 0, failed: 0, stopped: false };
+    const stmt = this.db.prepare('INSERT OR REPLACE INTO work_fp(work_id,size,mtime,frames,hash,at) VALUES (?,?,?,?,?,?)');
+    let done = 0, failed = 0, stopped = false, idx = 0;
+    const worker = async () => {
+      while (!stopped) {
+        const i = idx++;
+        if (i >= todo.length) return;
+        const w = todo[i];
+        const r = await this.fpExtract(w.abs_path);
+        if (!r.frames) failed++;
+        try { stmt.run(w.id, w.size || 0, w.mtime || 0, r.frames, r.hash, Date.now()); } catch { }
+        done++;
+        if (done % 5 === 0 || done === total) {
+          onProgress({ done, total, failed });
+          await new Promise((res) => setImmediate(res));
+          if (shouldStop()) stopped = true;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
+    return { total, done, failed, stopped: stopped || shouldStop() };
+  }
+  async nearDuplicateGroups({ onProgress = () => { }, shouldStop = () => false } = {}) {
+    this.fpEnsure();
+    const ph = await this.fingerprintAll({
+      shouldStop,
+      onProgress: (p) => onProgress({ phase: 'fp', total: p.total, done: p.done, failed: p.failed, percent: p.total ? Math.round((p.done / p.total) * 55) : 55 }),
+    });
+    if (shouldStop()) return { ok: false, stopped: true, groups: [], fp: ph };
+    const rows = this.db.prepare(`SELECT f.work_id, f.frames, f.hash, w.author_name, w.title, w.abs_path, w.size, w.douyin_id
+      FROM work_fp f JOIN work w ON w.id=f.work_id WHERE f.frames>0 AND w.status='ok' ORDER BY f.work_id`).all();
+    const items = [];
+    for (const r of rows) {
+      const hex = r.hash || '';
+      const hs = [];
+      for (let i = 0; i + 16 <= hex.length; i += 16) hs.push([parseInt(hex.slice(i, i + 8), 16), parseInt(hex.slice(i + 8, i + 16), 16)]);
+      if (hs.length) items.push({ ...r, hs });
+    }
+    const pop = (x) => { x -= (x >> 1) & 0x55555555; x = (x & 0x33333333) + ((x >> 2) & 0x33333333); return (((x + (x >> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
+    const hdist = (a, b) => pop((a[0] ^ b[0]) >>> 0) + pop((a[1] ^ b[1]) >>> 0);
+    const R = 10;
+    // 用 BK-tree 按「首帧」「中间帧」两个索引找半径 R 的邻居，避免几万条两两比较
+    const build = (pick) => {
+      let root = null;
+      for (let i = 0; i < items.length; i++) {
+        const h = pick(items[i]);
+        const node = { h, ids: [i], kids: new Map() };
+        if (!root) { root = node; continue; }
+        let cur = root;
+        for (;;) {
+          const d = hdist(h, cur.h);
+          if (d === 0) { cur.ids.push(i); break; }
+          const nx = cur.kids.get(d);
+          if (!nx) { cur.kids.set(d, node); break; }
+          cur = nx;
+        }
+      }
+      return { root, pick };
+    };
+    const query = (tree, h, out) => {
+      if (!tree.root) return;
+      const stack = [tree.root];
+      while (stack.length) {
+        const n = stack.pop();
+        const d = hdist(h, n.h);
+        if (d <= R) for (const i of n.ids) out.add(i);
+        for (const [edge, child] of n.kids) if (Math.abs(edge - d) <= R) stack.push(child);
+      }
+    };
+    const parent = new Int32Array(items.length);
+    for (let i = 0; i < items.length; i++) parent[i] = i;
+    const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const unite = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[a] = b; };
+    const trees = [build((it) => it.hs[0]), build((it) => it.hs[it.hs.length >> 1])];
+    for (let i = 0; i < items.length; i++) {
+      if ((i & 511) === 0) {
+        if (shouldStop()) return { ok: false, stopped: true, groups: [], fp: ph };
+        onProgress({ phase: 'near', done: i, total: items.length, percent: 55 + Math.round((i / Math.max(1, items.length)) * 45) });
+        await new Promise((res) => setImmediate(res));
+      }
+      const a = items[i];
+      const cand = new Set();
+      for (const t of trees) query(t, t.pick(a), cand);
+      for (const j of cand) {
+        if (j <= i) continue;
+        const b = items[j];
+        const m = Math.min(a.hs.length, b.hs.length);
+        let ok = 0;
+        for (let f = 0; f < m; f++) if (hdist(a.hs[f], b.hs[f]) <= R) ok++;
+        if (ok >= Math.max(1, Math.ceil(m * 0.6))) unite(i, j);
+      }
+    }
+    const gm = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const r = find(i);
+      if (!gm.has(r)) gm.set(r, []);
+      gm.get(r).push(items[i]);
+    }
+    const groups = [...gm.values()].filter((g) => g.length > 1).map((g) => {
+      g.sort((a, b) => (b.size || 0) - (a.size || 0));
+      return {
+        size: g[0].size || 0,
+        frames: Math.min(...g.map((x) => x.frames || 0)),
+        items: g.map((x) => ({ id: x.work_id, author_name: x.author_name, title: x.title, abs_path: x.abs_path, size: x.size, douyin_id: x.douyin_id || '', frames: x.frames })),
+      };
+    }).sort((a, b) => b.items.length - a.items.length || b.size - a.size);
+    onProgress({ phase: 'near', done: items.length, total: items.length, percent: 100, groups: groups.length });
+    return { ok: true, groups, fp: ph, scanned: items.length };
+  }
+
+  // ---------- 文案导出 ----------
+  exportDescriptions(scope = {}) {
+    let rows;
+    if (scope.type === 'author' && scope.id) {
+      rows = this.db.prepare(`SELECT author_name, title, dy_desc, douyin_id, created_at FROM work
+        WHERE author_id=? AND status='ok' ORDER BY COALESCE(NULLIF(dy_create_time,0),created_at) DESC`).all(scope.id);
+    } else if (scope.type === 'collection' && scope.id) {
+      rows = this.db.prepare(`SELECT w.author_name, w.title, w.dy_desc, w.douyin_id, w.created_at
+        FROM collection_item i JOIN work w ON w.id=i.work_id WHERE i.collection_id=? ORDER BY i.added_at DESC`).all(scope.id);
+    } else {
+      rows = this.db.prepare(`SELECT author_name, title, dy_desc, douyin_id, created_at FROM work
+        WHERE status='ok' ORDER BY COALESCE(NULLIF(dy_create_time,0),created_at) DESC`).all();
+    }
+    return rows.map((r) => ({
+      author: r.author_name,
+      title: r.title || '',
+      desc: r.dy_desc || '',
+      douyinId: r.douyin_id || '',
+      url: r.douyin_id ? 'https://www.douyin.com/video/' + r.douyin_id : '',
+      date: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : ''
+    }));
+  }
+
+  // ---------- 备份 / 恢复 ----------
+  backupDir() { return path.join(this.dataDir, 'backups'); }
+
+  // 分片流式复制 + 进度回调，大库也不会把主进程卡住
+  async backupCreate(reason = 'manual', onProgress = () => { }) {
+    if (this.backingUp) throw new Error('已有备份任务在进行中');
+    if (!fs.existsSync(this.dbPath)) throw new Error('数据库文件不存在');
+    this.backingUp = true;
+    try {
+      const dir = this.backupDir();
+      await fsp.mkdir(dir, { recursive: true });
+      try { this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { }
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const name = `library-${reason === 'manual' ? '' : reason + '-'}${stamp}.db`;
+      const out = path.join(dir, name);
+      const size = await copyThrottled(this.dbPath, out, (p) => onProgress({ phase: 'copy', percent: p }));
+      // pre-restore 快照不代表「已备份过」，否则自动备份会一直判定为刚备份完
+      if (reason !== 'pre-restore') this.meta('last_backup_at', Date.now());
+      return { path: out, name: path.basename(out), size, at: Date.now() };
+    } finally {
+      this.backingUp = false;
+    }
+  }
+
+  // 只保留最近 N 份，避免备份目录无限膨胀
+  pruneBackups(keep = 10) {
+    const list = this.backupList();
+    let removed = 0;
+    for (const b of list.slice(Math.max(1, keep))) {
+      try { fs.unlinkSync(b.path); removed++; } catch { }
+    }
+    return { total: list.length, removed };
+  }
+
+  async maybeAutoBackup(hours = 24, keep = 10) {
+    const last = Number(this.meta('last_backup_at') || 0);
+    if (last && Date.now() - last < hours * 3600 * 1000) return null;
+    if (!fs.existsSync(this.dbPath)) return null;
+    const r = await this.backupCreate('auto');
+    this.pruneBackups(keep);
+    return r;
+  }
+
+  backupList() {
+    const dir = this.backupDir();
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).filter((f) => f.endsWith('.db')).map((f) => {
+      const st = fs.statSync(path.join(dir, f));
+      return { name: f, path: path.join(dir, f), size: st.size, at: st.mtimeMs, kind: /pre-restore/.test(f) ? 'pre-restore' : /auto/.test(f) ? 'auto' : 'manual' };
+    }).sort((a, b) => b.at - a.at);
+  }
+
+  // 备份体检：只读打开备份文件，数出里面到底有多少作者/作品，方便对比与单表回滚
+  backupInspect(file) {
+    if (!file || !fs.existsSync(file)) throw new Error('备份文件不存在');
+    let src;
+    try { src = new DatabaseSync(file, { readOnly: true }); } catch { src = new DatabaseSync(file); }
+    try {
+      const count = (t) => { try { return src.prepare(`SELECT COUNT(*) n FROM ${q(t)}`).get().n; } catch { return 0; } };
+      return {
+        path: file,
+        size: fs.statSync(file).size,
+        at: fs.statSync(file).mtimeMs,
+        authors: count('author'), works: count('work'), mixes: count('mix'),
+        images: count('work_image'), collections: count('collection'),
+        watched: count('watch'), favs: count('fav'), comments: count('comment')
+      };
+    } finally { try { src.close(); } catch { } }
+  }
+
+  // 单表回滚：把备份里的某张表整体换回来（其余表保持当前状态）
+  restoreTable(file, table) {
+    const ALLOW = new Set(['work', 'author', 'mix', 'work_image', 'collection', 'collection_item', 'watch', 'fav', 'comment', 'like_state']);
+    if (!ALLOW.has(table)) throw new Error('这张表不支持单独回滚');
+    if (!file || !fs.existsSync(file)) throw new Error('备份文件不存在');
+    let src;
+    try { src = new DatabaseSync(file, { readOnly: true }); } catch { src = new DatabaseSync(file); }
+    let rows = [];
+    let cols = [];
+    try {
+      cols = src.prepare(`PRAGMA table_info(${q(table)})`).all().map((c) => c.name);
+      if (!cols.length) throw new Error('备份里没有这张表');
+      rows = src.prepare(`SELECT * FROM ${q(table)}`).all();
+    } finally { try { src.close(); } catch { } }
+    const have = new Set(this.db.prepare(`PRAGMA table_info(${q(table)})`).all().map((c) => c.name));
+    const use = cols.filter((c) => have.has(c));
+    if (!use.length) throw new Error('备份与当前库的表结构不兼容');
+    const ins = this.db.prepare(`INSERT OR REPLACE INTO ${q(table)}(${use.map(q).join(',')}) VALUES(${use.map(() => '?').join(',')})`);
+    this.db.exec('BEGIN IMMEDIATE');
+    let n = 0;
+    try {
+      this.db.exec(`DELETE FROM ${q(table)}`);
+      for (const r of rows) { ins.run(...use.map((c) => r[c] === undefined ? null : r[c])); n++; }
+      if (table === 'work') this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')");
+      this.db.exec('COMMIT');
+    } catch (e) {
+      try { this.db.exec('ROLLBACK'); } catch { }
+      throw e;
+    }
+    this.storageCache = null;
+    return { ok: true, table, n };
+  }
+
+  // 采集看板：扫描/同步的成功率与耗时趋势
+  scanTrend(limit = 40) {
+    const rows = this.db.prepare(`SELECT id,root,started_at,finished_at,files,works,authors,status
+      FROM scan_run ORDER BY started_at DESC LIMIT ?`).all(limit);
+    const items = rows.reverse().map((r) => ({
+      id: r.id, at: r.started_at, ms: r.finished_at ? r.finished_at - r.started_at : 0,
+      files: r.files || 0, works: r.works || 0, authors: r.authors || 0, status: r.status
+    }));
+    const ok = items.filter((x) => x.status === 'ok').length;
+    return { items, ok, total: items.length, avgMs: items.length ? Math.round(items.reduce((s, x) => s + x.ms, 0) / items.length) : 0 };
+  }
+
+  // 恢复前必须先把当前库快照出来；快照失败就中止，绝不在没有退路的情况下覆盖
+  async backupRestore(file, onProgress = () => { }) {
+    if (!file || !fs.existsSync(file)) throw new Error('备份文件不存在');
+    if (!isSqliteFile(file)) throw new Error('这不是有效的 SQLite 备份文件');
+    if (this.backingUp) throw new Error('已有备份任务在进行中，稍后再试');
+    const snap = await this.backupCreate('pre-restore', onProgress);
+    this.close();
+    try { fs.unlinkSync(this.dbPath + '-wal'); } catch { }
+    try { fs.unlinkSync(this.dbPath + '-shm'); } catch { }
+    try {
+      await copyThrottled(file, this.dbPath, (p) => onProgress({ phase: 'restore', percent: p }));
+      this.reopen();
+      this.autoPrune();
+      return { ok: true, snapshot: snap };
+    } catch (e) {
+      logError('restore', e);
+      // 恢复失败要把快照还回去，否则库就空了
+      try {
+        await copyThrottled(snap.path, this.dbPath);
+        this.reopen();
+      } catch (e2) { logError('restore-rollback', e2); }
+      throw e;
+    }
+  }
+
+  reopen() {
+    this.close();
+    this.db = new DatabaseSync(this.dbPath);
+    this.initSchema();
+    this.feeds.clear();
+    this.storageCache = null;
+    return true;
+  }
+
+  scanState() {
+    return { scanning: this.scanning, progress: this.scanProgress };
+  }
+
+  // ---------- 缓存管理 ----------
+  // 必须异步：缓存目录可能有几万个缩略图，同步 stat 会把整个主进程卡住
+  async dirUsage(dir) {
+    let bytes = 0, count = 0;
+    let batch = 0;
+    const walk = async (d) => {
+      let es;
+      try { es = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
+      for (const e of es) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) { await walk(p); continue; }
+        try { bytes += (await fsp.stat(p)).size; count++; } catch { }
+        if (++batch % 500 === 0) await new Promise((r) => setImmediate(r));
+      }
+    };
+    await walk(dir);
+    return { dir, bytes, count };
+  }
+
+  async cacheStats() {
+    const [thumbs, avatars, music, transcode] = await Promise.all([
+      this.dirUsage(this.thumbDir),
+      this.dirUsage(path.join(this.dataDir, 'cache', 'avatars')),
+      this.dirUsage(path.join(this.dataDir, 'music')),
+      this.dirUsage(path.join(this.dataDir, 'transcode'))
+    ]);
+    const total = Object.values({ thumbs, avatars, music, transcode }).reduce((s, x) => s + x.bytes, 0);
+    return { thumbs, avatars, music, transcode, total };
+  }
+
+  async cacheClear(kind) {
+    const map = {
+      thumbs: [this.thumbDir, () => this.db.prepare('UPDATE work SET cover_path=NULL').run()],
+      avatars: [path.join(this.dataDir, 'cache', 'avatars'), () => this.db.prepare('UPDATE author SET avatar_path=NULL').run()],
+      music: [path.join(this.dataDir, 'music'), () => this.db.prepare('UPDATE work SET music_path=NULL,music_state=NULL WHERE music_path IS NOT NULL').run()],
+      transcode: [path.join(this.dataDir, 'transcode'), null]
+    };
+    const target = map[kind];
+    if (!target) throw new Error('未知缓存类型');
+    await fsp.rm(target[0], { recursive: true, force: true });
+    await fsp.mkdir(target[0], { recursive: true });
+    if (target[1]) target[1]();
+    return { ok: true, kind };
+  }
+
+  // ---------- 文件存在性对账 ----------
+  // 用户可能直接在资源管理器删除/移动文件。只改状态，不删数据库历史；文件重新出现或全量扫描后可恢复。
+  async reconcileFiles() {
+    if (!this.sourceRoot || !fs.existsSync(this.sourceRoot)) {
+      return { ok: false, error: '素材根目录不存在或磁盘未连接，未标记任何作品（避免移动硬盘掉线时误隐藏）' };
+    }
+    const rows = this.db.prepare("SELECT id, abs_path, kind, author_name, status FROM work WHERE status IN ('ok','missing')").all();
+    const markMissing = [];
+    const markOk = [];
+    const examples = [];
+
+    for (let i = 0; i < rows.length; i += 200) {
+      const batch = rows.slice(i, i + 200);
+      const flags = await Promise.all(batch.map((r) => {
+        if (!r.abs_path) return Promise.resolve(false);
+        // 图集记录指向第一张图；用户删单张图时不应隐藏整个图集，只判断图集目录是否还在。
+        const target = r.kind === 'album' ? path.dirname(r.abs_path) : r.abs_path;
+        return fsp.access(target, fs.constants.F_OK).then(() => true).catch(() => false);
+      }));
+      for (let k = 0; k < batch.length; k++) {
+        const r = batch[k];
+        if (!flags[k] && r.status === 'ok') {
+          markMissing.push(r.id);
+          if (examples.length < 20) examples.push({ id: r.id, author: r.author_name, path: r.abs_path });
+        } else if (flags[k] && r.status === 'missing') {
+          markOk.push(r.id);
+        }
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    const runIds = (ids, sql) => {
+      const stmt = this.db.prepare(sql);
+      for (const id of ids) stmt.run(id);
+    };
+    if (markMissing.length) runIds(markMissing, "UPDATE work SET status='missing' WHERE id=?");
+    if (markOk.length) runIds(markOk, "UPDATE work SET status='ok' WHERE id=?");
+    if (markMissing.length || markOk.length) this.refreshCounts();
+    this.meta('last_reconcile', new Date().toISOString());
+    this.storageCache = null;
+    return {
+      ok: true,
+      checked: rows.length,
+      missing: markMissing.length,
+      restored: markOk.length,
+      examples,
+      at: Date.now(),
+    };
+  }
+
+  // ---------- 数据体检 ----------
+  async healthCheck() {
+    const rows = this.db.prepare("SELECT id, abs_path, author_name, kind, size FROM work WHERE status='ok'").all();
+    let missing = 0, emptyAlbum = 0;
+    const examples = [];
+    // 分批并发 stat：几万条也不会把主进程同步卡死
+    for (let i = 0; i < rows.length; i += 200) {
+      const batch = rows.slice(i, i + 200);
+      const flags = await Promise.all(batch.map((r) => (r.abs_path ? fsp.stat(r.abs_path).then(() => true).catch(() => false) : Promise.resolve(false))));
+      for (let k = 0; k < batch.length; k++) {
+        const r = batch[k];
+        if (!flags[k]) {
+          missing++;
+          if (examples.length < 20) examples.push({ id: r.id, author: r.author_name, path: r.abs_path });
+        }
+        if (r.kind === 'album' && !r.size) emptyAlbum++;
+      }
+      await new Promise((res) => setImmediate(res));
+    }
+    const cache = await this.cacheStats();
+    const dbSize = fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
+    let walSize = 0;
+    try { walSize = fs.statSync(this.dbPath + '-wal').size; } catch { }
+    let integrity = 'ok';
+    try { integrity = this.db.prepare('PRAGMA quick_check').get().quick_check || 'ok'; } catch (e) { integrity = e.message; }
+    const orphanImages = this.db.prepare('SELECT COUNT(*) n FROM work_image WHERE work_id NOT IN (SELECT id FROM work)').get().n;
+    const noThumb = this.db.prepare("SELECT COUNT(*) n FROM work WHERE kind='video' AND (cover_path IS NULL OR cover_path='')").get().n;
+    const noSec = this.db.prepare("SELECT COUNT(*) n FROM author WHERE sec_uid IS NULL OR sec_uid=''").get().n;
+    const lastScan = this.meta('last_scan') || '';
+    return {
+      total: rows.length,
+      missing,
+      examples,
+      emptyAlbum,
+      orphanImages,
+      noThumb,
+      noSec,
+      dbSize,
+      walSize,
+      cache,
+      cacheBytes: cache.total || 0,
+      integrity,
+      lastScan,
+      scanRuns: this.db.prepare('SELECT COUNT(*) n FROM scan_run').get().n,
+      watched: this.db.prepare('SELECT COUNT(*) n FROM watch').get().n,
+      trash: this.db.prepare("SELECT COUNT(*) n FROM work WHERE status='trash'").get().n,
+      needsRescan: this.meta('needs_rescan') === '1',
+      tips: [
+        missing ? `${missing} 个索引文件在磁盘上不存在，可在本页隐藏失效记录，或重建索引重新扫描` : '',
+        emptyAlbum ? `${emptyAlbum} 个图集体积被记成 0，建议重算图集体积` : '',
+        orphanImages ? `${orphanImages} 条图集图片记录没有对应作品，建议清理` : '',
+        noThumb ? `${noThumb} 条视频还没有封面，可运行缩略图预热` : '',
+        noSec ? `${noSec} 位作者缺 SEC_UID，抖音数据无法同步` : '',
+        cache.total > 2 * 1024 * 1024 * 1024 ? '缓存已超过 2GB，建议清理' : '',
+        walSize > 64 * 1024 * 1024 ? 'WAL 文件较大，建议执行数据库维护' : '',
+        this.meta('needs_rescan') === '1' ? '上次扫描中途中断，库可能不完整，建议立即全量重建索引' : '',
+        integrity !== 'ok' ? '数据库完整性检查未通过：' + integrity : ''
+      ].filter(Boolean)
+    };
+  }
+
+  // 体检页的「一键修复」：只做低风险动作，删文件类的一律不动
+  async healthFix(kind) {
+    if (kind === 'albumSizes') return this.repairAlbumSizes();
+    if (kind === 'orphans') {
+      const n = this.db.prepare('DELETE FROM work_image WHERE work_id NOT IN (SELECT id FROM work)').run().changes;
+      return { ok: true, kind, changed: n };
+    }
+    if (kind === 'prune') {
+      const r = this.pruneLogs();
+      this.meta('prune_at', Date.now());
+      return { ok: true, kind, ...r };
+    }
+    if (kind === 'thumbs') {
+      const n = this.db.prepare("UPDATE work SET cover_path=NULL, cover_from=NULL WHERE COALESCE(cover_from,'')<>'album'").run().changes;
+      return { ok: true, kind, changed: n };
+    }
+    if (kind === 'maintenance') return { ok: true, kind, ...this.maintenance() };
+    if (kind === 'trash') return { ok: true, kind, ...this.purgeTrash(0) };
+    if (kind === 'rescan') { this.meta('needs_rescan', '0'); return { ok: true, kind }; }
+    throw new Error('未知修复类型');
+  }
+
+  // 图集体积重算：按 work_image 里的真实文件大小回填，修掉恒为 0 的历史数据
+  async repairAlbumSizes() {
+    const rows = this.db.prepare("SELECT id FROM work WHERE kind='album'").all();
+    const imgs = this.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? ORDER BY idx');
+    const upd = this.db.prepare('UPDATE work SET size=? WHERE id=?');
+    let changed = 0;
+    for (const r of rows) {
+      const list = imgs.all(r.id);
+      let bytes = 0;
+      for (const im of list) {
+        try { bytes += (await fsp.stat(im.abs_path)).size; } catch { }
+      }
+      if (bytes > 0) { upd.run(bytes, r.id); changed++; }
+      await new Promise((res) => setImmediate(res));
+    }
+    return { ok: true, kind: 'albumSizes', changed };
+  }
+
+  maintenance() {
+    const before = fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
+    this.pruneLogs();
+    this.meta('prune_at', Date.now());
+    try { this.db.exec('PRAGMA optimize'); } catch { }
+    try { this.db.exec('VACUUM'); } catch { }
+    const after = fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
+    return { before, after, saved: Math.max(0, before - after) };
+  }
+
+  // 播放结束后的「下一条」：先同作者其他作品，再补抖音相关推荐
+  async playerSuggest(workId, limit = 12) {
+    const row = this.db.prepare('SELECT * FROM work WHERE id=?').get(workId);
+    if (!row) return [];
+    const same = this.db.prepare(`SELECT * FROM work WHERE author_id=? AND id<>? AND status='ok'
+      ORDER BY ABS(COALESCE(NULLIF(dy_create_time,0),created_at) - ?) ASC LIMIT ?`)
+      .all(row.author_id, workId, row.dy_create_time || row.created_at || 0, Math.min(limit, 8));
+    const withImages = (w, tag) => {
+      const m = { ...mapWork(w), suggest: tag };
+      if (w.kind === 'album') m.images = this.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? ORDER BY idx').all(w.id).map((r) => r.abs_path);
+      return m;
+    };
+    const out = same.map((w) => withImages(w, 'same-author'));
+    if (out.length >= limit) return out;
+    if (row.douyin_id) {
+      try {
+        const dy = require('./douyin').default;
+        const r = await dy.related(row.douyin_id, 12).catch(() => null);
+        for (const w of ((r && r.items) || [])) {
+          if (out.length >= limit) break;
+          if (out.some((x) => x.id === w.awemeId)) continue;
+          const local = this.db.prepare('SELECT * FROM work WHERE douyin_id=? LIMIT 1').get(w.awemeId);
+          if (local) out.push(withImages(local, 'related'));
+        }
+      } catch { }
+    }
+    return out;
+  }
+
+  close() { try { this.db.close(); } catch { } }
+}
+
+function parseName(filename) {
+  const base = path.basename(filename, path.extname(filename));
+  const m = base.match(/^(\d{8,})[_\s-]+(.+)$/);
+  if (m) return { id: m[1], title: m[2].trim() || m[1] };
+  const pure = base.match(/^(\d{8,})$/);
+  if (pure) return { id: pure[1], title: '' };
+  return { id: '', title: base };
+}
+
+function cleanTitle(name) {
+  const m = name.match(/^(\d{8,})[_\s-]+(.+)$/);
+  if (m) return m[2].trim() || m[1];
+  return name.replace(/^(\d{8,})/, '').trim() || name;
+}
+
+function mapAuthor(a) {
+  return {
+    id: a.id, name: a.name, localName: a.name, dirRel: a.dir_rel || a.name,
+    group: /^(我的点赞|我的收藏)(?:\/|$)/.test(a.dir_rel || '') ? a.dir_rel.split('/')[0] : '',
+    dyName: a.dy_nickname || '', avatar: a.avatar_path,
+    uid: a.uid, douyin_id: a.douyin_id, secUid: a.sec_uid, signature: a.dy_signature || a.signature,
+    workCount: a.work_count, likeCount: a.like_count, followerCount: a.follower_count, followingCount: a.following_count,
+    dyWorkCount: a.dy_work_count, dyLikeCount: a.dy_like_count, dyFollowerCount: a.dy_follower_count,
+    dyFollowingCount: a.dy_following_count, avatarUrl: a.avatar_url, syncedAt: a.dy_synced_at, lastAt: a.last_at,
+    subscribed: !!a.subscribed, dyNewCount: a.dy_new_count || 0,
+    alias: a.alias || '', blocked: !!a.blocked, hidden: !!a.hidden
+  };
+}
+
+function mapWork(w) {
+  return {
+    id: w.id, authorId: w.author_id, author: w.author_name, douyinId: w.douyin_id,
+    kind: w.kind, title: w.title, desc: w.dy_desc || '', dyId: w.douyin_id,
+    filename: w.filename, relPath: w.rel_path, absPath: w.abs_path,
+    size: w.size, mtime: w.mtime, durationMs: w.duration_ms || w.dy_duration_ms || 0, width: w.width, height: w.height,
+    likes: w.dy_likes || 0, commentsCount: w.dy_comments || 0, collects: w.dy_collects || 0,
+    shares: w.dy_shares || 0, plays: w.dy_plays || 0, syncedAt: w.dy_synced_at,
+    mixId: w.mix_id, year: w.year, quarter: w.quarter,
+    pinned: !!(w.dy_top || (w.pin_at > 0)),
+    createdAt: w.dy_create_time || w.created_at,
+    dyCreatedAt: w.dy_create_time || 0, fileCreatedAt: w.created_at,
+    cover: 'idy://thumb/' + w.id, media: 'idy://media/' + w.id
+  };
+}
+
+module.exports = { Library, SOURCE_ROOT, DEFAULT_SOURCE_ROOT, parseName, cleanTitle, idOf, isInside };
