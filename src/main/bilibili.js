@@ -377,7 +377,7 @@ class Bilibili {
     const snap = await this.ses.cookies.get({ domain: '.bilibili.com' }).catch(() => []);
     await this.ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb'] }).catch(() => { });
     const win = new BrowserWindow({
-      width: 520, height: 800, title: '登录哔哩哔哩', autoHideMenuBar: true,
+      width: 560, height: 760, title: '扫码登录哔哩哔哩', autoHideMenuBar: true,
       webPreferences: { partition: 'persist:bili', contextIsolation: true, nodeIntegration: false },
     });
     this.win = win;
@@ -385,10 +385,14 @@ class Bilibili {
     win.center();
     win.setAlwaysOnTop(true);
     win.once('ready-to-show', () => { win.focus(); win.moveTop(); });
+    // 登录页自带的扫码卡片居中显示；隐藏可能出现的横向/纵向滚动条
+    win.webContents.on('did-finish-load', () => {
+      win.webContents.insertCSS('html,body{overflow:hidden!important} ::-webkit-scrollbar{display:none!important}').catch(() => { });
+    });
     let closed = false;
     win.on('closed', () => { closed = true; this.win = null; });
     await Promise.race([
-      win.loadURL(REFERER, { userAgent: UA }).catch(() => { }),
+      win.loadURL('https://passport.bilibili.com/login', { userAgent: UA }).catch(() => { }),
       new Promise((r) => setTimeout(r, 20000)),
     ]);
     const t0 = Date.now();
