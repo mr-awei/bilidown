@@ -499,8 +499,8 @@ function normalizeSpaceItem(v) {
   return {
     awemeId: v.bvid, aid: v.aid, cid: 0,
     desc: v.description || '', title: v.title || '',
-    createTime: v.pubdate ? v.pubdate * 1000 : 0,
-    durationMs: parseBiliDuration(v.duration) * 1000,
+    createTime: (v.pubdate || v.created || 0) * 1000,
+    durationMs: parseBiliDuration(v.length || v.duration) * 1000,
     width: 0, height: 0,
     coverUrl: v.pic || '', dynamicCoverUrl: '',
     likes: 0, comments: Number(v.comment || 0), collects: 0, shares: 0,
