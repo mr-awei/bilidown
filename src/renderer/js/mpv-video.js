@@ -150,7 +150,7 @@ function mpvSetSrc(url) {
   mpvSrcUrl = url || '';
   if (!mpvSrcUrl) { mpvStopLocal(); return; }
   if (mpvSrcUrl === mpvBypass) { mpvNativeSrc.set.call($('#vid'), mpvSrcUrl); return; }
-  // 本地路径走 id:，抖音点赞/收藏里未落盘的在线地址直接交给 mpv（比内置播放器稳）
+  // 本地路径走 id:，B站点赞/收藏里未落盘的在线地址直接交给 mpv（比内置播放器稳）
   const online = /^https?:\/\//i.test(mpvSrcUrl);
   const id = online ? '' : mpvIdFromUrl(mpvSrcUrl);
   if (!online && !id) { mpvStopLocal(); mpvNativeSrc.set.call($('#vid'), mpvSrcUrl); return; }

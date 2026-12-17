@@ -298,7 +298,7 @@ html[data-theme="light"] .detail{background:#111}
 .mini .tag{position:absolute;left:10px;top:8px;font-size:10px;color:#fff;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:3px}
 .proto-tag{position:fixed;right:10px;bottom:4px;font-size:9px;color:var(--txt3);opacity:.7;z-index:95;pointer-events:none}
 
-/* ==== IDY app additions ==== */
+/* ==== BIDY app additions ==== */
 /* 顶栏空白处交给 Electron 原生拖拽；按钮/输入框不能吞掉拖拽 */
 .titlebar{-webkit-app-region:drag;cursor:default;user-select:none}
 .titlebar input,.titlebar button,.titlebar .tb-btn,.titlebar .search,.titlebar .win{-webkit-app-region:no-drag}
@@ -362,7 +362,7 @@ button,.btn,.chip,.t,.tab,.seg button,.card,.cover,.avatar,.rail-item,.tb-btn,.p
 
 /* player */
 .player{position:fixed;top:48px;left:0;right:0;bottom:0;background:#000;z-index:80;display:flex;flex-direction:column}
-/* 抖音式：顶栏搜索栏在播放器之上，播放器区域全部是画面，浮层压在画面上 */
+/* B站式：顶栏搜索栏在播放器之上，播放器区域全部是画面，浮层压在画面上 */
 .p-back{position:absolute;left:84px;top:14px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:20px;cursor:pointer;z-index:8}
 .stage{position:relative;flex:1 1 auto;width:100%;background:#000;overflow:hidden}
 /* 中间浮层：mpv 接管时由画面窗口渲染，这里保留原件做逻辑与兜底 */

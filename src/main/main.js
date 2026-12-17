@@ -9,7 +9,7 @@ const { Readable } = require('node:stream');
 const { Library } = require('./library');
 const { Config } = require('./config');
 const { init: initLog, logError, readRecent, stats: logStats, clear: logClear } = require('./log');
-const dy = require('./douyin').default;
+const dy = require('./bilibili').default;
 const { MpvEngine } = require('./mpv');
 const { ComponentManager } = require('./components');
 let config = null;
@@ -24,9 +24,9 @@ function dataDirOverride() {
   } catch { }
   return '';
 }
-const DATA_DIR = process.env.IDY_DATA_DIR || dataDirOverride() || (isDev ? path.join(__dirname, '..', '..', 'data') : path.join(app.getPath('userData'), 'data'));
+const DATA_DIR = process.env.BIDY_DATA_DIR || dataDirOverride() || (isDev ? path.join(__dirname, '..', '..', 'data') : path.join(app.getPath('userData'), 'data'));
 // 自动修复的组件放在可写数据目录；mpv 启动候选路径会读这个变量。
-process.env.IDY_COMPONENT_DIR = path.join(DATA_DIR, 'components');
+process.env.BIDY_COMPONENT_DIR = path.join(DATA_DIR, 'components');
 
 let win = null;
 let miniWin = null;
@@ -330,7 +330,7 @@ function createTray() {
     }
     if (!icon || icon.isEmpty()) return;
     tray = new Tray(icon);
-    tray.setToolTip('IDY · 抖音本地版');
+    tray.setToolTip('BIDY · 哔哩本地版');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: '显示主界面', click: () => showMainWindow() },
       { type: 'separator' },
@@ -339,7 +339,7 @@ function createTray() {
       { label: '设置', click: () => { showMainWindow(); try { if (win && !win.isDestroyed()) win.webContents.send('tray:nav', '#/settings'); } catch { } } },
       { type: 'separator' },
       { label: '隐藏到托盘', click: () => hideMainToTray() },
-      { label: '退出 IDY', click: () => { isQuitting = true; app.quit(); } }
+      { label: '退出 BIDY', click: () => { isQuitting = true; app.quit(); } }
     ]));
     tray.on('click', () => showMainWindow());
     tray.on('double-click', () => showMainWindow());
@@ -350,7 +350,7 @@ function hideMainToTray() {
   try { if (mpv) mpv.setHostMinimized(true); } catch { }
   try { win.hide(); } catch { }
   try { if (miniWin && !miniWin.isDestroyed()) miniWin.hide(); } catch { }
-  if (tray) { try { tray.setToolTip('IDY · 抖音本地版（已隐藏到托盘，单击恢复）'); } catch { } }
+  if (tray) { try { tray.setToolTip('BIDY · 哔哩本地版（已隐藏到托盘，单击恢复）'); } catch { } }
 }
 function showMainWindow() {
   if (!win || win.isDestroyed()) {
@@ -363,7 +363,7 @@ function showMainWindow() {
     win.focus();
     if (mpv) { mpv.setHostMinimized(false); applyMpvRect(); }
   } catch { }
-  if (tray) { try { tray.setToolTip('IDY · 抖音本地版'); } catch { } }
+  if (tray) { try { tray.setToolTip('BIDY · 哔哩本地版'); } catch { } }
 }
 
 function createWindow() {
@@ -415,7 +415,7 @@ function createWindow() {
   };
   win.on('moved', saveBounds);
   win.on('resized', saveBounds);
-  // 关闭按钮：默认隐藏到托盘继续后台运行；从托盘「退出 IDY」或系统退出时真正关闭
+  // 关闭按钮：默认隐藏到托盘继续后台运行；从托盘「退出 BIDY」或系统退出时真正关闭
   win.on('close', (e) => {
     if (isQuitting) return;
     let toTray = true;
@@ -551,7 +551,7 @@ async function syncAll(sender) {
   const authors = lib.authorsForSync();
   const sum = { authors: 0, works: 0 };
   const send = (p) => { if (sender && !sender.isDestroyed()) sender.send('dy:progress', p); };
-  const task = taskStart('dySync', '同步抖音作品数据', { total: authors.length });
+  const task = taskStart('dySync', '同步B 站稿件数据', { total: authors.length });
   try {
     send({ phase: 'start', total: authors.length, done: 0 });
     for (let i = 0; i < authors.length; i++) {
@@ -615,12 +615,12 @@ app.whenReady().then(async () => {
   // 老库里作者/合集条数可能是 0（增量扫描只重算扫到的部分），启动自愈一次
   try { lib.refreshCounts(); } catch (e) { logError('refreshCounts', e); }
 
-  // 抖音登录态：cookie 额外备份一份，session 被清/升级后自动回灌
-  const COOKIE_FILE = path.join(DATA_DIR, 'douyin-cookies.json');
-  // 抓取实际跑在 persist:douyin 分区，备份/回灌必须对准同一个分区，否则登录态根本没被保存
+  // B 站登录态：cookie 额外备份一份，session 被清/升级后自动回灌
+  const COOKIE_FILE = path.join(DATA_DIR, 'bili-cookies.json');
+  // 抓取实际跑在 persist:bili 分区，备份/回灌必须对准同一个分区，否则登录态根本没被保存
   const saveCookies = async () => {
     try {
-      const cs = await dy.ses.cookies.get({ domain: '.douyin.com' });
+      const cs = await dy.ses.cookies.get({ domain: '.bilibili.com' });
       fs.writeFileSync(COOKIE_FILE, JSON.stringify(cs.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, httpOnly: c.httpOnly, expirationDate: c.expirationDate }))));
     } catch { }
   };
@@ -634,21 +634,22 @@ app.whenReady().then(async () => {
     } catch { }
   };
   await restoreCookies();
+  // 后台预热指纹与 WBI 密钥，不阻塞建窗
+  dy.ensure().catch(() => { });
   global.__idySaveCookies = saveCookies;
   global.__idyClearCookies = () => { try { fs.unlinkSync(COOKIE_FILE); } catch { } };
 
-  // 把抖音/AI 客户端爱用的自定义协议直接接管成空响应：
-  // 不接管的话，任何一次漏网的跳转都会交给 Windows，弹出「获取打开此链接的应用」
-  for (const s of [session.defaultSession, session.fromPartition('persist:douyin')]) {
-    for (const sch of ['bytedance', 'snssdk', 'snssdk1128', 'douyin', 'aweme', 'musically', 'bitbrowser', 'wscript']) {
+  // 把页面可能触发的自定义协议直接接管成空响应，避免漏网跳转交给 Windows 弹应用选择框
+  for (const s of [session.defaultSession, session.fromPartition('persist:bili')]) {
+    for (const sch of ['bilibili', 'snssdk', 'bytedance']) {
       try { s.protocol.handle(sch, () => new Response('', { status: 204 })); } catch (e) { }
     }
   }
 
-  // 抖音图片（头像/封面）与视频 CDN 在自家页面之外会被防盗链挡掉，补个 Referer 就能直连
+  // B 站图片（头像/封面）与视频 CDN 在自家页面之外会被防盗链挡掉，补个 Referer 就能直连
   session.defaultSession.webRequest.onBeforeSendHeaders((details, cb) => {
-    if (/douyinpic\.com|douyin\.com|douyinvod\.com|douyincdn\.com|byteimg\.com|zjcdn\.com|amemv\.com/i.test(details.url)) {
-      details.requestHeaders.Referer = 'https://www.douyin.com/';
+    if (/bilibili\.com|hdslb\.com|bilivideo\.com|bilivideo\.cn|akamai\.net/i.test(details.url)) {
+      details.requestHeaders.Referer = 'https://www.bilibili.com/';
     }
     cb({ requestHeaders: details.requestHeaders });
   });
@@ -815,9 +816,9 @@ app.whenReady().then(async () => {
     try { return await lib.fillAvatars(); } catch (e) { logError('fillAvatars', e); return { total: 0, ok: 0, error: e.message }; }
   });
   rpc('pins:openVideo', (_e, awemeId) => {
-    const id = String(awemeId || '').replace(/\D/g, '');
+    const id = String(awemeId || '').trim();
     if (!id) return false;
-    shell.openExternal('https://www.douyin.com/video/' + id);
+    shell.openExternal('https://www.bilibili.com/video/' + id);
     return true;
   });
 
@@ -872,7 +873,7 @@ app.whenReady().then(async () => {
   rpc('export:desc', async (_e, scope) => {
     const { dialog } = require('electron');
     const rows = lib.exportDescriptions(scope || {});
-    const r = await dialog.showSaveDialog(win, { title: '导出文案', defaultPath: 'IDY-文案.txt', filters: [{ name: '文本', extensions: ['txt'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出文案', defaultPath: 'BIDY-文案.txt', filters: [{ name: '文本', extensions: ['txt'] }] });
     if (r.canceled || !r.filePath) return null;
     const text = rows.map((x) => [x.author, x.title, x.desc, x.url].filter(Boolean).join(' | ')).join('\n');
     await require('node:fs/promises').writeFile(r.filePath, text, 'utf8');
@@ -1097,7 +1098,7 @@ app.whenReady().then(async () => {
     const { dialog } = require('electron');
     const nameMap = { works: '作品列表', authors: '作者列表', watch: '观看记录' };
     const r = await dialog.showSaveDialog(win, {
-      title: '导出 CSV', defaultPath: `IDY-${nameMap[kind] || kind}.csv`,
+      title: '导出 CSV', defaultPath: `BIDY-${nameMap[kind] || kind}.csv`,
       filters: [{ name: 'CSV', extensions: ['csv'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -1121,7 +1122,7 @@ app.whenReady().then(async () => {
     if (!imgs.length) return { error: 'no-images' };
     const r = await dialog.showOpenDialog(win, { title: '选择导出目录', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
-    const base = path.join(r.filePaths[0], `IDY_${row.douyin_id || id}_${String(row.title || '').slice(0, 20).replace(/[\\/:*?"<>|]/g, '_')}`);
+    const base = path.join(r.filePaths[0], `BIDY_${row.douyin_id || id}_${String(row.title || '').slice(0, 20).replace(/[\\/:*?"<>|]/g, '_')}`);
     await require('node:fs/promises').mkdir(base, { recursive: true });
     let n = 0;
     for (const im of imgs) {
@@ -1145,7 +1146,7 @@ app.whenReady().then(async () => {
     const row = lib.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? AND idx=?').get(id, idx || 0);
     if (!row) return null;
     const ext = path.extname(row.abs_path) || '.jpg';
-    const r = await dialog.showSaveDialog(win, { title: '保存这张原图', defaultPath: `IDY_${id}_${idx + 1}${ext}`, filters: [{ name: '图片', extensions: [ext.replace('.', '')] }] });
+    const r = await dialog.showSaveDialog(win, { title: '保存这张原图', defaultPath: `BIDY_${id}_${idx + 1}${ext}`, filters: [{ name: '图片', extensions: [ext.replace('.', '')] }] });
     if (r.canceled || !r.filePath) return null;
     await require('node:fs/promises').copyFile(row.abs_path, r.filePath);
     return { path: r.filePath };
@@ -1181,7 +1182,7 @@ app.whenReady().then(async () => {
     const sec = (Math.max(0, ms || 0) / 1000).toFixed(2);
     const r = await dialog.showSaveDialog(win, {
       title: '保存这一帧',
-      defaultPath: `IDY_${row.douyin_id || id}_${sec.replace('.', '_')}s.png`,
+      defaultPath: `BIDY_${row.douyin_id || id}_${sec.replace('.', '_')}s.png`,
       filters: [{ name: 'PNG', extensions: ['png'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -1204,7 +1205,7 @@ app.whenReady().then(async () => {
     const { dialog } = require('electron');
     const r = await dialog.showSaveDialog(win, {
       title: '导出 GIF 片段',
-      defaultPath: `IDY_${row.douyin_id || id}_${from.toFixed(1)}-${(from + span).toFixed(1)}s.gif`,
+      defaultPath: `BIDY_${row.douyin_id || id}_${from.toFixed(1)}-${(from + span).toFixed(1)}s.gif`,
       filters: [{ name: 'GIF', extensions: ['gif'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -1226,7 +1227,7 @@ app.whenReady().then(async () => {
     const row = lib.db.prepare('SELECT abs_path,title,douyin_id FROM work WHERE id=?').get(id);
     if (!row) return null;
     const { dialog } = require('electron');
-    const r = await dialog.showSaveDialog(win, { title: '导出 GIF', defaultPath: `IDY_${row.douyin_id || id}.gif`, filters: [{ name: 'GIF', extensions: ['gif'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出 GIF', defaultPath: `BIDY_${row.douyin_id || id}.gif`, filters: [{ name: 'GIF', extensions: ['gif'] }] });
     if (r.canceled || !r.filePath) return null;
     const ff = ffmpegPath();
     if (!ff) return { error: 'no-ffmpeg' };
@@ -1439,7 +1440,7 @@ app.whenReady().then(async () => {
     const cached = lib.listComments(workId, opt || {});
     if (cached.items.length) return { ...cached, cached: true };
     const row = lib.db.prepare('SELECT douyin_id FROM work WHERE id=?').get(workId);
-    if (!row || !row.douyin_id) return { items: [], total: 0, error: '这条作品没有抖音 ID' };
+    if (!row || !row.douyin_id) return { items: [], total: 0, error: '这条稿件没有稿件 ID' };
     const r = await dy.commentList(row.douyin_id, 0, 50).catch((e) => ({ error: e.message }));
     if (!r || r.error || !r.items) return { items: [], total: 0, error: (r && r.error) || '评论接口不可用' };
     lib.saveComments(workId, r.items);
@@ -1472,7 +1473,7 @@ app.whenReady().then(async () => {
     dy: { ...dy.state(), syncedAt: Number(lib.meta('dy_synced_at') || 0) }
   }));
 
-  // ---------- 抖音作品下载 ----------
+  // ---------- B 站稿件下载 ----------
   rpc('dy:download', async (e, items, group) => {
     const list = Array.isArray(items) ? items.filter((x) => x && (x.awemeId || x.dyId)) : [];
     if (!list.length) return { ok: false, error: '没有可下载的作品' };
@@ -1480,7 +1481,7 @@ app.whenReady().then(async () => {
     if (!lib.sourceRoot) return { ok: false, error: '尚未设置素材根目录' };
     downloading = true;
     downloadStop = false;
-    const task = taskStart('dyDownload', `下载 ${list.length} 条抖音作品`, { total: list.length });
+    const task = taskStart('dyDownload', `下载 ${list.length} 条B 站稿件`, { total: list.length });
     let ok = 0, fail = 0;
     const failures = [];
     try {
@@ -1509,7 +1510,7 @@ app.whenReady().then(async () => {
 
   // 点赞/收藏列表点开时先看本地有没有这条：有就放本地文件，没有再走在线播放
   rpc('dy:localWork', (_e, awemeId) => {
-    const id = String(awemeId || '').replace(/\D/g, '');
+    const id = String(awemeId || '').trim();
     if (!id) return null;
     const row = lib.db.prepare("SELECT id FROM work WHERE douyin_id=? AND status='ok' LIMIT 1").get(id);
     return row ? row.id : null;
@@ -1619,7 +1620,7 @@ app.whenReady().then(async () => {
     profileRunning = true;
     profileStop = false;
     profileState = { running: true, done: 0, total: authors.length, current: '', startedAt: Date.now(), finishedAt: 0, result: null };
-    const task = taskStart('dyProfiles', '刷新作者抖音资料', { total: authors.length });
+    const task = taskStart('dyProfiles', '刷新 UP 主资料', { total: authors.length });
     let updated = 0, failed = 0, riskStreak = 0, riskAbort = false;
     const errors = [];
     const emit = (done, current, phase = 'progress') => {
@@ -1678,7 +1679,7 @@ app.whenReady().then(async () => {
   });
 
   // ---------- 批量采集：作者主页链接 / 单作品链接 ----------
-  // 一行一个链接，支持分享文案里夹带的 URL、v.douyin.com 短链、纯 SEC_UID / 纯作品 ID
+  // 一行一个链接，支持分享文案里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
   const collectState = { running: false, stop: false, riskAbort: false, riskReason: '' };
   // 采集设置（对标旧采集工具的 [采集] 设置页）：落 data/config.json，采集/下载共用
   const COLLECT_DEF = {
@@ -1795,7 +1796,7 @@ app.whenReady().then(async () => {
             expectedSecUid = a.sec_uid || '';
           }
         }
-        if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || '抖音下载') || '抖音下载';
+        if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
         const res = await lib.downloadAweme(item, () => { }, {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen, strip: st.strip,
           setFileTime: st.setFileTime, cover: st.cover, music: st.music,
@@ -1850,7 +1851,7 @@ app.whenReady().then(async () => {
   });
 
   // ---------- 采集列表作者管理：新增 / 修改 / 删除 / 暂时屏蔽 ----------
-  const isSecUid = (s) => /^MS4w[A-Za-z0-9_\-]{20,}$/.test(String(s || '').trim());
+  const isSecUid = (s) => /^\d{5,12}$/.test(String(s || '').trim());
   const idOf16 = (t) => crypto.createHash('sha1').update(t).digest('hex').slice(0, 16);
   async function secFromInput(line) {
     let s = String(line || '').trim();
@@ -1863,12 +1864,12 @@ app.whenReady().then(async () => {
       const sec = await dy.secFromVideo(t.awemeId).catch(() => '');
       return isSecUid(sec) ? sec : '';
     }
-    const m = s.match(/MS4w[A-Za-z0-9_\-]{20,}/);
-    return m ? m[0] : '';
+    const m = s.match(/space\.bilibili\.com\/(\d{5,12})/i) || s.match(/\b(\d{5,12})\b/);
+    return m ? m[1] : '';
   }
   async function addAuthorBySec(secUid, opt = {}) {
     const sec = String(secUid || '').trim();
-    if (!isSecUid(sec)) return { ok: false, secUid: sec, error: '不是有效的 SEC_UID' };
+    if (!isSecUid(sec)) return { ok: false, secUid: sec, error: '不是有效的 UP 主 MID' };
     const ex = lib.db.prepare('SELECT id,name,alias,dir_rel,hidden,collect_removed,collect_dismissed,blocked,sec_uid FROM author WHERE sec_uid=? LIMIT 1').get(sec);
     if (ex) {
       let restored = false;
@@ -1882,7 +1883,7 @@ app.whenReady().then(async () => {
     if (!lib.sourceRoot) return { ok: false, secUid: sec, error: '尚未设置素材根目录' };
     let prof = null;
     prof = await Promise.race([dy.profile(sec).catch(() => null), new Promise((r) => setTimeout(() => r(null), 20000))]);
-    if (!prof) return { ok: false, secUid: sec, error: '拉取作者资料失败（请先登录抖音，或检查主页链接）' };
+    if (!prof) return { ok: false, secUid: sec, error: '拉取 UP 主资料失败（请检查主页链接或稍后重试）' };
     const nick = String(prof.nickname || '').trim();
     if (!nick) return { ok: false, secUid: sec, error: '作者昵称为空，无法创建目录' };
     const root = lib.sourceRoot;
@@ -1909,11 +1910,11 @@ app.whenReady().then(async () => {
   async function authorAddByText(text) {
     const lines = String(text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 100);
     const results = [];
-    if (!lines.length) return { ok: false, error: '请输入作者主页链接或 SEC_UID' };
+    if (!lines.length) return { ok: false, error: '请输入作者主页链接或 MID' };
     for (const line of lines) {
       if (collectState.running) { results.push({ ok: false, input: line, error: '采集中，稍后再新增' }); continue; }
       const sec = await secFromInput(line);
-      if (!sec) { results.push({ ok: false, input: line, error: '没识别到 SEC_UID（请粘作者主页链接 / 分享链接 / SEC_UID）' }); continue; }
+      if (!sec) { results.push({ ok: false, input: line, error: '没识别到 MID（请粘作者主页链接 / 分享链接 / MID）' }); continue; }
       let alias = '';
       if (line.includes('|')) alias = line.split('|').slice(1).join('|').trim();
       const r = await addAuthorBySec(sec, { alias });
@@ -1935,7 +1936,7 @@ app.whenReady().then(async () => {
     if (patch.secUid !== undefined) {
       const input = String(patch.secUid || '').trim();
       if (input) {
-        // 改绑 SEC_UID 必须通过联网核验 + 本地作品反查，防止把别的作者挂到这个目录
+        // 改绑 MID 必须通过联网核验 + 本地作品反查，防止把别的作者挂到这个目录
         const r = await bindAuthorSec(a.id, input, 'author-edit');
         if (!r.ok) return r;
         sec = input;
@@ -1974,7 +1975,7 @@ app.whenReady().then(async () => {
       .map((r) => ({
         name: r.alias || r.name, localName: r.name, alias: r.alias || '', secUid: r.sec_uid || '',
         dirRel: r.dir_rel || '', workCount: r.work_count || 0, blocked: !!r.blocked,
-        home: r.sec_uid ? 'https://www.douyin.com/user/' + r.sec_uid : ''
+        home: r.sec_uid ? 'https://space.bilibili.com/' + r.sec_uid : ''
       }));
   }
   rpc('collect:exportList', async (_e, opt = {}) => {
@@ -1982,12 +1983,12 @@ app.whenReady().then(async () => {
     const fmt = ['csv', 'txt'].includes(opt.format) ? opt.format : 'json';
     const rows = collectExportRows();
     const filters = fmt === 'json' ? [{ name: 'JSON', extensions: ['json'] }] : fmt === 'csv' ? [{ name: 'CSV / Excel', extensions: ['csv'] }] : [{ name: '文本', extensions: ['txt'] }];
-    const r = await dialog.showSaveDialog(win, { title: '导出采集列表', defaultPath: `IDY-采集列表-${stampName()}.${fmt}`, filters });
+    const r = await dialog.showSaveDialog(win, { title: '导出采集列表', defaultPath: `BIDY-采集列表-${stampName()}.${fmt}`, filters });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
     let text;
-    if (fmt === 'json') text = JSON.stringify({ app: 'IDY', type: 'collect-authors', version: 1, exportedAt: Date.now(), items: rows }, null, 2);
+    if (fmt === 'json') text = JSON.stringify({ app: 'BIDY', type: 'collect-authors', version: 1, exportedAt: Date.now(), items: rows }, null, 2);
     else if (fmt === 'csv') {
-      text = '\uFEFF' + ['名称,自定义名称,SEC_UID,保存目录,作品数,已屏蔽,主页链接',
+      text = '\uFEFF' + ['名称,自定义名称,MID,保存目录,作品数,已屏蔽,主页链接',
         ...rows.map((x) => [x.name, x.alias, x.secUid, x.dirRel, x.workCount, x.blocked ? 1 : 0, x.home].map(csvCell).join(','))].join('\r\n');
     } else text = rows.map((x) => `${x.name}\t${x.alias}\t${x.secUid}\t${x.dirRel}`).join('\r\n');
     try { fs.writeFileSync(r.filePath, text, 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
@@ -2014,8 +2015,8 @@ app.whenReady().then(async () => {
       const lines = s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       let secIdx = -1, aliasIdx = -1;
       const head = (lines[0] || '').split(',').map((x) => x.replace(/^"|"$/g, ''));
-      if (head.some((h) => /SEC_UID/i.test(h))) {
-        secIdx = head.findIndex((h) => /SEC_UID/i.test(h));
+      if (head.some((h) => /MID/i.test(h))) {
+        secIdx = head.findIndex((h) => /MID/i.test(h));
         aliasIdx = head.findIndex((h) => /自定义名称/.test(h));
         lines.shift();
       }
@@ -2025,8 +2026,8 @@ app.whenReady().then(async () => {
           const cols = ln.split(',').map((x) => x.replace(/^"|"$/g, '').replace(/""/g, '"'));
           line = cols[secIdx] || ln; alias = aliasIdx >= 0 ? (cols[aliasIdx] || '') : '';
         }
-        const m = ln.match(/MS4w[A-Za-z0-9_\-]{20,}/);
-        entries.push({ line: line || (m ? m[0] : ln), alias });
+        const m = ln.match(/space\.bilibili\.com\/(\d{5,12})/i) || ln.match(/\b(\d{5,12})\b/);
+        entries.push({ line: line || (m ? m[1] : ln), alias });
       }
     }
     return { entries };
@@ -2037,7 +2038,7 @@ app.whenReady().then(async () => {
     const results = [];
     for (const en of list) {
       const sec = await secFromInput(en.line);
-      if (!sec) { results.push({ ok: false, input: en.line, error: '没识别到 SEC_UID' }); continue; }
+      if (!sec) { results.push({ ok: false, input: en.line, error: '没识别到 MID' }); continue; }
       results.push(await addAuthorBySec(sec, { alias: en.alias }));
       await sleep(600);
     }
@@ -2050,7 +2051,7 @@ app.whenReady().then(async () => {
   rpc('collect:importList', async (_e, opt = {}) => {
     const { dialog } = require('electron');
     if (collectState.running) return { ok: false, error: '采集中，稍后再导入' };
-    const r = await dialog.showOpenDialog(win, { title: opt.title || '导入采集列表（JSON / CSV / TXT，支持主页链接或 SEC_UID）', properties: ['openFile'], filters: [{ name: '采集列表', extensions: ['json', 'csv', 'txt'] }] });
+    const r = await dialog.showOpenDialog(win, { title: opt.title || '导入采集列表（JSON / CSV / TXT，支持主页链接或 MID）', properties: ['openFile'], filters: [{ name: '采集列表', extensions: ['json', 'csv', 'txt'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
     let raw = '';
     try { raw = fs.readFileSync(r.filePaths[0], 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
@@ -2107,7 +2108,7 @@ app.whenReady().then(async () => {
       if (!r.ok) main = { ok: false, error: r.error, added: 0, existing: 0, restored: 0, failed: 0, errors: [r.error] };
       else main = r;
     } else if (cats.includes('author') && !text && !groups.length) {
-      return { ok: false, error: '请粘贴作者主页链接 / 分享链接 / SEC_UID' };
+      return { ok: false, error: '请粘贴作者主页链接 / 分享链接 / MID' };
     }
     const ge = groups.filter((g) => !g.ok);
     return {
@@ -2127,8 +2128,8 @@ app.whenReady().then(async () => {
     for (const id of list) {
       const a = lib.db.prepare('SELECT id,name,alias,sec_uid,dy_nickname,douyin_id,uid FROM author WHERE id=?').get(String(id));
       if (!a) { errors.push('项目不存在'); continue; }
-      if (!a.sec_uid) { errors.push(`${a.name}：缺 SEC_UID`); continue; }
-      // 刷新前先核验绑定，SEC_UID 挂错账号时拒绝把错资料写回作者
+      if (!a.sec_uid) { errors.push(`${a.name}：缺 MID`); continue; }
+      // 刷新前先核验绑定，MID 挂错账号时拒绝把错资料写回作者
       const chk = await verifyAuthorBinding(a);
       if (!chk.ok) { errors.push(`${a.name}：${chk.reason}`); continue; }
       const prof = chk.profile;
@@ -2200,7 +2201,7 @@ app.whenReady().then(async () => {
         if (v.length > 1) groups.push({ type, key: k, items: v.map((x) => ({ id: x.id, name: x.alias || x.dy_nickname || x.name, dir: x.dir_rel || '' })) });
       }
     };
-    by((r) => String(r.sec_uid || '').trim(), '相同 SEC_UID');
+    by((r) => String(r.sec_uid || '').trim(), '相同 MID');
     by((r) => String(r.name || '').trim().toLowerCase(), '相同名称');
     by((r) => String(r.dy_nickname || '').trim().toLowerCase(), '相同原始昵称');
     by((r) => String(r.dir_rel || '').trim().toLowerCase(), '相同保存位置');
@@ -2209,7 +2210,7 @@ app.whenReady().then(async () => {
   rpc('projects:importDatabase', async () => {
     const { dialog } = require('electron');
     if (collectState.running) return { ok: false, error: '采集中，稍后再导入' };
-    const r = await dialog.showOpenDialog(win, { title: '导入其他数据库 / 项目列表（IDY library.db / JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '数据库或列表', extensions: ['db', 'sqlite', 'sqlite3', 'json', 'csv', 'txt'] }] });
+    const r = await dialog.showOpenDialog(win, { title: '导入其他数据库 / 项目列表（BIDY library.db / JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '数据库或列表', extensions: ['db', 'sqlite', 'sqlite3', 'json', 'csv', 'txt'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
     const file = r.filePaths[0];
     if (/\.(db|sqlite3?|sqlite)$/i.test(file)) {
@@ -2226,7 +2227,7 @@ app.whenReady().then(async () => {
           line: (has('sec_uid') && x.sec_uid) || '',
           alias: (has('alias') && x.alias) || ''
         })).filter((x) => x.line);
-        if (!entries.length) return { ok: false, error: '数据库里没有带 SEC_UID 的作者记录' };
+        if (!entries.length) return { ok: false, error: '数据库里没有带 MID 的作者记录' };
         const res = await importAuthorEntries(entries);
         return { ...res, source: file, scanned: rows.length };
       } catch (e) { return { ok: false, error: '读取数据库失败：' + e.message }; }
@@ -2247,7 +2248,7 @@ app.whenReady().then(async () => {
       let dirs = [];
       try { dirs = fs.readdirSync(r.filePaths[0], { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { }
       if (!dirs.length) return { ok: false, error: '所选目录里没有录制主播文件夹' };
-      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 IDY 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到作者目录后用扫描索引）` };
+      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 BIDY 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到作者目录后用扫描索引）` };
     }
     const r = await dialog.showOpenDialog(win, { title: '导入旧版本采集项目（JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '采集项目列表', extensions: ['json', 'csv', 'txt'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
@@ -2259,10 +2260,10 @@ app.whenReady().then(async () => {
   });
   rpc('collect:exportRecent', async () => {
     const { dialog } = require('electron');
-    const r = await dialog.showSaveDialog(win, { title: '导出下载列表', defaultPath: `IDY-下载列表-${stampName()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出下载列表', defaultPath: `BIDY-下载列表-${stampName()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
     try {
-      fs.writeFileSync(r.filePath, JSON.stringify({ app: 'IDY', type: 'collect-recent', version: 1, exportedAt: Date.now(), items: collectRecent }, null, 2), 'utf8');
+      fs.writeFileSync(r.filePath, JSON.stringify({ app: 'BIDY', type: 'collect-recent', version: 1, exportedAt: Date.now(), items: collectRecent }, null, 2), 'utf8');
     } catch (e) { return { ok: false, error: e.message }; }
     return { ok: true, path: r.filePath, count: collectRecent.length };
   });
@@ -2325,7 +2326,7 @@ app.whenReady().then(async () => {
     const list = collectAuthorsList().filter((a) => a.secUid && a.dirRel && !a.blocked && !a.hidden);
     const wanted = allow ? list.filter((a) => allow.has(a.id)) : list;
     const picked = onlyPending ? wanted.filter((a) => a.status !== 'done') : wanted;
-    if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的作者（可点「全部重采」）' : '采集列表里没有带 SEC_UID 的作者' };
+    if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的作者（可点「全部重采」）' : '采集列表里没有带 MID 的作者' };
     for (const a of picked) authorStateSet(a.id, { status: 'wait', fresh: 0, skipped: 0, failed: 0, reason: '', page: 0 });
     const targets = picked.map((a) => ({ type: 'author', id: a.id, secUid: a.secUid, name: a.name, dirHint: a.dirRel, raw: a.name }));
     // 日常默认增量追到连续已采集页；手动「全量补漏」或设置里的强制全量才深翻全部历史。
@@ -2346,22 +2347,26 @@ app.whenReady().then(async () => {
     if (!s) return '';
     const m = s.match(/https?:\/\/[^\s，,。、"']+/);
     if (m) return m[0];
-    if (/^(v\.douyin\.com|www\.douyin\.com|douyin\.com)\//i.test(s)) return 'https://' + s;
+    if (/^(b23\.tv|space\.bilibili\.com|www\.bilibili\.com|bilibili\.com)\//i.test(s)) return 'https://' + s;
     return s;
   }
   function parseTarget(line) {
     const url = extractUrl(line);
     if (!url) return null;
-    const user = url.match(/douyin\.com\/(?:share\/)?user\/([A-Za-z0-9_\-]+)/i);
+    // 作者空间：space.bilibili.com/123456（可带 /fans /following 等后缀）
+    const user = url.match(/space\.bilibili\.com\/(\d{5,12})/i);
     if (user) return { type: 'author', secUid: user[1], raw: line };
-    const aw = url.match(/douyin\.com\/(?:share\/)?(?:video|note|slides)\/(\d{6,25})/i);
-    if (aw) return { type: 'video', awemeId: aw[1], raw: line };
-    // 电脑版复制出来的链接常是 discover?modal_id=xxx
-    const modal = url.match(/[?&]modal_id=(\d{6,25})/i);
-    if (modal) return { type: 'video', awemeId: modal[1], raw: line };
-    if (/^MS4wLjAB[A-Za-z0-9_\-]{20,}$/.test(url)) return { type: 'author', secUid: url, raw: line };
-    if (/^\d{15,25}$/.test(url)) return { type: 'video', awemeId: url, raw: line };
-    if (/v\.douyin\.com\//i.test(url)) return { type: 'short', url, raw: line };
+    // 稿件：/video/BV1xxx 或 /video/av170001
+    const bv = url.match(/(BV[0-9A-Za-z]{10})/);
+    if (bv) return { type: 'video', awemeId: bv[1], raw: line };
+    const av = url.match(/av(\d{5,12})/i) || url.match(/video\/(\d{5,12})/);
+    if (av) return { type: 'video', awemeId: 'av' + av[1], raw: line };
+    // 短链 b23.tv
+    if (/b23\.tv\//i.test(url)) return { type: 'short', url, raw: line };
+    // 纯 BV / 纯 av / 纯数字 mid
+    if (/^BV[0-9A-Za-z]{10}$/.test(url)) return { type: 'video', awemeId: url, raw: line };
+    if (/^av\d{5,12}$/i.test(url)) return { type: 'video', awemeId: url, raw: line };
+    if (/^\d{5,12}$/.test(url)) return { type: 'author', secUid: url, raw: line };
     return { type: 'unknown', raw: line };
   }
   async function resolveShort(url) {
@@ -2392,16 +2397,16 @@ app.whenReady().then(async () => {
     return lib.verifyAuthorIdentity(a, dy);
   }
   const normKey = (s) => String(s || '').replace(/[\s_\-·.．（）()\u{1F300}-\u{1FAFF}]/gu, '').toLowerCase();
-  // 人工改绑 SEC_UID 的唯一入口：先联网核验主页 + 本地作品反查，确认是同一作者才允许写入
+  // 人工改绑 MID 的唯一入口：先联网核验主页 + 本地作品反查，确认是同一作者才允许写入
   async function bindAuthorSec(authorId, sec, source = 'manual') {
     const a = lib.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid,douyin_id,uid FROM author WHERE id=?').get(String(authorId || ''));
     if (!a) return { ok: false, error: '作者不存在' };
     const s = String(sec || '').trim();
-    if (!isSecUid(s)) return { ok: false, error: 'SEC_UID 格式不对（应以 MS4w 开头）' };
+    if (!isSecUid(s)) return { ok: false, error: 'MID 格式不对（应为纯数字，space.bilibili.com/数字）' };
     const dup = lib.db.prepare('SELECT id,name FROM author WHERE sec_uid=? AND id<>? LIMIT 1').get(s, a.id);
-    if (dup) return { ok: false, error: `该 SEC_UID 已绑定给作者「${dup.name}」，拒绝重复绑定` };
+    if (dup) return { ok: false, error: `该 MID 已绑定给作者「${dup.name}」，拒绝重复绑定` };
     const prof = await Promise.race([dy.profile(s).catch(() => null), new Promise((r) => setTimeout(() => r(null), 15000))]);
-    if (!prof || !prof.nickname || (prof.secUid && prof.secUid !== s)) return { ok: false, error: '拉取抖音主页失败或返回异常，未保存（检查登录/风控后重试）' };
+    if (!prof || !prof.nickname || (prof.secUid && prof.secUid !== s)) return { ok: false, error: '拉取 UP 主主页失败或返回异常，未保存（检查链接/风控后重试）' };
     let actualSec = '', actualNick = '';
     const cands = lib.db.prepare("SELECT douyin_id FROM work WHERE author_id=? AND douyin_id<>'' ORDER BY mtime DESC LIMIT 6").all(a.id);
     for (const c of cands) {
@@ -2417,9 +2422,9 @@ app.whenReady().then(async () => {
     };
     if (actualSec && actualSec !== s) return reject(`拒绝绑定：该链接指向「${prof.nickname}」，但本地作品实际属于「${actualNick || '其他作者'}」`);
     const warning = (!match && !actualSec)
-      ? `抖音昵称「${prof.nickname}」与本地名称不同，且作品详情暂时无法反查；已按你明确提供的 SEC_UID 绑定，采集时会继续用作品数据校验。`
+      ? `UP 主昵称「${prof.nickname}」与本地名称不同，且作品详情暂时无法反查；已按你明确提供的 MID 绑定，采集时会继续用稿件数据校验。`
       : '';
-    const r = lib.setAuthorSec(a.id, s, { source, detail: `抖音昵称「${prof.nickname}」${warning ? '；昵称不一致但人工确认绑定' : ''}` });
+    const r = lib.setAuthorSec(a.id, s, { source, detail: `UP 主昵称「${prof.nickname}」${warning ? '；昵称不一致但人工确认绑定' : ''}` });
     if (!r.ok) return r;
     lib.applyAuthorProfile(a.id, prof, source);
     lib.ensureAvatar(a.id).catch(() => null);
@@ -2501,7 +2506,7 @@ app.whenReady().then(async () => {
       const walk = (dir, depth) => {
         let es; try { es = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of es) {
-          const m = e.name.match(/^(\d{8,})/);
+          const m = e.name.match(/^(BV[0-9A-Za-z]+|av\d+|\d{8,})/);
           if (m) set.add(m[1]);
           if (e.isDirectory() && depth < 4) walk(path.join(dir, e.name), depth + 1);
         }
@@ -2548,7 +2553,7 @@ app.whenReady().then(async () => {
     // 未登录时抖音只给很少的数据，先说清楚，别让用户误以为是采集失败
     const loginState = await dy.loginState().catch(() => null);
     if (loginState && !loginState.loggedIn) {
-      push({ target: '登录状态', ok: true, summary: '未登录抖音：作品列表大概率拉不全，建议先登录再采集' });
+      push({ target: '登录状态', ok: true, summary: '未登录 B 站：作品列表大概率拉不全，建议先登录再采集' });
     }
 
     // 翻页：网络抖动重试；抖音明确空 body/风控时不反复撞接口，换无签名通道试一次后交给上层提示重新登录。
@@ -2631,7 +2636,7 @@ app.whenReady().then(async () => {
       riskStreak++;
       if (riskStreak < RISK_ABORT_STREAK || collectState.stop) return;
       collectState.riskAbort = true;
-      collectState.riskReason = String(reason || '抖音作品接口连续拒绝返回数据');
+      collectState.riskReason = String(reason || 'B 站稿件接口连续拒绝返回数据');
       collectState.stop = true;
       try { logError('collect.circuit', new Error(collectState.riskReason)); } catch { }
     };
@@ -2652,10 +2657,10 @@ app.whenReady().then(async () => {
           authorName = (prof && prof.nickname) || '';
         }
         const dirHint = (t.dirHint && !/[\\/]/.test(t.dirHint)) ? t.dirHint : existingAuthorDir(t.secUid, authorName);
-        const authorDirName = dirHint || Library.safeName(authorName || '抖音下载') || '抖音下载';
+        const authorDirName = dirHint || Library.safeName(authorName || 'B站下载') || 'B站下载';
         const diskIds = skipExisting ? diskIdsFor(authorDirName) : null;
         let profileWorkCount = null;
-        // 先核验作者绑定，SEC_UID 挂错人就直接停，绝不把别人的作品下进这个作者目录
+        // 先核验作者绑定，MID 挂错人就直接停，绝不把别人的作品下进这个作者目录
         if (t.id && t.secUid) {
           const a = lib.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid,douyin_id,uid FROM author WHERE id=?').get(t.id);
           if (a) {
@@ -2680,7 +2685,7 @@ app.whenReady().then(async () => {
             if (!chk.ok || (boundSec && t.secUid && boundSec !== t.secUid)) {
               const reason = !chk.ok
                 ? chk.reason
-                : `链接 SEC_UID 与本地/作者信息.txt 绑定「${da.name}」不一致，已停止采集；昵称相似不能作为改绑依据。`;
+                : `链接 MID 与本地/作者信息.txt 绑定「${da.name}」不一致，已停止采集；昵称相似不能作为改绑依据。`;
               lib.auditAuthor(da.id, 'collect-blocked', { field: 'sec_uid', old: boundSec || '', next: t.secUid, source: 'collect:link', result: 'blocked', detail: reason });
               push({ target: t.raw || authorName, ok: false, author: authorName, reason });
               recordAuthor(authorName, 'fail', reason);
@@ -2709,8 +2714,8 @@ app.whenReady().then(async () => {
           if (!p) {
             listIncomplete = true;
             incompleteReason = blocked
-              ? `抖音作品接口拒绝返回列表（${postDiag.error.message || '空响应/风控'}）；账号资料接口仍可访问，通常是登录态被降级或请求被风控。请在设置中重新登录抖音、降低采集频率或稍后再试。已停止该作者，不会自动改绑 SEC_UID。`
-              : '作品列表拉取失败或返回不完整，可能触发风控、需要登录，或该账号已清空/隐藏作品。已停止且不会自动改绑 SEC_UID；请稍后重试，或用 Excel/正确主页链接人工核对绑定。';
+              ? `B 站稿件接口拒绝返回列表（${postDiag.error.message || '空响应/风控'}）；账号资料接口仍可访问，通常是登录态被降级或请求被风控。请在设置中重新登录 B 站、降低采集频率或稍后再试。已停止该作者，不会自动改绑 MID。`
+              : '作品列表拉取失败或返回不完整，可能触发风控、需要登录，或该账号已清空/隐藏作品。已停止且不会自动改绑 MID；请稍后重试，或用 Excel/正确主页链接人工核对绑定。';
             lastErrMsg = incompleteReason;
             logError('collect.posts', postDiag.error || new Error(incompleteReason));
             if (blocked) tripRiskBreaker(incompleteReason);
@@ -2726,7 +2731,7 @@ app.whenReady().then(async () => {
             const targetSec = String(t.secUid || '').trim();
             if (targetSec && (!itemSec || itemSec !== targetSec)) {
               const reason = !itemSec
-                ? '接口作品未返回作者 SEC_UID，已停止该作者并拒绝落盘，防止风控异常时下载未知作品'
+                ? '接口作品未返回作者 MID，已停止该作者并拒绝落盘，防止风控异常时下载未知作品'
                 : `接口返回了其他作者的作品（${it.nickname || itemSec.slice(0, 16)}），已停止该作者并拒绝下载`;
               failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = reason;
               listIncomplete = true; incompleteReason = reason; stopAuthor = true;
@@ -2796,7 +2801,7 @@ app.whenReady().then(async () => {
           }
           if (!listIncomplete && page === 1 && seen === 0 && profileWorkCount > 0) {
             listIncomplete = true;
-            incompleteReason = `账号资料显示约 ${profileWorkCount} 个作品，但作品列表返回 0 条；通常是登录态被降级或触发风控，请重新登录抖音或稍后再试。`;
+            incompleteReason = `账号资料显示约 ${profileWorkCount} 个作品，但作品列表返回 0 条；通常是登录态被降级或触发风控，请重新登录 B 站或稍后再试。`;
             tripRiskBreaker(incompleteReason);
           }
         }
@@ -2805,7 +2810,7 @@ app.whenReady().then(async () => {
           failed++;
           const reason = interrupted
             ? '已停止，下次继续'
-            : (incompleteReason || '没拉到作品：可能需要先登录抖音，或触发风控；不会自动改绑 SEC_UID，可在作者页用主页链接人工核对。');
+            : (incompleteReason || '没拉到作品：可能需要先登录 B 站，或触发风控；不会自动改绑 MID，可在作者页用主页链接人工核对。');
           if (t.id) authorStateSet(t.id, { status: interrupted ? 'wait' : 'fail', fresh, skipped: 0, failed: authorFailed, reason, dir: authorDirName });
           push({ target: t.raw || authorName, ok: false, author: authorName, reason });
           recordAuthor(authorName, interrupted ? 'stopped' : 'fail', reason);
@@ -2892,7 +2897,7 @@ app.whenReady().then(async () => {
           if (!item) { push({ target: t.raw, ok: false, reason: '拿不到作品详情（可能需要登录或作品已删除）' }); failed++; continue; }
           worksSeen++;
           if (skipExisting && hasLocal(item.awemeId)) { push({ target: t.raw, ok: true, skipped: true, title: item.desc }); skipped++; continue; }
-          const singleDir = dirFor(existingAuthorDir(item.secUid, item.nickname) || Library.safeName(item.nickname || '抖音下载') || '抖音下载', item);
+          const singleDir = dirFor(existingAuthorDir(item.secUid, item.nickname) || Library.safeName(item.nickname || 'B站下载') || 'B站下载', item);
           const sEntry = recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: item.desc || '', durationMs: item.durationMs || 0, status: 'downloading', reason: '', kind: isAlbumItem(item) ? 'album' : 'video', dir: singleDir.dirRel });
           try {
             const res = await downloadOne(item, singleDir);
@@ -2951,7 +2956,7 @@ app.whenReady().then(async () => {
     const targets = rows.filter((r) => r.sec_uid).map((r) => ({
       type: 'author', id: r.id, secUid: r.sec_uid, name: r.name, dirHint: r.dir_rel || '', raw: r.name,
     }));
-    if (!targets.length) return { ok: false, error: '选中的作者都缺 SEC_UID，先在作者页同步一次抖音资料' };
+    if (!targets.length) return { ok: false, error: '选中的作者都缺 MID，先在作者页同步一次 UP 主资料' };
     // 默认增量追新；手动全量补漏时显式传 fullScan/forceAll。去重仍由作品 ID、数据库和磁盘文件名保证。
     const fullScan = opt.fullScan === true || opt.forceAll === true;
     const r = await runCollect(targets, { ...opt, fullScan, incremental: !fullScan, forceAll: fullScan });
@@ -2967,7 +2972,7 @@ app.whenReady().then(async () => {
     const k = String(kw || '').trim();
     if (!k) return { ok: false, error: '请输入关键词' };
     const r = await dy.search(k, 0, 12).catch((e) => ({ error: e.message }));
-    if (!r || r.needVerify) return { ok: false, error: '搜索接口触发风控/验证，请稍后重试或先登录抖音' };
+    if (!r || r.needVerify) return { ok: false, error: '搜索接口触发风控/验证，请稍后重试或先登录 B 站' };
     if (r.error) return { ok: false, error: r.error };
     return { ok: true, items: (r.items || []).map((it) => ({
       awemeId: it.awemeId, desc: it.desc || '', author: it.nickname || '', secUid: it.secUid || '', likes: it.likes || 0,
@@ -2977,7 +2982,7 @@ app.whenReady().then(async () => {
   rpc('extra:relation', async (_e, opt = {}) => {
     const kind = opt.kind === 'fans' ? 'fans' : 'following';
     const sec = await secFromInput(opt.target);
-    if (!sec) return { ok: false, error: '没识别到 SEC_UID（请粘主页链接 / 分享链接 / SEC_UID）' };
+    if (!sec) return { ok: false, error: '没识别到 MID（请粘主页链接 / 分享链接 / MID）' };
     const offset = Math.max(0, Number(opt.offset) || 0);
     const r = kind === 'fans' ? await dy.followersOf(sec, offset, 20).catch((e) => ({ error: e.message })) : await dy.followingsOf(sec, offset, 20).catch((e) => ({ error: e.message }));
     if (r && r.error) return { ok: false, error: r.error, items: [] };
@@ -2988,12 +2993,12 @@ app.whenReady().then(async () => {
   });
   rpc('extra:comments', async (_e, opt = {}) => {
     let awemeId = String(opt.target || '').trim();
-    if (!/^\d{8,25}$/.test(awemeId)) {
+    if (!/^(BV[0-9A-Za-z]+|av\d+|\d{5,12})$/.test(awemeId)) {
       const t = parseTarget(awemeId);
       if (t && t.type === 'video') awemeId = t.awemeId;
-      else { const m = awemeId.match(/\d{15,25}/); awemeId = m ? m[0] : ''; }
+      else { const m = awemeId.match(/BV[0-9A-Za-z]+|av\d+|\d{5,12}/); awemeId = m ? m[0] : ''; }
     }
-    if (!awemeId) return { ok: false, error: '没识别到作品 ID（请输入纯作品ID或作品链接）' };
+    if (!awemeId) return { ok: false, error: '没识别到稿件 ID（请输入 BV 号或稿件链接）' };
     const maxPages = Math.max(1, Math.min(10, Number(opt.pages) || 3));
     const all = []; let total = 0, cursor = 0, hasMore = true, lastCursor = -1;
     for (let i = 0; i < maxPages && hasMore; i++) {
@@ -3019,7 +3024,7 @@ app.whenReady().then(async () => {
     let self = null;
     try { if (st.loggedIn) self = await Promise.race([dy.self(), new Promise((r) => setTimeout(() => r(null), 12000))]); } catch { self = null; }
     let cookies = [];
-    try { cookies = await dy.ses.cookies.get({ domain: '.douyin.com' }); } catch { cookies = []; }
+    try { cookies = await dy.ses.cookies.get({ domain: '.bilibili.com' }); } catch { cookies = []; }
     return {
       loggedIn: !!st.loggedIn, cookieCount: cookies.length,
       cookies: cookies.map((c) => ({ name: c.name, domain: c.domain, expires: c.expirationDate ? Math.round(c.expirationDate * 1000) : 0, httpOnly: !!c.httpOnly, secure: !!c.secure })),
@@ -3028,13 +3033,13 @@ app.whenReady().then(async () => {
   });
   rpc('extra:cookieText', async () => {
     try {
-      const cookies = await dy.ses.cookies.get({ domain: '.douyin.com' });
+      const cookies = await dy.ses.cookies.get({ domain: '.bilibili.com' });
       return { ok: true, text: cookies.map((c) => `${c.name}=${c.value}`).join('; '), count: cookies.length };
     } catch (e) { return { ok: false, error: e.message }; }
   });
   rpc('extra:saveText', async (_e, opt = {}) => {
     const { dialog } = require('electron');
-    const name = String(opt.name || `IDY-导出-${stampName()}.txt`).replace(/[\\/:*?"<>|]/g, '_');
+    const name = String(opt.name || `BIDY-导出-${stampName()}.txt`).replace(/[\\/:*?"<>|]/g, '_');
     const r = await dialog.showSaveDialog(win, { title: opt.title || '导出文本', defaultPath: name, filters: [{ name: '文本', extensions: [String(opt.ext || 'txt').replace(/^\./, '')] }] });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
     try { fs.writeFileSync(r.filePath, String(opt.text || ''), 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
@@ -3064,7 +3069,7 @@ app.whenReady().then(async () => {
   rpc('export:albumHtml', async (_e, colId, name) => {
     const { dialog } = require('electron');
     const r = await dialog.showSaveDialog(win, {
-      title: '导出影集 HTML', defaultPath: `IDY-${String(name || '影集').replace(/[\\/:*?"<>|]/g, '_')}.html`,
+      title: '导出影集 HTML', defaultPath: `BIDY-${String(name || '影集').replace(/[\\/:*?"<>|]/g, '_')}.html`,
       filters: [{ name: 'HTML', extensions: ['html'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -3125,7 +3130,7 @@ app.whenReady().then(async () => {
     const { dialog } = require('electron');
     const r = await dialog.showOpenDialog(win, { title: '选择新的数据目录（数据库 / 缓存 / 备份都会迁过去）', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
-    const target = path.join(r.filePaths[0], 'IDY-data');
+    const target = path.join(r.filePaths[0], 'BIDY-data');
     if (path.resolve(target) === path.resolve(DATA_DIR)) return { ok: false, error: '新目录和当前目录是同一个' };
     const task = taskStart('migrate', '迁移数据目录', { cancelable: false });
     try {

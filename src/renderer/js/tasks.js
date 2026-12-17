@@ -55,9 +55,9 @@ class PagedList {
 
 /* ---------- 任务中心 ---------- */
 const TASK_LABEL = {
-  scan: '扫描', dySync: '抖音同步', pins: '置顶补齐', music: '音乐采集',
+  scan: '扫描', dySync: 'B站同步', pins: '置顶补齐', music: '音乐采集',
   thumbs: '缩略图预热', dedup: '重复检测', backup: '备份', backupAuto: '自动备份',
-  restore: '恢复备份', health: '体检修复', dyDownload: '抖音下载', dyCatchUp: '追更检查',
+  restore: '恢复备份', health: '体检修复', dyDownload: 'B站下载', dyCatchUp: '追更检查',
   collect: '批量采集',
   archive: '归档整理', migrate: '数据迁移',
 };

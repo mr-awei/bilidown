@@ -31,9 +31,9 @@ const PIPE_CONNECT_RETRY = 40;
 
 function mpvCandidates() {
   const out = [];
-  if (process.env.IDY_MPV) out.push(process.env.IDY_MPV);
+  if (process.env.BIDY_MPV) out.push(process.env.BIDY_MPV);
   // 自动修复下载到可写数据目录的版本优先，避免安装目录损坏/无写权限。
-  if (process.env.IDY_COMPONENT_DIR) out.push(path.join(process.env.IDY_COMPONENT_DIR, 'mpv', 'mpv.exe'));
+  if (process.env.BIDY_COMPONENT_DIR) out.push(path.join(process.env.BIDY_COMPONENT_DIR, 'mpv', 'mpv.exe'));
   // 开发态：<repo>/vendor/mpv/mpv.exe；打包态：resources/mpv/mpv.exe
   out.push(path.join(__dirname, '..', '..', 'vendor', 'mpv', 'mpv.exe'));
   if (process.resourcesPath) out.push(path.join(process.resourcesPath, 'mpv', 'mpv.exe'));
@@ -155,20 +155,20 @@ class MpvEngine extends EventEmitter {
       '--input-vo-keyboard=no',
       '--no-window-dragging',
       '--title=IDY 播放器',
-      '--audio-client-name=IDY',
+      '--audio-client-name=BIDY',
       // 不同素材的原生响度差得很多：统一按 -16 LUFS 归一化，避免一条震耳一条听不见。
       '--af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]',
-      // 抖音点赞/收藏里的在线直链也走 mpv，带 referer 才能稳定取流。
+      // 在线直链也走 mpv，带 referer 才能稳定取流。
       '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
-      '--http-header-fields=Referer: https://www.douyin.com/',
+      '--http-header-fields=Referer: https://www.bilibili.com/',
       `--input-ipc-server=${this.pipe}`,
       // 播放时不要把声音/画面之外的东西画到父窗口外面
       '--no-border',
       // 不传 --focus-on-open / --no-focus-on-open：这个选项在某些构建上会让 mpv 直接退出，
       // 焦点由 surface 窗口的 focusable:false 保证。
     ];
-    // --no-terminal 会把报错也吞掉，排查问题时用 IDY_MPV_DEBUG=1 落日志
-    if (process.env.IDY_MPV_DEBUG) {
+    // --no-terminal 会把报错也吞掉，排查问题时用 BIDY_MPV_DEBUG=1 落日志
+    if (process.env.BIDY_MPV_DEBUG) {
       try {
         const logFile = path.join(os.tmpdir(), `idy-mpv-${process.pid}.log`);
         args.push(`--log-file=${logFile}`);
@@ -180,7 +180,7 @@ class MpvEngine extends EventEmitter {
     if (wid) args.push(`--wid=${wid}`);
     if (Array.isArray(this.opt.extraArgs)) args.push(...this.opt.extraArgs);
 
-    if (process.env.IDY_MPV_DEBUG) this.emit('log', this.bin + ' ' + args.join(' '));
+    if (process.env.BIDY_MPV_DEBUG) this.emit('log', this.bin + ' ' + args.join(' '));
     try {
       this.child = spawn(this.bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {

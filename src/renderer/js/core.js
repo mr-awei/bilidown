@@ -111,7 +111,7 @@ function authorAvatar(authorId) {
   return authorId ? `idy://avatar/${authorId}` : '';
 }
 
-// 二级页面（作者主页 / 抖音列表 / 搜索 / 回收站…）返回按钮统一走这里：
+// 二级页面（作者主页 / B站列表 / 搜索 / 回收站…）返回按钮统一走这里：
 // 有上一页就原路退回，没有就回落到所属父级，避免点「返回」直接把应用退掉
 const ROUTE_PARENT = {
   '#/author': '#/authors', '#/mix': '#/collections', '#/col': '#/collections',

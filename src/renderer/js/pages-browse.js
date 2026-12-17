@@ -1,6 +1,6 @@
 'use strict';
 
-// 批量采集、作者列表、作者页、合集、搜索、我的、抖音列表
+// 批量采集、作者列表、作者页、合集、搜索、我的、B站列表
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
 /* ---------- 批量采集：作者主页 / 单个作品 ---------- */
 async function renderCollect() {
@@ -50,7 +50,7 @@ async function renderCollect() {
       <details class="panel cl-more">
         <summary>按链接采集（作者主页 / 单个作品，临时采几条）</summary>
         <div style="padding:4px 16px 14px">
-          <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://www.douyin.com/user/MS4wLjAB...   ← 作者主页&#10;https://www.douyin.com/video/7603908267895387569   ← 单个作品&#10;也支持 v.douyin.com 短链和整段分享文案"></textarea>
+          <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← 作者主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文案"></textarea>
           <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><span class="muted" id="collectSum"></span></div>
         </div>
       </details>
@@ -72,7 +72,7 @@ async function renderCollect() {
     if (a.hidden) return ['bad', '已移除（不参与采集，可右键恢复）'];
     if (a.blocked) return ['', '已屏蔽（不参与采集）'];
     if (a.group && !a.dirRel) return ['', '虚拟分组，跳过'];
-    if (!a.secUid) return ['', '缺 SEC_UID，跳过'];
+    if (!a.secUid) return ['', '缺 MID，跳过'];
     if (a.status === 'running') return ['run', `读取第 ${a.page || 1} 页作品列表${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
     if (a.status === 'wait') return ['', '等待采集'];
     if (a.status === 'done') {
@@ -205,7 +205,7 @@ async function renderCollect() {
       items.push({ sep: true });
     }
     if (!a.hidden) items.push({ label: '打开作者主页', run: () => { location.hash = '#/author/' + encodeURIComponent(a.id); } });
-    if (a.secUid) items.push({ label: '打开抖音主页', run: () => window.idy.openExternal('https://www.douyin.com/user/' + a.secUid) });
+    if (a.secUid) items.push({ label: '打开B站主页', run: () => window.idy.openExternal('https://space.bilibili.com/' + a.secUid) });
     items.push({ sep: true });
     if (usable && !caRunning) {
       items.push({ label: '采集该作者', run: () => startCollect({ onlyPending: false, authorIds: [a.id] }, () => `已开始采集「${dispName(a)}」`) });
@@ -222,12 +222,12 @@ async function renderCollect() {
         toast('已保存自定义名称');
         await refreshAuthors();
       } });
-      items.push({ label: '修改 SEC_UID', run: async () => {
-        const v = await askText(`修改 SEC_UID（「${a.name}」）`, { value: a.secUid || '', placeholder: 'MS4w…', hint: '留空表示清空；格式不对或与其他作者冲突会保存失败' });
+      items.push({ label: '修改 MID', run: async () => {
+        const v = await askText(`修改 MID（「${a.name}」）`, { value: a.secUid || '', placeholder: '123456…', hint: '留空表示清空；格式不对或与其他作者冲突会保存失败' });
         if (v === null) return;
         const r = await window.idy.collectAuthorEdit(a.id, { secUid: String(v).trim() }).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('修改失败：' + ((r && r.error) || ''));
-        toast(r.warning || '已保存 SEC_UID');
+        toast(r.warning || '已保存 MID');
         await refreshAuthors();
       } });
       items.push({ label: a.blocked ? '取消屏蔽（恢复参与采集）' : '暂时屏蔽（暂停采集，保留作品）', run: async () => {
@@ -255,8 +255,8 @@ async function renderCollect() {
     items.push({ sep: true });
     items.push({ label: '复制作者名称', run: () => copyText(a.name || '', '已复制') });
     if (a.secUid) {
-      items.push({ label: '复制 SEC_UID', run: () => copyText(a.secUid, '已复制') });
-      items.push({ label: '复制作者主页链接', run: () => copyText('https://www.douyin.com/user/' + a.secUid, '已复制') });
+      items.push({ label: '复制 MID', run: () => copyText(a.secUid, '已复制') });
+      items.push({ label: '复制作者主页链接', run: () => copyText('https://space.bilibili.com/' + a.secUid, '已复制') });
     }
     showCtx(e.clientX, e.clientY, items);
   });
@@ -381,7 +381,7 @@ async function renderCollect() {
     const r = recentRows.find((x) => x.rid === row.dataset.rid);
     if (!r) return;
     const author = caItems.find((x) => x.name === r.author || x.alias === r.author) || null;
-    const url = r.awemeId ? ('https://www.douyin.com/' + (r.kind === 'album' ? 'note/' : 'video/') + r.awemeId) : '';
+    const url = r.awemeId ? ('https://www.bilibili.com/' + 'video/' + r.awemeId) : '';
     const items = [
       ...(dlFailed(r) ? [{ label: '重新下载这条', run: () => retryDownloads([r.rid]) }, { sep: true }] : []),
       { label: '播放作品', run: async () => {
@@ -399,11 +399,11 @@ async function renderCollect() {
       { label: '定位采集项目', run: () => { if (author) locateAuthor(author.id); else toast('左侧列表里没有这位作者'); } },
       { sep: true },
       { label: '打开作品网页', run: () => { if (url) window.idy.openExternal(url); else toast('没有作品 ID'); } },
-      { label: '打开对应作者抖音主页', run: () => { if (author && author.secUid) window.idy.openExternal('https://www.douyin.com/user/' + author.secUid); else toast('这位作者没有 SEC_UID'); } },
+      { label: '打开对应作者B站主页', run: () => { if (author && author.secUid) window.idy.openExternal('https://space.bilibili.com/' + author.secUid); else toast('这位作者没有 MID'); } },
       { label: '查看作者主页', run: () => { if (author) location.hash = '#/author/' + encodeURIComponent(author.id); else toast('左侧列表里没有这位作者'); } },
       { sep: true },
       { label: '复制作品文案', run: () => copyText(r.desc || '', '已复制文案') },
-      ...(url ? [{ label: '复制抖音链接', run: () => copyText(url, '已复制链接') }] : []),
+      ...(url ? [{ label: '复制B站链接', run: () => copyText(url, '已复制链接') }] : []),
       ...(r.reason ? [{ label: '复制失败原因', run: () => copyText(r.reason, '已复制') }] : [])
     ];
     showCtx(e.clientX, e.clientY, items);
@@ -446,7 +446,7 @@ async function renderCollect() {
   };
   $('#caAll').onclick = async () => {
     const total = caItems.filter(selectable).length;
-    if (!total) return toast('采集列表里没有可采集的作者（需有 SEC_UID 且未被屏蔽）');
+    if (!total) return toast('采集列表里没有可采集的作者（需有 MID 且未被屏蔽）');
     if (!confirm(`增量扫描全部 ${total} 位作者？\n\n· 从最新作品开始，连续 2 页都已下载就停止翻页\n· 已下载作品按作品 ID / 数据库 / 磁盘文件去重，不会重复下载\n· 更早历史或怀疑漏采时，可手动点「全量补漏」\n· 触发风控会自动熔断，避免继续消耗登录态`)) return;
     startCollect({ onlyPending: false }, (r) => `已开始增量采集 ${r.started} 位作者`);
   };
@@ -454,7 +454,7 @@ async function renderCollect() {
     const allIds = caItems.filter(selectable).map((a) => a.id);
     const selectedIds = allIds.filter((id) => picked.has(id));
     const ids = selectedIds.length ? selectedIds : allIds;
-    if (!ids.length) return toast('采集列表里没有可采集的作者（需有 SEC_UID 且未被屏蔽）');
+    if (!ids.length) return toast('采集列表里没有可采集的作者（需有 MID 且未被屏蔽）');
     const scope = selectedIds.length ? `选中的 ${ids.length} 位` : `全部 ${ids.length} 位`;
     if (!confirm(`对${scope}执行全量补漏？\n\n· 会从头翻到末页，请求量和耗时明显高于日常增量\n· 已存在作品仍会跳过，不会重复下载\n· 建议只在怀疑漏作品、失败修复后或网络稳定时使用\n· 连续触发风控会自动停止，请冷却后再试`)) return;
     startCollect({ onlyPending: false, authorIds: selectedIds.length ? ids : undefined, fullScan: true }, (r) => `已开始全量补漏 ${r.started} 位作者`);
@@ -538,12 +538,12 @@ async function renderAuthors() {
   const head = await window.idy.authors({ ...authorFilter, limit: 1 }).catch(() => ({ total: 0, items: [] }));
   if (!routeAlive(epoch)) return;
   page.innerHTML = pageShell('关注', '本地作者库 · 可多选作者批量采集其全部作品', `<span class="muted" id="authorTotal">${fmtCount(head.total || 0)} 位作者</span>
-    <button class="btn sm ghost" id="authorRefreshProfiles">刷新抖音数据</button>
+    <button class="btn sm ghost" id="authorRefreshProfiles">刷新B站数据</button>
     <button class="btn sm ghost" id="authorCatchUp">检查更新</button>
     <button class="btn sm ghost" id="authorPickMode">多选采集</button>`) +
     `<div class="pg">
     <div class="search-toolbar">
-      <input id="authorQ" placeholder="搜索作者名 / 抖音号 / SEC_UID" value="${esc(authorFilter.q)}" style="flex:1;min-width:200px">
+      <input id="authorQ" placeholder="搜索作者名 / B站号 / MID" value="${esc(authorFilter.q)}" style="flex:1;min-width:200px">
       <select class="mini-sel" id="authorSort">
         ${[['recent', '最近更新'], ['works', '作品最多'], ['fans', '粉丝最多'], ['name', '按名字']].map(([k, v]) => `<option value="${k}" ${authorFilter.sort === k ? 'selected' : ''}>${v}</option>`).join('')}
       </select>
@@ -609,7 +609,7 @@ async function renderAuthors() {
       if (!ids.length) { toast('当前列表没有可检查的作者'); return; }
       const r = await window.idy.dyCatchUp({ ids }).catch((err) => ({ ok: false, error: err.message }));
       if (!r || r.ok === false) { toast('检查失败：' + ((r && r.error) || '未知原因')); return; }
-      if (r.noEligible) toast('当前作者都缺少 SEC_UID，无法检查更新');
+      if (r.noEligible) toast('当前作者都缺少 MID，无法检查更新');
       else if (r.cancelled) toast(`已停止：检查 ${r.authors} 位，新作品 ${r.found} 条，失败 ${r.failed}`);
       else toast(`检查 ${r.authors} 位：新作品 ${r.found} 条${r.downloaded ? `，下载 ${r.downloaded} 条` : ''}${r.failed ? `，失败 ${r.failed}` : ''}`);
       mountList();
@@ -626,7 +626,7 @@ async function renderAuthors() {
       b.textContent = `资料 ${Number(s.done) || 0}/${Number(s.total) || 0}`;
     } else {
       b.disabled = false;
-      b.textContent = '刷新抖音数据';
+      b.textContent = '刷新B站数据';
     }
   };
   window.idy.dyProfileStatus().then(paintProfileState).catch(() => { });
@@ -653,10 +653,10 @@ async function renderAuthors() {
         return;
       }
       if (!r || r.ok === false) { toast('刷新失败：' + ((r && r.error) || '未知原因')); return; }
-      if (r.noEligible) toast('当前作者都缺少 SEC_UID，无法刷新抖音资料');
+      if (r.noEligible) toast('当前作者都缺少 MID，无法刷新B站资料');
       else if (r.riskAbort) toast(`连续失败已熔断：成功 ${r.updated}，失败 ${r.failed}。请冷却后再试`);
       else if (r.cancelled) toast(`已停止：资料成功 ${r.updated}，失败 ${r.failed}`);
-      else toast(`抖音资料刷新完成：成功 ${r.updated} 位${r.failed ? `，失败 ${r.failed} 位` : ''}`);
+      else toast(`B站资料刷新完成：成功 ${r.updated} 位${r.failed ? `，失败 ${r.failed} 位` : ''}`);
       mountList();
     } finally {
       paintProfileState(await window.idy.dyProfileStatus().catch(() => ({ running: false })));
@@ -679,7 +679,7 @@ async function renderAuthors() {
         ${avatarHTML(a.name, '', a.id)}
         <div style="min-width:0;flex:1">
           <div style="font-weight:600">${esc(a.name)}${a.group ? ` <span class="badge gray">${esc(a.group)}</span>` : ''}${a.dyNewCount ? ` <span class="badge">+${a.dyNewCount}</span>` : ''}</div>
-          ${a.group ? `<div class="muted author-meta-line" style="font-size:11px">${fmtCount(a.workCount)} 本地作品 · 本地分组${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>` : `<div class="muted author-meta-line" style="font-size:11px">本地作品 <b>${fmtCount(a.workCount)}</b> · 抖音作品 <b>${dyWorkStat(a)}</b>${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>
+          ${a.group ? `<div class="muted author-meta-line" style="font-size:11px">${fmtCount(a.workCount)} 本地作品 · 本地分组${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>` : `<div class="muted author-meta-line" style="font-size:11px">本地作品 <b>${fmtCount(a.workCount)}</b> · B站作品 <b>${dyWorkStat(a)}</b>${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>
           <div class="muted author-meta-line" style="font-size:11px">粉丝 ${profileStat(a, 'dyFollowerCount', 'followerCount')} · 关注 ${profileStat(a, 'dyFollowingCount', 'followingCount')} · 获赞 ${profileStat(a, 'dyLikeCount', 'likeCount')}</div>`}
         </div>
         ${a.group ? '' : `<button class="btn sm ${a.subscribed ? '' : 'ghost'}" data-sub="${a.id}">${a.subscribed ? '已关注' : '关注'}</button>`}
@@ -801,7 +801,7 @@ async function renderAuthors() {
     if (err) pickLog('✕ ' + err, 'bad');
     toast(`采集结束：下载 ${sum.downloaded} 条 · 跳过 ${sum.skipped} 条 · 失败 ${sum.failed} 条`);
     pickLog(`— 完成：下载 ${sum.downloaded} · 跳过 ${sum.skipped} · 失败 ${sum.failed}`, 'ok');
-    if (noSec.length) pickLog(`· 跳过缺 SEC_UID 的作者：${noSec.join('、')}`);
+    if (noSec.length) pickLog(`· 跳过缺 MID 的作者：${noSec.join('、')}`);
     await refreshState();
     mountList();
   };
@@ -860,26 +860,26 @@ async function renderAuthor(id) {
   const tl = await window.idy.authorTimeline(id).catch(() => []);
   if (!routeAlive(epoch)) return;   // 读时间线期间已切走
   const page = $('#page');
-  // 我的点赞/收藏是本地分组，不是抖音作者，不能拿本地条数冒充「抖音作品」
+  // 我的点赞/收藏是本地分组，不是B站作者，不能拿本地条数冒充「B站作品」
   const group = a.group || '';
   const subHTML = group
     ? `<div class="author-sub">本地分组 · 作品只保存在本机</div>`
-    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `抖音当前昵称：${esc(a.dyName)} · ` : ''}抖音号：${esc(a.douyin_id || '--')} · UID：${esc(a.uid || '--')}${a.secUid ? ` · SEC_UID：${esc(a.secUid.slice(0, 18))}…` : ''}</div>`;
+    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `B站当前昵称：${esc(a.dyName)} · ` : ''}B站号：${esc(a.douyin_id || '--')} · UID：${esc(a.uid || '--')}${a.secUid ? ` · MID：${esc(a.secUid.slice(0, 18))}…` : ''}</div>`;
   const statsHTML = group
     ? `<div class="mini-stats">
         <span><b>${fmtCount(a.workCount)}</b> 本地作品</span>
-        <span><b id="groupCloudCount">--</b> ${group === '我的点赞' ? '抖音点赞' : '抖音收藏'}</span>
+        <span><b id="groupCloudCount">--</b> ${group === '我的点赞' ? 'B站点赞' : 'B站收藏'}</span>
         <span><b>${a.mixes.length}</b> 合集</span>
       </div>`
     : `<div class="mini-stats">
-        <span><b>${fmtCount(a.dyWorkCount || a.workCount)}</b> 抖音作品</span>
+        <span><b>${fmtCount(a.dyWorkCount || a.workCount)}</b> B站作品</span>
         <span><b>${fmtCount(a.dyLikeCount || a.likeCount)}</b> 获赞</span>
         <span><b>${fmtCount(a.dyFollowerCount || a.followerCount)}</b> 粉丝</span>
         <span><b>${fmtCount(a.dyFollowingCount || a.followingCount)}</b> 关注</span>
         <span class="muted">本地 ${fmtCount(a.workCount)} 条</span>
       </div>`;
-  const actionsHTML = group ? '' : `${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">抖音主页</button>' : ''}
-    <button class="btn sm ghost" id="dySyncOne"${a.secUid ? ' style="margin-left:8px"' : ''}>${a.syncedAt ? '刷新抖音数据' : '同步抖音数据'}</button>
+  const actionsHTML = group ? '' : `${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
+    <button class="btn sm ghost" id="dySyncOne"${a.secUid ? ' style="margin-left:8px"' : ''}>${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
     <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="subBtn" style="margin-left:8px">${a.subscribed ? '已订阅更新' : '订阅更新'}</button>
     ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn" style="margin-left:8px">粘主页链接补置顶</button>'}`;
   page.innerHTML = `
@@ -891,7 +891,7 @@ async function renderAuthor(id) {
           ${statsHTML}
         </div>${actionsHTML}</div>
       ${!group && a.signature ? `<div class="muted" style="margin-top:10px;font-size:12px;white-space:pre-line">${esc(a.signature)}</div>` : ''}
-      ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">抖音数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
+      ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">B站数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
     </div>
     <div class="author-tabs"><div class="t on" data-atab="works">本地作品 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>
     <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${fmtYmd(t.ts)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
@@ -913,8 +913,8 @@ async function renderAuthor(id) {
     }
   } else {
     if ($('#dyHomeBtn')) $('#dyHomeBtn').onclick = () => {
-      if (!a.secUid) return toast('这位作者没有 SEC_UID');
-      window.idy.openExternal('https://www.douyin.com/user/' + a.secUid);
+      if (!a.secUid) return toast('这位作者没有 MID');
+      window.idy.openExternal('https://space.bilibili.com/' + a.secUid);
     };
     $('#subBtn').onclick = async () => {
       const v = await window.idy.subAuthor(a.id).catch((e) => { toast('操作失败：' + e.message); return null; });
@@ -923,10 +923,10 @@ async function renderAuthor(id) {
       renderAuthor(id);
     };
     if ($('#secBtn')) $('#secBtn').onclick = async () => {
-      const url = await askText('粘贴抖音主页链接', { placeholder: 'https://www.douyin.com/user/MS4wLjAB...', hint: '用来补 SEC_UID，补齐后才能拉取置顶与新作品' });
+      const url = await askText('粘贴B站主页链接', { placeholder: 'https://space.bilibili.com/123456789', hint: '用来补 MID，补齐后才能拉取置顶与新作品' });
       if (!url) return;
       const r = await window.idy.dySetSec(a.id, url).catch((e) => ({ error: e.message }));
-      if (!r || r.error) return toast(r && r.error ? r.error : '没识别到 SEC_UID');
+      if (!r || r.error) return toast(r && r.error ? r.error : '没识别到 MID');
       if (!routeAlive(epoch)) return;
       toast(`已定位账号，补到 ${r.tops || 0} 条置顶`);
       renderAuthor(id);
@@ -937,10 +937,10 @@ async function renderAuthor(id) {
       try {
         const r = await window.idy.dySyncAuthor(a.id).catch((e) => ({ error: e.message }));
         if (r && r.error) return toast('同步失败：' + r.error);
-        toast('抖音数据已同步（含置顶）');
+        toast('B站数据已同步（含置顶）');
         if (routeAlive(epoch)) renderAuthor(id);
       } finally {
-        if (btn.isConnected) { btn.disabled = false; btn.textContent = '刷新抖音数据'; }
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = '刷新B站数据'; }
       }
     };
   }
@@ -1083,9 +1083,9 @@ async function renderMe() {
     : avatarHTML('我', '');
   $('#page').innerHTML = `<div class="pg">
     <div class="me-head">${head}<div><div style="font-size:22px;font-weight:600">${esc(name)}</div>
-      <div class="muted" style="font-size:12px">${me ? `抖音号：${esc(me.douyinId || '--')}${me.signature ? ' · ' + esc(me.signature.slice(0, 34)) : ''}` : (dy.loggedIn ? '抖音已登录' : '未登录 · 数据仅保存在本机')}</div></div></div>
-    <div class="login-card">${avatarHTML('抖', '')}<div><div class="lc-t">${dy.loggedIn ? '抖音账号已登录' : '登录抖音，同步点赞 · 收藏 · 关注'}</div>
-      <div class="lc-d">${dy.loggedIn ? '点赞/收藏/关注已可直接打开，数据实时取自抖音' : '扫码登录后可拉取自己的点赞、收藏、关注；不登录也能同步作者公开数据'}</div></div>
+      <div class="muted" style="font-size:12px">${me ? `B站号：${esc(me.douyinId || '--')}${me.signature ? ' · ' + esc(me.signature.slice(0, 34)) : ''}` : (dy.loggedIn ? 'B站已登录' : '未登录 · 数据仅保存在本机')}</div></div></div>
+    <div class="login-card">${avatarHTML('抖', '')}<div><div class="lc-t">${dy.loggedIn ? 'B站账号已登录' : '登录B站，同步点赞 · 收藏 · 关注'}</div>
+      <div class="lc-d">${dy.loggedIn ? '点赞/收藏/关注已可直接打开，数据实时取自B站' : '扫码登录后可拉取自己的点赞、收藏、关注；不登录也能同步作者公开数据'}</div></div>
       ${dy.loggedIn ? `<button class="btn ghost" id="meLogout">退出登录</button><button class="btn" id="meLogin">重新登录</button>` : `<button class="btn" id="meLogin">登录</button>`}</div>
     <div class="stat-grid">
       ${me ? `<div class="stat-cell" data-dylist="liked"><b>${fmtCount(me.favoritingCount)}</b><span>我的喜欢</span></div>
@@ -1094,14 +1094,14 @@ async function renderMe() {
       <div class="stat-cell" data-dylist="collections" id="dyColCell"><b>…</b><span>我的收藏</span></div>` : ''}
       <div class="stat-cell"><b>${fmtCount(hisTotal)}</b><span>观看过</span></div><div class="stat-cell"><b>${fmtCount(favsTotal)}</b><span>本地收藏</span></div>
       <div class="stat-cell"><b>${fmtCount(stats.works)}</b><span>本地视频</span></div><div class="stat-cell"><b>${fmtCount(stats.authors)}</b><span>作者</span></div></div>
-    <div class="panel" style="margin-top:20px"><div class="panel-row"><span class="k">抖音数据同步</span><span class="v" id="dySyncVal">${dy.syncedAt ? '上次 ' + new Date(dy.syncedAt).toLocaleString() : '尚未同步'} · ${dy.authors} 位作者可用</span><button class="btn sm" id="meDySync">同步</button></div>
+    <div class="panel" style="margin-top:20px"><div class="panel-row"><span class="k">B站数据同步</span><span class="v" id="dySyncVal">${dy.syncedAt ? '上次 ' + new Date(dy.syncedAt).toLocaleString() : '尚未同步'} · ${dy.authors} 位作者可用</span><button class="btn sm" id="meDySync">同步</button></div>
     <div class="panel-row"><span class="k">继续观看</span><span class="v">${his.length ? esc(his[0].title) : '暂无记录'}</span>${his.length ? `<button class="btn sm" data-work="${his[0].id}">继续</button>` : ''}</div>
     <div class="panel-row"><span class="k">最近收藏</span><span class="v">${favs.length ? esc(favs[0].title) : '暂无收藏'}</span>${favs.length ? `<button class="btn sm ghost" data-work="${favs[0].id}">查看</button>` : ''}</div></div>
   </div>`;
   $('#meLogin').onclick = async () => {
     const btn = $('#meLogin');
     btn.disabled = true; btn.textContent = '等待扫码…';
-    toast('请在弹出的窗口扫码登录抖音');
+    toast('请在弹出的窗口扫码登录B站');
     try {
       const r = await window.idy.dyLogin().catch((e) => ({ loggedIn: false, error: e.message }));
       if (r.error) toast('登录失败：' + r.error);
@@ -1114,9 +1114,9 @@ async function renderMe() {
   };
   const lo = $('#meLogout');
   if (lo) lo.onclick = async () => {
-    if (!confirm('退出抖音账号？本地素材、收藏和观看记录不受影响。')) return;
+    if (!confirm('退出B站账号？本地素材、收藏和观看记录不受影响。')) return;
     await window.idy.dyLogout();
-    toast('已退出抖音账号，本地数据不受影响');
+    toast('已退出B站账号，本地数据不受影响');
     if (routeAlive(epoch)) renderRoute();
   };
   $$('[data-dylist]').forEach((c) => {
@@ -1139,7 +1139,7 @@ async function renderMe() {
   $('#meDySync').onclick = () => {
     const b = $('#meDySync');
     b.disabled = true; b.textContent = '同步中…';
-    toast('已开始同步抖音数据，进度显示在上方');
+    toast('已开始同步B站数据，进度显示在上方');
     window.idy.dySync().then((r) => {
       if (!b.isConnected) return;
       b.disabled = false; b.textContent = '同步';
@@ -1149,13 +1149,13 @@ async function renderMe() {
   };
 }
 
-// 点赞/收藏里的一条：本地有就放本地文件，没有就用抖音播放地址在软件内直接播
+// 点赞/收藏里的一条：本地有就放本地文件，没有就用B站播放地址在软件内直接播
 async function openDyItem(it) {
-  const awemeId = String((it && it.awemeId) || '').replace(/\D/g, '');
+  const awemeId = String((it && it.awemeId) || '').trim();
   if (!awemeId) return;
   const localId = await window.idy.dyLocalWork(awemeId).catch(() => null);
   if (localId) return openWork(localId);
-  const noteUrl = 'https://www.douyin.com/' + (it.imageCount ? 'note/' : 'video/') + awemeId;
+  const noteUrl = 'https://www.bilibili.com/' + 'video/' + awemeId;
   if (!it.videoUrl) {
     window.idy.openExternal(noteUrl);
     return toast('这条还没有播放地址，已用浏览器打开');
@@ -1166,7 +1166,7 @@ async function openDyItem(it) {
     kind: 'video',
     remote: true,
     media: it.videoUrl,
-    author: it.nickname || '抖音',
+    author: it.nickname || 'B站',
     authorId: '',
     desc: it.desc || '',
     title: it.desc || '',
@@ -1179,12 +1179,12 @@ async function openDyItem(it) {
 
 async function renderDyList(kind) {
   const epoch = ROUTE_EPOCH;
-  const title = { liked: '我的点赞', collections: '我的收藏', following: '我的关注' }[kind] || '抖音列表';
+  const title = { liked: '我的点赞', collections: '我的收藏', following: '我的关注' }[kind] || 'B站列表';
   const page = $('#page');
   const cacheKey = 'idy-dy-' + kind;
   const cached = (() => { try { return JSON.parse(localStorage.getItem(cacheKey) || '{}'); } catch { return {}; } })();
-  const subHint = kind === 'following' ? '数据实时取自抖音（需登录）'
-    : `数据实时取自抖音（需登录） · 直接存进「${kind === 'liked' ? '我的点赞' : '我的收藏'}」目录，图集连同原声一起落盘`;
+  const subHint = kind === 'following' ? '数据实时取自B站（需登录）'
+    : `数据实时取自B站（需登录） · 直接存进「${kind === 'liked' ? '我的点赞' : '我的收藏'}」目录，图集连同原声一起落盘`;
   page.innerHTML = pageShell(title, subHint, '<span class="muted" id="dyListCount">加载中…</span>', true) +
     `<div class="pg" id="dyListBody"><div class="empty"><div class="big">…</div>正在拉取</div></div>`;
   const st = await window.idy.dyStatus().catch(() => ({ loggedIn: false }));
@@ -1204,7 +1204,7 @@ async function renderDyList(kind) {
       });
       return;
     }
-    $('#dyListBody').innerHTML = `<div class="empty"><div class="big">🔒</div>需要先登录抖音<div style="margin-top:12px"><button class="btn" id="dyListLogin">登录</button></div></div>`;
+    $('#dyListBody').innerHTML = `<div class="empty"><div class="big">🔒</div>需要先登录B站<div style="margin-top:12px"><button class="btn" id="dyListLogin">登录</button></div></div>`;
     $('#dyListLogin').onclick = async () => {
       const btn = $('#dyListLogin');
       btn.disabled = true; btn.textContent = '等待扫码…';
@@ -1232,7 +1232,7 @@ async function renderDyList(kind) {
           <span class="avatar" style="width:44px;height:44px"><img src="${esc(u.avatar)}" onerror="this.remove()">${esc((u.nickname || '?')[0])}</span>
           <div style="min-width:0;flex:1"><div style="font-weight:600">${esc(u.nickname)}</div>
           <div class="muted" style="font-size:11px">${fmtCount(u.followerCount)} 粉丝 · ${esc((u.signature || '').slice(0, 30) || '--')}</div></div>
-          <button class="btn sm ghost">抖音打开</button></div>`).join('');
+          <button class="btn sm ghost">B站打开</button></div>`).join('');
       if (reset) $('#dyListBody').innerHTML = `<div class="author-list" id="dyFollowList"></div>`;
       const box = $('#dyFollowList');
       if (!box) return;
@@ -1242,7 +1242,7 @@ async function renderDyList(kind) {
       }
       box.insertAdjacentHTML('beforeend', html);
       $$('.author-row-card[data-sec]', box).forEach((el) => {
-        el.onclick = () => window.idy.openExternal('https://www.douyin.com/user/' + el.dataset.sec);
+        el.onclick = () => window.idy.openExternal('https://space.bilibili.com/' + el.dataset.sec);
       });
       const more = $('#dyFollowMore');
       if (more) more.remove();
@@ -1342,10 +1342,10 @@ async function renderDyList(kind) {
 /* ---------- 附加功能：搜索用户/作品、关注/粉丝、采集评论、导出项目、Cookie 信息 ---------- */
 async function renderExtra() {
   const page = $('#page');
-  page.innerHTML = pageShell('附加功能', '搜索用户与作品 · 关注/粉丝列表 · 采集评论 · 导出项目列表 · 查看抖音账号与 Cookie', '', true) + `
+  page.innerHTML = pageShell('附加功能', '搜索用户与作品 · 关注/粉丝列表 · 采集评论 · 导出项目列表 · 查看B站账号与 Cookie', '', true) + `
   <div class="pg ex-grid">
     <div class="panel ex-card">
-      <div class="panel-hd"><b>搜索用户</b><span class="muted">按昵称/关键词搜索抖音用户，可一键加入采集列表</span></div>
+      <div class="panel-hd"><b>搜索用户</b><span class="muted">按昵称/关键词搜索B站用户，可一键加入采集列表</span></div>
       <div class="ex-row"><input id="exUserKw" class="ipt" placeholder="输入用户昵称 / 关键词"><button class="btn sm" id="exUserBtn">搜索用户</button></div>
       <div id="exUserRes" class="ex-res"><div class="muted">未搜索</div></div>
     </div>
@@ -1355,8 +1355,8 @@ async function renderExtra() {
       <div id="exWorkRes" class="ex-res"><div class="muted">未搜索</div></div>
     </div>
     <div class="panel ex-card">
-      <div class="panel-hd"><b>关注 / 粉丝列表</b><span class="muted">输入用户 SEC_UID 或主页链接后获取（通常需要先登录）</span></div>
-      <div class="ex-row"><input id="exRelTarget" class="ipt" placeholder="用户主页链接 / SEC_UID"><button class="btn sm" id="exFollowingBtn">获取关注列表</button><button class="btn sm ghost" id="exFansBtn">获取粉丝列表</button></div>
+      <div class="panel-hd"><b>关注 / 粉丝列表</b><span class="muted">输入用户 MID 或主页链接后获取（通常需要先登录）</span></div>
+      <div class="ex-row"><input id="exRelTarget" class="ipt" placeholder="用户主页链接 / MID"><button class="btn sm" id="exFollowingBtn">获取关注列表</button><button class="btn sm ghost" id="exFansBtn">获取粉丝列表</button></div>
       <div id="exRelRes" class="ex-res"><div class="muted">未获取</div></div>
     </div>
     <div class="panel ex-card">
@@ -1367,10 +1367,10 @@ async function renderExtra() {
     <div class="panel ex-card">
       <div class="panel-hd"><b>导出采集项目列表</b><span class="muted">把当前数据库采集列表导出为 Excel(CSV) / 文本 / JSON</span></div>
       <div class="ex-row"><button class="btn sm" id="exExpCsv">导出到 Excel 表格(CSV)</button><button class="btn sm ghost" id="exExpTxt">导出到文本文件(TXT)</button><button class="btn sm ghost" id="exExpJson">导出 JSON</button></div>
-      <div class="ex-res"><div class="muted">只导出未移除的作者（含名称 / 自定义名 / SEC_UID / 目录 / 作品数 / 屏蔽状态）</div></div>
+      <div class="ex-res"><div class="muted">只导出未移除的作者（含名称 / 自定义名 / MID / 目录 / 作品数 / 屏蔽状态）</div></div>
     </div>
     <div class="panel ex-card">
-      <div class="panel-hd"><b>抖音账号与 Cookie</b><span class="muted">查看当前登录态、用户信息与 Cookie 概况</span></div>
+      <div class="panel-hd"><b>B站账号与 Cookie</b><span class="muted">查看当前登录态、用户信息与 Cookie 概况</span></div>
       <div class="ex-row"><button class="btn sm" id="exSessRefresh">刷新</button><button class="btn sm ghost" id="exCookieCopy">复制 Cookie</button><button class="btn sm ghost" id="exGoLogin">去登录设置</button></div>
       <div id="exSessRes" class="ex-res"><div class="muted">加载中…</div></div>
     </div>
@@ -1412,7 +1412,7 @@ async function renderExtra() {
     const kw = $('#exUserKw').value.trim();
     if (!kw) return toast('先输入关键词');
     await busy($btn('exUserBtn'), async () => {
-      $('#exUserRes').innerHTML = '<div class="muted">搜索中…（需要打开抖音页面，可能要 10 秒左右）</div>';
+      $('#exUserRes').innerHTML = '<div class="muted">搜索中…（需要打开B站页面，可能要 10 秒左右）</div>';
       exUsers = (await window.idy.extraSearchUsers(kw).catch(() => [])) || [];
       paintExUsers();
     });
@@ -1426,7 +1426,7 @@ async function renderExtra() {
     if (!box) return;
     if (!exWorks.length) { box.innerHTML = '<div class="muted">没有搜到作品</div>'; return; }
     box.innerHTML = exWorks.map((w, i) => {
-      const url = 'https://www.douyin.com/' + (w.imageCount ? 'note/' : 'video/') + w.awemeId;
+      const url = 'https://www.bilibili.com/' + 'video/' + w.awemeId;
       return `<div class="ex-item"><div class="ex-main"><div class="ex-t">${esc(w.desc || `（作品 ${w.awemeId}）`)}</div>
         <div class="ex-s">${esc(w.author || '')} · ♥ ${fmtCount(w.likes || 0)} · ID ${esc(w.awemeId || '')}</div></div>
         <button class="btn sm ghost" data-excopy="${i}">复制链接</button>
@@ -1435,16 +1435,16 @@ async function renderExtra() {
     }).join('');
     $$('#exWorkRes [data-excopy]').forEach((b) => b.onclick = () => {
       const w = exWorks[Number(b.dataset.excopy)];
-      if (w) copyText('https://www.douyin.com/' + (w.imageCount ? 'note/' : 'video/') + w.awemeId, '已复制作品链接');
+      if (w) copyText('https://www.bilibili.com/' + 'video/' + w.awemeId, '已复制作品链接');
     });
     $$('#exWorkRes [data-exopen]').forEach((b) => b.onclick = () => {
       const w = exWorks[Number(b.dataset.exopen)];
-      if (w) window.idy.openExternal('https://www.douyin.com/' + (w.imageCount ? 'note/' : 'video/') + w.awemeId);
+      if (w) window.idy.openExternal('https://www.bilibili.com/' + 'video/' + w.awemeId);
     });
     $$('#exWorkRes [data-exdl]').forEach((b) => b.onclick = () => busy(b, async () => {
       const w = exWorks[Number(b.dataset.exdl)];
       if (!w) return;
-      const url = 'https://www.douyin.com/' + (w.imageCount ? 'note/' : 'video/') + w.awemeId;
+      const url = 'https://www.bilibili.com/' + 'video/' + w.awemeId;
       const r = await window.idy.dyCollect({ links: [url] }).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast('采集失败：' + ((r && r.error) || ''));
       toast(`采集完成：下载 ${r.downloaded} · 跳过 ${r.skipped} · 失败 ${r.failed}`);
@@ -1497,7 +1497,7 @@ async function renderExtra() {
   };
   const startRel = (kind) => busy(kind === 'fans' ? $btn('exFansBtn') : $btn('exFollowingBtn'), async () => {
     const target = $('#exRelTarget').value.trim();
-    if (!target) return toast('先输入用户主页链接或 SEC_UID');
+    if (!target) return toast('先输入用户主页链接或 MID');
     exRel = { kind, secUid: '', target, next: 0, items: [], total: 0, hasMore: false };
     await loadRel(false);
   });
@@ -1523,7 +1523,7 @@ async function renderExtra() {
   $btn('exCmtExport').onclick = async () => {
     if (!exCmt.items.length) return toast('先采集评论');
     const text = exCmt.items.map((c, i) => `${i + 1}. [${c.likes || 0}赞] ${c.user || '匿名'}：${c.text || ''}`).join('\r\n');
-    const r = await window.idy.extraSaveText({ name: `IDY-评论-${exCmt.awemeId}.txt`, title: '导出评论', text }).catch((e) => ({ ok: false, error: e.message }));
+    const r = await window.idy.extraSaveText({ name: `BIDY-评论-${exCmt.awemeId}.txt`, title: '导出评论', text }).catch((e) => ({ ok: false, error: e.message }));
     if (r && r.ok) toast(`已导出 ${exCmt.items.length} 条评论 → ${r.path}`);
     else if (r && !r.canceled) toast('导出失败：' + ((r && r.error) || ''));
   };
@@ -1538,7 +1538,7 @@ async function renderExtra() {
   $btn('exExpTxt').onclick = () => doExport('txt');
   $btn('exExpJson').onclick = () => doExport('json');
 
-  // —— 抖音账号与 Cookie ——
+  // —— B站账号与 Cookie ——
   let exSession = null;
   const loadSession = async () => {
     if (!$('#exSessRes')) return;
@@ -1549,11 +1549,11 @@ async function renderExtra() {
     const self = r.self;
     const info = self
       ? `<div class="ex-kv"><span>昵称</span><b>${esc(self.nickname || '')}</b></div>
-         <div class="ex-kv"><span>抖音号</span><b>${esc(self.douyinId || '—')}</b></div>
+         <div class="ex-kv"><span>B站号</span><b>${esc(self.douyinId || '—')}</b></div>
          <div class="ex-kv"><span>UID</span><b>${esc(self.uid || '—')}</b></div>
-         <div class="ex-kv"><span>SEC_UID</span><b class="ex-break">${esc(self.secUid || '—')}</b></div>
+         <div class="ex-kv"><span>MID</span><b class="ex-break">${esc(self.secUid || '—')}</b></div>
          <div class="ex-kv"><span>粉丝 / 关注 / 作品</span><b>${fmtCount(self.followerCount || 0)} / ${fmtCount(self.followingCount || 0)} / ${fmtCount(self.workCount || 0)}</b></div>`
-      : '<div class="muted" style="padding:4px 0">未拿到用户资料（可能未登录，或登录态已过期，请重新登录抖音）</div>';
+      : '<div class="muted" style="padding:4px 0">未拿到用户资料（可能未登录，或登录态已过期，请重新登录B站）</div>';
     const ck = (r.cookies || []).slice(0, 60).map((c) => `<div class="ex-kv"><span>${esc(c.name)}</span><b>${c.expires ? fmtTs(c.expires) : '会话结束'}${c.httpOnly ? ' · HttpOnly' : ''}</b></div>`).join('');
     $('#exSessRes').innerHTML = `<div class="ex-kv"><span>登录状态</span><b>${r.loggedIn ? '<span class="pill ok">已登录</span>' : '<span class="pill bad">未登录</span>'}</b></div>
       ${info}
@@ -1581,12 +1581,12 @@ async function renderProjects() {
         <span>请在下方文本框输入支持的链接再点击“新增项目”按钮：</span>
         <span class="pj-cats"><b>主链接添加项目：</b>
           <label><input id="pjCatAuthor" type="checkbox" checked> 作者作品</label>
-          <label class="off" title="IDY 当前版本不含直播录制模块"><input id="pjCatLive" type="checkbox" disabled> 直播录制</label>
+          <label class="off" title="BIDY 当前版本不含直播录制模块"><input id="pjCatLive" type="checkbox" disabled> 直播录制</label>
           <label><input id="pjCatLike" type="checkbox"> 喜欢作品</label>
           <label><input id="pjCatFav" type="checkbox"> 收藏作品</label>
         </span>
       </div>
-      <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：作者主页链接 / v.douyin 短链 / SEC_UID，可用 链接|自定义名称&#10;勾选「喜欢作品 / 收藏作品」时无需链接，会创建对应虚拟分组项目"></textarea>
+      <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：作者主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称&#10;勾选「喜欢作品 / 收藏作品」时无需链接，会创建对应虚拟分组项目"></textarea>
       <div class="pj-actions">
         <button class="btn sm" id="pjAddBtn">新增项目</button>
         <button class="btn sm ghost" id="pjBackBtn">返回主界面</button>
@@ -1639,7 +1639,7 @@ async function renderProjects() {
     if (a.hidden) return ['deleted', '已删除'];
     if (a.group) return ['group', '虚拟分组'];
     if (a.blocked) return ['blocked', '已屏蔽'];
-    if (!a.secUid) return ['nosec', '缺 SEC_UID'];
+    if (!a.secUid) return ['nosec', '缺 MID'];
     if (a.status === 'running') return ['running', `采集中 第 ${a.page || 1} 页`];
     if (a.status === 'wait') return ['wait', '等待采集'];
     if (a.status === 'done') return ['done', a.fresh ? `采集完成 新采 ${a.fresh}` : '采集完成'];
@@ -1690,7 +1690,7 @@ async function renderProjects() {
         <td data-cell="seq" title="双击更新原始名称">${i + 1}</td>
         <td data-cell="cat" title="双击显示项目信息">${catOf(a)}</td>
         <td data-cell="alias" title="双击修改自定义名称">${esc(a.alias || a.name)}</td>
-        <td data-cell="orig" title="双击跳转抖音主页">${esc(origName(a))}</td>
+        <td data-cell="orig" title="双击跳转B站主页">${esc(origName(a))}</td>
         <td data-cell="dir" class="pj-path" title="${esc(dir)}&#10;双击修改保存位置">${esc(dir)}</td>
         <td data-cell="status" class="pj-st pj-st-${sk}" title="双击切换工作状态">${esc(st)}</td>
       </tr>`;
@@ -1762,8 +1762,8 @@ async function renderProjects() {
       toast('已保存自定义名称');
       await refreshProjects();
     } else if (cell === 'orig') {
-      if (!a.secUid) return toast('该项目没有 SEC_UID，无法打开抖音主页');
-      window.idy.openExternal('https://www.douyin.com/user/' + a.secUid);
+      if (!a.secUid) return toast('该项目没有 MID，无法打开B站主页');
+      window.idy.openExternal('https://space.bilibili.com/' + a.secUid);
     } else if (cell === 'dir') {
       if (a.group) return toast('虚拟分组项目不能修改保存位置');
       if (a.hidden) return toast('已删除项目不能修改保存位置');
@@ -1799,7 +1799,7 @@ async function renderProjects() {
     if ($('#pjCatFav').checked) cats.push('fav');
     if (!cats.length) return toast('至少勾选一个项目类别（作者作品 / 喜欢作品 / 收藏作品）');
     const text = $('#pjLinks').value.trim();
-    if (cats.length === 1 && cats[0] === 'author' && !text) return toast('请粘贴作者主页链接 / 分享链接 / SEC_UID');
+    if (cats.length === 1 && cats[0] === 'author' && !text) return toast('请粘贴作者主页链接 / 分享链接 / MID');
     const btn = $('#pjAddBtn');
     const old = btn.textContent; btn.disabled = true; btn.textContent = '新增中…';
     const r = await window.idy.projectsAdd({ text, cats }).catch((e) => ({ ok: false, error: e.message }));
@@ -1834,7 +1834,7 @@ async function renderProjects() {
       const r = await window.idy.projectsFindDuplicates().catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast('查重失败：' + ((r && r.error) || ''));
       pjDupIds = new Set(); const box = $('#pjDupBox');
-      if (!r.groups.length) { box.classList.add('hidden'); box.innerHTML = ''; paint(); return toast('没有发现名称 / 位置 / SEC_UID 重复的项目'); }
+      if (!r.groups.length) { box.classList.add('hidden'); box.innerHTML = ''; paint(); return toast('没有发现名称 / 位置 / MID 重复的项目'); }
       for (const g of r.groups) for (const it of g.items) pjDupIds.add(it.id);
       box.innerHTML = `<div class="pj-dup-hd">发现 ${r.groups.length} 组重复</div>` + r.groups.map((g) => `<div class="pj-dup-line"><span class="pill bad">${esc(g.type)}</span><b>${esc(g.key)}</b><span class="muted">${g.items.map((x) => `${esc(x.name)}（${esc(x.dir)}）`).join('　|　')}</span></div>`).join('');
       box.classList.remove('hidden');
@@ -1878,7 +1878,7 @@ async function renderProjects() {
       await refreshProjects();
     } else if (op === 'purge') {
       if (collectRunningGuard()) return;
-      if (!confirm(`彻底删除选中的 ${ids.length} 个采集项目？\n\n· 只从采集列表和项目管理列表移除，不再自动/批量采集\n· 不删除磁盘文件、作品索引和作者资料\n· 作品仍可在首页、搜索、作者页、收藏和历史正常查看，关注页也保留该作者\n· 列表中不再显示；如需恢复采集，请重新添加作者链接/SEC_UID`)) return;
+      if (!confirm(`彻底删除选中的 ${ids.length} 个采集项目？\n\n· 只从采集列表和项目管理列表移除，不再自动/批量采集\n· 不删除磁盘文件、作品索引和作者资料\n· 作品仍可在首页、搜索、作者页、收藏和历史正常查看，关注页也保留该作者\n· 列表中不再显示；如需恢复采集，请重新添加作者链接/MID`)) return;
       const r = await window.idy.projectsPurge(ids, false).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast('彻底删除项目失败：' + ((r && r.error) || ''));
       toast(`已从采集列表彻底移除 ${r.removed} 个项目，作品和关注页均保留${r.failed ? `，失败 ${r.failed}：${r.errors[0] || ''}` : ''}`);

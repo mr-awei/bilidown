@@ -217,7 +217,7 @@ async function selAction(act) {
     const csv = rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
-    a.download = `IDY_选中_${ids.length}条.csv`;
+    a.download = `BIDY_选中_${ids.length}条.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     toast('已导出 CSV');
@@ -240,7 +240,7 @@ document.addEventListener('contextmenu', async (e) => {
   const a = authorId ? await window.idy.author(authorId).catch(() => null) : null;
   if (seq !== cardCtxSeq || !card.isConnected) return;
   const pinHint = w.userPin ? '点一次取消' : `${(a && a.userPinCount) || 0}/10`;
-  const dyUrl = w.dyId ? 'https://www.douyin.com/' + (w.kind === 'album' ? 'note/' : 'video/') + w.dyId : '';
+  const dyUrl = w.dyId ? 'https://www.bilibili.com/' + 'video/' + w.dyId : '';
   showCtx(e.clientX, e.clientY, [
     { label: '打开文件所在位置', run: () => window.idy.reveal(w.absPath) },
     { label: '播放这一条', run: () => openWork(id) },
@@ -248,8 +248,8 @@ document.addEventListener('contextmenu', async (e) => {
     { label: '复制完整路径', run: () => copyText(w.absPath || '', '已复制路径') },
     { label: '复制作品文案', run: () => copyText(w.desc || w.title || '', '已复制文案') },
     ...(dyUrl ? [
-      { label: '复制抖音链接', run: () => copyText(dyUrl, '已复制链接') },
-      { label: w.kind === 'album' ? '在浏览器打开抖音原图集' : '在浏览器打开抖音原片', run: () => window.idy.openExternal(dyUrl) },
+      { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
+      { label: w.kind === 'album' ? '在浏览器打开B站原图集' : '在浏览器打开B站原片', run: () => window.idy.openExternal(dyUrl) },
     ] : []),
     { sep: true },
     { label: '加入合集 / 标签', run: () => openCollectionPicker(id) },
@@ -328,7 +328,7 @@ $('#player').addEventListener('contextmenu', (e) => {
   if (!playerWork) return;
   e.preventDefault();
   const w = playerWork;
-  const dyUrl = w.dyId ? 'https://www.douyin.com/' + (w.kind === 'album' ? 'note/' : 'video/') + w.dyId : '';
+  const dyUrl = w.dyId ? 'https://www.bilibili.com/' + 'video/' + w.dyId : '';
   showCtx(e.clientX, e.clientY, [
     ...(w.remote ? [] : [
       { label: '打开文件所在位置', run: () => window.idy.reveal(w.absPath) },
@@ -337,12 +337,12 @@ $('#player').addEventListener('contextmenu', (e) => {
     ]),
     { label: '复制作品文案', run: () => copyText(w.desc || w.title || '', '已复制文案') },
     ...(dyUrl ? [
-      { label: '复制抖音链接', run: () => copyText(dyUrl, '已复制链接') },
-      { label: w.kind === 'album' ? '用浏览器打开抖音原图集' : '用浏览器打开抖音原视频', run: () => window.idy.openExternal(dyUrl) },
+      { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
+      { label: w.kind === 'album' ? '用浏览器打开B站原图集' : '用浏览器打开B站原视频', run: () => window.idy.openExternal(dyUrl) },
     ] : []),
     { sep: true },
     {
-      label: '重新抓取抖音数据', run: async () => {
+      label: '重新抓取B站数据', run: async () => {
         toast('抓取中…');
         const res = await window.idy.dyRefreshWork(w.id).catch(() => null);
         if (res && res.ok && res.work) {
@@ -353,7 +353,7 @@ $('#player').addEventListener('contextmenu', (e) => {
           $('#likeCount').textContent = r.likes ? fmtCount(r.likes) : $('#likeCount').textContent;
           toast('已更新：' + fmtCount(r.likes || 0) + ' 赞');
         } else {
-          toast('刷新失败：' + ((res && res.reason) || '该作品无抖音数据（私密或已删）'));
+          toast('刷新失败：' + ((res && res.reason) || '该作品无B站数据（私密或已删）'));
         }
       }
     },
@@ -364,7 +364,7 @@ $('#player').addEventListener('contextmenu', (e) => {
 });
 
 $('#backBtn').onclick = closePlayer;
-/* 滚轮切换：上下滑动看下一条，和抖音一致 */
+/* 滚轮切换：上下滑动看下一条，和B站一致 */
 let wheelAcc = 0, wheelAt = 0, wheelLock = 0;
 $('#player').addEventListener('wheel', (e) => {
   if (!playerWork) return;

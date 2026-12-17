@@ -1,6 +1,6 @@
 'use strict';
 
-// 扫描进度条、抖音事件、拖入导入、启动引导
+// 扫描进度条、B站事件、拖入导入、启动引导
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
 function hideScanBar() {
   const bar = $('#scanBar');
@@ -48,7 +48,7 @@ function showCollectDone(s) {
   $('#collectDoneTitle').textContent = s.riskAbort ? '已触发风控保护并停止' : (s.stopped ? '采集已停止' : (s.error ? '采集异常结束' : '采集完成'));
   const parts = [];
   if (s.riskAbort) {
-    parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b);font-weight:600">连续多位作者被抖音限流或要求验证，已自动熔断，避免继续消耗当前登录态。</div>`);
+    parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b);font-weight:600">连续多位作者被B站限流或要求验证，已自动熔断，避免继续消耗当前登录态。</div>`);
     if (s.riskReason) parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b)">${esc(s.riskReason)}</div>`);
     parts.push(`<div class="muted" style="margin-bottom:8px">建议等待 10～30 分钟、降低并发/增大请求间隔，或重新登录后再用「续采未完成」；不要立刻反复全量重试。</div>`);
   }
@@ -100,19 +100,19 @@ window.idy.onDyProgress((p) => {
     const st = $('#dyStop');
     if (st) st.classList.remove('hidden');
   }
-  if (p.phase === 'done') toast(`抖音同步完成：${p.authors} 位作者资料 / ${p.works} 条作品数据`);
-  if (p.phase === 'error') toast('抖音同步失败：' + p.message);
+  if (p.phase === 'done') toast(`B站同步完成：${p.authors} 位作者资料 / ${p.works} 条作品数据`);
+  if (p.phase === 'error') toast('B站同步失败：' + p.message);
   if (p.phase === 'done' || p.phase === 'error') {
     const sb = $('#dySyncAll');
     if (sb) { sb.disabled = false; sb.textContent = '采集/更新'; }
     const st = $('#dyStop');
     if (st) st.classList.add('hidden');
     const lc = $('.login-card .lc-d');
-    if (lc) lc.textContent = '点赞/收藏/关注已可直接打开，数据实时取自抖音';
+    if (lc) lc.textContent = '点赞/收藏/关注已可直接打开，数据实时取自B站';
   }
 });
 
-// 封面懒加载时顺带拿回的抖音互动数，直接补到卡片和播放器上
+// 封面懒加载时顺带拿回的B站互动数，直接补到卡片和播放器上
 window.idy.onWorkDy((p) => {
   if (!p) return;
   $$('.card').forEach((c) => { if (c.dataset.dy === p.awemeId) applyDy(c, p); });

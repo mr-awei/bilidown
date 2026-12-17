@@ -301,7 +301,7 @@ class ComponentManager extends EventEmitter {
   }
 
   downloadUrls(comp) {
-    const envKey = `IDY_${String(comp.id).toUpperCase()}_URLS`;
+    const envKey = `BIDY_${String(comp.id).toUpperCase()}_URLS`;
     const extra = String(process.env[envKey] || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
     return [...extra, ...(comp.archive?.urls || [])];
   }

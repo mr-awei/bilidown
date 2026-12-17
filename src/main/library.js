@@ -20,7 +20,7 @@ function electronNet() { try { return require('electron').net; } catch { return 
 let ffmpegBin = '';
 function ffmpegBinPath() {
   if (ffmpegBin) return ffmpegBin;
-  const cands = [process.env.IDY_FFMPEG, 'D:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffmpeg.exe'];
+  const cands = [process.env.BIDY_FFMPEG, 'D:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffmpeg.exe'];
   for (const c of cands) {
     if (c && fs.existsSync(c)) { ffmpegBin = c; return ffmpegBin; }
   }
@@ -31,7 +31,7 @@ function ffmpegBinPath() {
 const VIDEO_EXT = new Set(['.mp4', '.mkv', '.mov', '.avi', '.webm', '.flv', '.ts', '.m2ts', '.m4v']);
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic']);
 // 默认值只作为兜底，真实根目录来自 data/config.json
-const DEFAULT_SOURCE_ROOT = process.env.IDY_SOURCE_ROOT || 'F:\\抖音工具x64\\作品\\作者作品';
+const DEFAULT_SOURCE_ROOT = process.env.BILI_SOURCE_ROOT || 'F:\\Bilibili工具x64\\作品\\作者作品';
 const SOURCE_ROOT = DEFAULT_SOURCE_ROOT;
 function isInside(root, file) {
   const r = path.resolve(root).toLowerCase();
@@ -502,10 +502,10 @@ class Library {
         }
         authors.push({
           id: authorId, name: authorName, dir_rel: relPrefix + authorName, avatar_path: avatar,
-          uid: info['作者UID'] || '', douyin_id: info['作者抖音号'] || '', signature: info['签名'] || '',
+          uid: info['作者UID'] || '', douyin_id: info['作者B站号'] || info['作者抖音号'] || '', signature: info['签名'] || '',
           work_count: 0, like_count: Number(info['获赞数'] || 0),
           follower_count: Number(info['粉丝数'] || 0), following_count: Number(info['关注数'] || 0),
-          sec_uid: info['作者SEC_UID'] || '', avatar_url: info['头像地址'] || '',
+          sec_uid: info['作者MID'] || info['作者SEC_UID'] || '', avatar_url: info['头像地址'] || '',
           dy_work_count: Number(info['作品数'] || 0), last_aweme_id: info['最后作品ID'] || '',
           last_at: authorLastAt
         });
@@ -768,9 +768,10 @@ class Library {
     const signature = String(a.dy_signature || a.signature || '').trim();
     return [
       `作者昵称：${oneLine(a.dy_nickname || a.name)}`,
+      `作者MID：${oneLine(a.sec_uid)}`,
       `作者SEC_UID：${oneLine(a.sec_uid)}`,
       `作者UID：${oneLine(a.uid)}`,
-      `作者抖音号：${oneLine(a.douyin_id)}`,
+      `作者B站号：${oneLine(a.douyin_id)}`,
       `作品数：${num(a.dy_work_count, a.local_work_count)}`,
       `获赞数：${num(a.dy_like_count, a.like_count)}`,
       `粉丝数：${num(a.dy_follower_count, a.follower_count)}`,
@@ -1111,7 +1112,21 @@ class Library {
     }
   }
 
-  // ---------- 抖音作品下载到素材根 ----------
+  // DASH 音视频合并：视频流 + 音频流 → 单个 mp4；copy 流映射，失败返回 false 由上层退化处理
+  _mergeDash(vFile, aFile, outFile, audioMissing = false) {
+    return new Promise((resolve) => {
+      const args = ['-y', '-v', 'error', '-i', vFile];
+      if (aFile && !audioMissing) args.push('-i', aFile);
+      args.push('-c', 'copy', '-map', '0:v:0');
+      if (aFile && !audioMissing) args.push('-map', '1:a:0');
+      args.push(outFile);
+      execFile(ffmpegBinPath(), args, { timeout: 120000, windowsHide: true }, (err) => {
+        resolve(!err && fs.existsSync(outFile) && fs.statSync(outFile).size > 0);
+      });
+    });
+  }
+
+  // ---------- B 站稿件下载到素材根 ----------
   static safeName(s) {
     return String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   }
@@ -1139,24 +1154,26 @@ class Library {
     return s.slice(0, 110) || awemeId;
   }
 
-  // 下载一条抖音作品到 素材根/【分组/】作者/[年份/季度/]…
+  // 下载一条 B 站稿件到 素材根/【分组/】作者/[年份/季度/]…
   //   group = '我的点赞' | '我的收藏' | ''（不分组，直接落作者目录）
   //   opts.dirRel：完整相对目录（如 作者/2026年/第4季度），采集设置勾了分年/分季时传入
-  // 视频：作者/ID_标题.mp4；图文：作者/ID_标题/0001.jpg + 原声.mp3 + 文案.md
+  // 视频：作者/ID_标题.mp4（DASH 音视频 ffmpeg 合并）；图集：作者/ID_标题/0001.jpg + 文案.md
   // 目录与 ID 规则必须和 scan() 完全一致，否则下次扫描会多出一条重复作品
   async downloadAweme(item, onProgress = () => { }, opts = {}) {
     const { pipeline } = require('node:stream/promises');
     if (!this.sourceRoot) throw new Error('尚未设置素材根目录');
-    const awemeId = String(item.awemeId || item.dyId || '').replace(/\D/g, '');
+    // B 站作品标识：bvid 为主键，aid 为纯数字；保留原样，不再剔除非数字字符
+    const awemeId = String(item.awemeId || item.bvid || item.dyId || '').trim();
+    const aid = String(item.aid || '').trim();
     if (!awemeId) throw new Error('缺少作品 ID');
-    // 采集防串作者：作者采集必须拿到接口返回的作品 SEC，且与目标 SEC 完全一致。
-    // 缺 SEC 也拒绝落盘（fail closed），避免接口结构异常或风控降级时把陌生作品写进作者目录。
+    // 采集防串作者：作者采集必须拿到接口返回的稿件 MID，且与目标 MID 完全一致。
+    // 缺 MID 也拒绝落盘（fail closed），避免接口结构异常或风控降级时把陌生作品写进作者目录。
     const expectSec = String(opts.expectedSecUid || '').trim();
     const itemSec = String(item.secUid || '').trim();
     if (opts.requireAuthorMatch) {
-      if (!expectSec) throw new Error('缺少目标作者 SEC_UID，已拒绝下载');
-      if (!itemSec) throw new Error('接口作品未返回作者 SEC_UID，已拒绝下载');
-      if (itemSec !== expectSec) throw new Error('作品作者与目标 SEC_UID 不一致，已拒绝下载');
+      if (!expectSec) throw new Error('缺少目标作者 MID，已拒绝下载');
+      if (!itemSec) throw new Error('接口稿件未返回作者 MID，已拒绝下载');
+      if (itemSec !== expectSec) throw new Error('稿件作者与目标 MID 不一致，已拒绝下载');
     } else if (expectSec && itemSec && itemSec !== expectSec) {
       throw new Error('作者身份不一致，已拒绝下载');
     }
@@ -1165,10 +1182,10 @@ class Library {
     const dirRel = String(opts.dirRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     const subParts = dirRel ? dirRel.split('/').slice(1) : [];
     const relSub = subParts.length ? path.join(...subParts) : '';
-    // 不再按作者再分一层：我的点赞 / 我的收藏 本身就是作者目录，作品直接铺在里面
+    // 不再按作者再分一层：我的点赞 / 我的收藏 本身就是作者目录，稿件直接铺在里面
     // opts.authorDir：库里已有的作者目录，采集时沿用它，避免同一个作者出现两个文件夹
     const authorName = dirRel ? dirRel.split('/')[0] : (group
-      || (opts.authorDir ? String(opts.authorDir) : (Library.safeName(item.nickname || item.authorName || '抖音下载') || '抖音下载')));
+      || (opts.authorDir ? String(opts.authorDir) : (Library.safeName(item.nickname || item.authorName || 'B站下载') || 'B站下载')));
     const authorDir = path.join(this.sourceRoot, authorName);
     const outDir = relSub ? path.join(authorDir, relSub) : authorDir;
     if (!isInside(this.sourceRoot, authorDir) || !isInside(this.sourceRoot, outDir)) throw new Error('作者目录不合法');
@@ -1185,7 +1202,7 @@ class Library {
     const net = electronNet();
     if (!net || !net.fetch) throw new Error('当前环境不支持下载');
     const get = async (url, dest) => {
-      const res = await net.fetch(url, { headers: { 'User-Agent': UA, Referer: 'https://www.douyin.com/' }, signal: AbortSignal.timeout(180000) });
+      const res = await net.fetch(url, { headers: { 'User-Agent': UA, Referer: 'https://www.bilibili.com/' }, signal: AbortSignal.timeout(180000) });
       if (!res.ok || !res.body) return 0;
       await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
       try { return fs.statSync(dest).size; } catch { return 0; }
@@ -1211,10 +1228,10 @@ class Library {
       '# ' + (Library.safeName(rawDesc) || '未命名作品'),
       '',
       `- 作者：${item.nickname || item.authorName || authorName}`,
-      `- 作品 ID：${awemeId}`,
+      `- 作品 ID：${awemeId}${aid ? '（av' + aid + '）' : ''}`,
       item.createTime ? `- 发布时间：${new Date(item.createTime).toLocaleString()}` : '',
-      `- 抖音链接：https://www.douyin.com/${Array.isArray(item.imageUrls) && item.imageUrls.length ? 'note' : 'video'}/${awemeId}`,
-      `- 点赞 ${item.likes || 0} · 评论 ${item.comments || 0} · 收藏 ${item.collects || 0} · 分享 ${item.shares || 0}`,
+      `- B 站链接：https://www.bilibili.com/video/${awemeId}`,
+      `- 播放 ${item.plays || 0} · 弹幕 ${item.danmaku || 0} · 点赞 ${item.likes || 0} · 评论 ${item.comments || 0} · 收藏 ${item.collects || 0} · 分享 ${item.shares || 0}`,
       '',
       '---',
       '',
@@ -1265,20 +1282,51 @@ class Library {
       return { ok: true, kind: 'album', workId, file: dir, images: images.length, music: !!musicSize, md: needMd };
     }
 
-    const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
-    if (!urls.length) throw new Error('没有可用的视频地址（可能需要登录或接口已变更）');
     const fileName = base + '.mp4';
     const file = path.join(outDir, fileName);
     onProgress({ phase: 'download', percent: 0 });
-    let size = 0, usedUrl = urls[0];
-    for (const u of urls.slice(0, 8)) {
-      try {
-        const n = await get(u, file);
-        if (n) { size = n; usedUrl = u; break; }
-      } catch { }
+    const bili = require('./bilibili').default;
+    let size = 0, usedUrl = '';
+    // 直链兜底（极少数已带 videoUrl 的条目）
+    const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
+    if (urls.length) {
+      for (const u of urls.slice(0, 8)) {
+        try {
+          const n = await get(u, file);
+          if (n) { size = n; usedUrl = u; break; }
+        } catch { }
+      }
+    } else {
+      // DASH：视频流 + 音频流分别下载，ffmpeg 合并为 mp4
+      let cid = Number(item.cid || 0);
+      let detail = null;
+      if (!cid) {
+        detail = await bili.detail(awemeId).catch(() => null);
+        if (detail) { cid = Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
+      }
+      const dash = await bili.playUrl(awemeId, cid).catch(() => null);
+      const v = dash && dash.videos && dash.videos[0];
+      const a = dash && dash.audios && dash.audios[0];
+      if (!v || !v.url) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
+      const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, ''));
+      await fsp.mkdir(tmpDir, { recursive: true });
+      const vFile = path.join(tmpDir, 'v.m4s');
+      const aFile = a ? path.join(tmpDir, 'a.m4s') : '';
+      const vSize = await get(v.url, vFile);
+      if (!vSize) throw new Error('视频流下载失败或为空');
+      let aSize = 0;
+      if (aFile) { aSize = await get(a.url, aFile); }
+      usedUrl = v.url;
+      const merged = await this._mergeDash(vFile, aFile, file, !!aFile && !aSize);
+      if (!merged) {
+        // ffmpeg 合并失败：退化为直接保留视频流（无声），别让整条稿件丢失
+        await fsp.copyFile(vFile, file).catch(() => { });
+      }
+      try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { }
+      size = fs.existsSync(file) ? fs.statSync(file).size : 0;
+      if (!size) throw new Error('下载失败或文件为空');
     }
     if (!size) throw new Error('下载失败或文件为空');
-    const url = usedUrl;
     await fixTime(file);
     if (needMd) await fsp.writeFile(path.join(outDir, base + '.md'), mdText, 'utf8').catch(() => { });
     // 可选：原声 mp3 放视频旁边（.mp3 不会被扫描当成作品）
@@ -1355,7 +1403,7 @@ class Library {
         : `<img src="${src}" loading="lazy" alt="">`;
       return `<figure><div class="m">${media}</div><figcaption><b>${escapeHtml(w.title || w.author_name)}</b>
         <span>${escapeHtml(w.author_name)} · ${new Date(w.dy_create_time || w.created_at).toLocaleDateString()}</span>
-        ${w.douyin_id ? `<a href="https://www.douyin.com/video/${w.douyin_id}" target="_blank">原视频</a>` : ''}
+        ${w.douyin_id ? `<a href="https://www.bilibili.com/video/${w.douyin_id}" target="_blank">原视频</a>` : ''}
         ${w.dy_desc ? `<p>${escapeHtml(w.dy_desc)}</p>` : ''}</figcaption></figure>`;
     }).join('');
     return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
@@ -1381,7 +1429,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       if (w.kind === 'video') {
         const dest = path.join(destDir, String(n).padStart(3, '0') + path.extname(w.abs_path || '.mp4'));
         try { await fsp.copyFile(w.abs_path, dest); } catch { continue; }
-        lines.push(`${String(n).padStart(3, '0')}\t${w.title || ''}\t${w.author_name}\t${w.douyin_id ? 'https://www.douyin.com/video/' + w.douyin_id : ''}`);
+        lines.push(`${String(n).padStart(3, '0')}\t${w.title || ''}\t${w.author_name}\t${w.douyin_id ? 'https://www.bilibili.com/video/' + w.douyin_id : ''}`);
       } else {
         const imgs = this.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? ORDER BY idx').all(w.id);
         for (const im of imgs) {
@@ -1737,7 +1785,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   // 单条作品详情补数据（封面/文案/互动数/SEC_UID），结果落库
   async fetchDetail(awemeId) {
     try {
-      const dy = require('./douyin').default;
+      const dy = require('./bilibili').default;
       const d = await dy.detail(awemeId);
       if (!d) return null;
       this.db.prepare(`UPDATE work SET dy_desc=CASE WHEN length(?)>0 THEN ? ELSE dy_desc END,
@@ -1760,7 +1808,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (!net) return false;
     try {
       const res = await net.fetch(url, {
-        headers: { 'User-Agent': UA, Referer: 'https://www.douyin.com/' },
+        headers: { 'User-Agent': UA, Referer: 'https://www.bilibili.com/' },
         signal: AbortSignal.timeout(20000)
       });
       if (!res.ok) return false;
@@ -1797,7 +1845,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     }
     if (!row.douyin_id) { row.douyin_id = this.dyIdOf(row); if (row.douyin_id) this.db.prepare('UPDATE work SET douyin_id=? WHERE id=?').run(row.douyin_id, row.id); }
     if (!row.douyin_id) return null;
-    const res = await require('./douyin').default.noteMusic(row.douyin_id).catch(() => null);
+    const res = await require('./bilibili').default.noteMusic(row.douyin_id).catch(() => null);
     if (!res || !res.mu) {
       this.markMusic(row.id, res && res.gone ? 'gone' : res && res.nopay ? 'nopay' : 'fail');
       return null;
@@ -1831,7 +1879,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   // 图文背景音乐：aweme/detail 被签名校验拦了，改走图文页 HTML 里的 SSR 音乐路径，
   // 单条约 0.8s，先把已有音乐状态为空的图集补齐
   async collectAlbumMusic(onProgress, shouldStop = () => false) {
-    const dy = require('./douyin').default;
+    const dy = require('./bilibili').default;
     const rows = this.db.prepare(`SELECT id, abs_path, douyin_id FROM work
       WHERE kind='album' AND (music_state IS NULL OR music_state='fail')`).all();
     const total = rows.length;
@@ -1879,7 +1927,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     }
     let url = row.avatar_url;
     if (!url && row.sec_uid) {
-      const p = await require('./douyin').default.profile(row.sec_uid).catch(() => null);
+      const p = await require('./bilibili').default.profile(row.sec_uid).catch(() => null);
       if (p) {
         url = p.avatar || '';
         if (url) this.db.prepare('UPDATE author SET avatar_url=? WHERE id=?').run(url, authorId);
@@ -2006,10 +2054,12 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return out;
   }
 
-  // 批量补 SEC_UID：粘一堆主页链接，按抖音昵称自动对号入座
+  // 批量补 MID：粘一堆主页链接，按昵称自动对号入座
   async setSecBulk(dy, raw) {
-    const secs = [...new Set((String(raw || '').match(/MS4w[A-Za-z0-9_-]{20,}/g) || []))];
-    if (!secs.length) return { ok: false, error: '没识别到 SEC_UID 链接' };
+    const txt = String(raw || '');
+    const linkMids = [...txt.matchAll(/space\.bilibili\.com\/(\d{5,12})/gi)].map((m) => m[1]);
+    const secs = [...new Set(linkMids.concat((txt.match(/\b\d{5,12}\b/g) || [])))];
+    if (!secs.length) return { ok: false, error: '没识别到 UP 主 MID 链接' };
     const all = this.db.prepare("SELECT id,name,alias,dy_nickname,sec_uid,uid,douyin_id FROM author").all();
     const matched = [], unmatched = [];
     for (const sec of secs) {
@@ -2037,11 +2087,11 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     return { ok: true, matched, unmatched };
   }
 
-  // 手动补 SEC_UID：接受主页链接或纯 SEC_UID，先核验身份，写入后立即只补这一位的置顶
+  // 手动补 MID：接受主页链接或纯 MID，先核验身份，写入后立即只补这一位的置顶
   async setSecAndSync(dy, authorId, raw) {
     const text = String(raw || '').trim();
-    const sec = (text.match(/MS4w[A-Za-z0-9_-]{20,}/) || [])[0] || '';
-    if (!sec) return { ok: false, error: '没识别到 SEC_UID（主页链接里应有 /user/MS4w... 这段）' };
+    const sec = (text.match(/space\.bilibili\.com\/(\d{5,12})/i) || [])[1] || (text.match(/\b\d{5,12}\b/) || [])[0] || '';
+    if (!sec) return { ok: false, error: '没识别到 UP 主 MID（主页链接里应有 space.bilibili.com/数字）' };
     const a = this.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid FROM author WHERE id=?').get(authorId);
     if (!a) return { ok: false, error: '作者不存在' };
     const p = await dy.profile(sec).catch(() => null);
@@ -2157,7 +2207,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         }
         if (missed.length) {
           unmatched += missed.length;
-          for (const id of missed) missedAll.push({ authorId: a.id, authorName: a.name, awemeId: id, url: 'https://www.douyin.com/video/' + id });
+          for (const id of missed) missedAll.push({ authorId: a.id, authorName: a.name, awemeId: id, url: 'https://www.bilibili.com/video/' + id });
           failures.push({ name: a.name, reason: `${missed.length} 条置顶作品本地未找到：${missed.slice(0, 3).join(',')}` });
         }
         ok++; blockedStreak = 0;
@@ -2390,7 +2440,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         if (!m) continue;
         for (const id of m[2].split(',')) {
           const aweme = id.trim();
-          if (aweme) out.push({ authorName: f.name, awemeId: aweme, url: 'https://www.douyin.com/video/' + aweme });
+          if (aweme) out.push({ authorName: f.name, awemeId: aweme, url: 'https://www.bilibili.com/video/' + aweme });
         }
       }
       return out;
@@ -2410,7 +2460,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     for (const a of authors) {
       const issues = [];
       if (!a.sec_uid) issues.push('缺 SEC_UID');
-      else if (!/^MS4w[A-Za-z0-9_-]{30,}$/.test(a.sec_uid)) issues.push('SEC_UID 异常');
+      else if (!/^\d{5,12}$/.test(a.sec_uid)) issues.push('MID 异常');
       if (a.sec_uid && (secCnt.get(a.sec_uid) || 0) > 1) issues.push('SEC_UID 与其他作者重复');
       const d = String(a.douyin_id || '').trim();
       if (d && d !== '0' && (douCnt.get(d) || 0) > 1) issues.push('抖音号与其他作者重复');
@@ -2434,7 +2484,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   // 唯一写 SEC_UID 的入口：格式校验 + 禁止重复绑定 + 身份资料先清空（等核验后回填）+ 审计留痕
   setAuthorSec(authorId, sec, opt = {}) {
     const s = String(sec || '').trim();
-    if (!/^MS4w[A-Za-z0-9_-]{10,}$/.test(s)) return { ok: false, error: 'SEC_UID 格式不正确（应以 MS4w 开头）' };
+    if (!/^\d{5,12}$/.test(s)) return { ok: false, error: 'MID 格式不正确（应为纯数字，空间主页 space.bilibili.com/数字）' };
     const a = this.db.prepare('SELECT id,name,sec_uid FROM author WHERE id=?').get(authorId);
     if (!a) return { ok: false, error: '作者不存在' };
     const dup = this.db.prepare('SELECT id,name FROM author WHERE sec_uid=? AND id<>? LIMIT 1').get(s, a.id);
@@ -2511,10 +2561,10 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
 
     const fileSec = String(info['作者SEC_UID'] || '').trim();
     const fileUid = String(info['作者UID'] || '').trim();
-    const fileDouyinId = String(info['作者抖音号'] || '').trim();
+    const fileDouyinId = String(info['作者B站号'] || info['作者抖音号'] || '').trim();
     const fileWorkCount = Number(info['作品数'] || 0) || 0;
     const fileLastId = String(info['最后作品ID'] || '').trim();
-    const secValid = /^MS4w[A-Za-z0-9_-]{10,}$/.test(fileSec);
+    const secValid = /^\d{5,12}$/.test(fileSec);
     const uidValid = /^\d+$/.test(fileUid);
     if (!secValid && !uidValid) return { changed: false, secUid: a.sec_uid, uid: a.uid };
 
@@ -2878,7 +2928,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       title: r.title || '',
       desc: r.dy_desc || '',
       douyinId: r.douyin_id || '',
-      url: r.douyin_id ? 'https://www.douyin.com/video/' + r.douyin_id : '',
+      url: r.douyin_id ? 'https://www.bilibili.com/video/' + r.douyin_id : '',
       date: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : ''
     }));
   }
@@ -3258,7 +3308,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (out.length >= limit) return out;
     if (row.douyin_id) {
       try {
-        const dy = require('./douyin').default;
+        const dy = require('./bilibili').default;
         const r = await dy.related(row.douyin_id, 12).catch(() => null);
         for (const w of ((r && r.items) || [])) {
           if (out.length >= limit) break;
@@ -3276,17 +3326,25 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
 
 function parseName(filename) {
   const base = path.basename(filename, path.extname(filename));
-  const m = base.match(/^(\d{8,})[_\s-]+(.+)$/);
+  let m = base.match(/^(BV[0-9A-Za-z]+)[_\s-]+(.+)$/);
   if (m) return { id: m[1], title: m[2].trim() || m[1] };
-  const pure = base.match(/^(\d{8,})$/);
+  m = base.match(/^av(\d+)[_\s-]+(.+)$/i);
+  if (m) return { id: 'av' + m[1], title: m[2].trim() || m[1] };
+  m = base.match(/^(\d{8,})[_\s-]+(.+)$/);
+  if (m) return { id: m[1], title: m[2].trim() || m[1] };
+  const pure = base.match(/^(BV[0-9A-Za-z]+|\d{8,})$/);
   if (pure) return { id: pure[1], title: '' };
   return { id: '', title: base };
 }
 
 function cleanTitle(name) {
-  const m = name.match(/^(\d{8,})[_\s-]+(.+)$/);
+  let m = name.match(/^(BV[0-9A-Za-z]+)[_\s-]+(.+)$/);
   if (m) return m[2].trim() || m[1];
-  return name.replace(/^(\d{8,})/, '').trim() || name;
+  m = name.match(/^av\d+[_\s-]+(.+)$/i);
+  if (m) return m[1].trim();
+  m = name.match(/^(\d{8,})[_\s-]+(.+)$/);
+  if (m) return m[2].trim() || m[1];
+  return name.replace(/^(BV[0-9A-Za-z]+|av\d+|\d{8,})/, '').trim() || name;
 }
 
 function mapAuthor(a) {

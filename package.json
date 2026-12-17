@@ -1,10 +1,10 @@
 {
-  "name": "idy",
-  "version": "0.2.0",
-  "description": "抖音 PC 风格的本地素材播放器，素材目录只读，不污染。",
+  "name": "bilidown",
+  "version": "0.1.0",
+  "description": "哔哩哔哩 PC 风格的本地素材采集下载播放器，素材目录只读，不污染。",
   "main": "src/main/main.js",
   "private": true,
-  "author": "IDY",
+  "author": "BIDY",
   "scripts": {
     "start": "electron .",
     "scan": "node tools/scan.js",
@@ -16,8 +16,8 @@
     "dist": "electron-builder --win nsis"
   },
   "build": {
-    "appId": "com.idy.localplayer",
-    "productName": "IDY",
+    "appId": "com.bidiy.localplayer",
+    "productName": "BIDY",
     "directories": { "output": "release" },
     "files": ["src/**/*", "package.json", "build/icon.png", "build/icon.ico", "!data/**/*", "!release/**/*"],
     "extraResources": [{ "from": "vendor/mpv", "to": "mpv", "filter": ["mpv.exe", "fonts.conf"] }],
@@ -28,7 +28,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "IDY 抖音本地版"
+      "shortcutName": "BIDY 哔哩本地版"
     }
   },
   "devDependencies": {

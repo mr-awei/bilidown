@@ -71,7 +71,7 @@ async function switchWork(dir) {
       const j = playerQueue.findIndex((x) => x.id === playerWork.id);
       if (playerQueue[j + 1]) { bumpStage(1); return openPlayer(playerQueue[j + 1], true); }
     }
-    // 队列到头：同作者其他作品优先，再退到抖音相关推荐，保证连播不断
+    // 队列到头：同作者其他作品优先，再退到B站相关推荐，保证连播不断
     const cur = playerWork;
     const list = await window.idy.playerSuggest(cur.id, 12).catch(() => []);
     const extra = (list || []).filter((x) => x.id !== cur.id && !playerQueue.some((q) => q.id === x.id));
@@ -245,7 +245,7 @@ $('#dyJumpBtn').onclick = () => {
   closeMore();
   if (!playerWork) return;
   if (!playerWork.dyId) return toast('这条没有作品 ID');
-  window.idy.openExternal('https://www.douyin.com/' + (playerWork.kind === 'album' ? 'note/' : 'video/') + playerWork.dyId);
+  window.idy.openExternal('https://www.bilibili.com/' + 'video/' + playerWork.dyId);
 };
 // 右侧只留「收藏 / 截帧 / GIF」，其余收进「更多」
 function closeMore() {

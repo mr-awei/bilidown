@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IDY · 抖音本地版</title>
+<title>BIDY · 哔哩本地版</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="extra.css">
 </head>
 <body>
 <div class="titlebar">
   <div class="logo">
-    <div class="mark">IDY</div>
-    <div class="name">抖音本地版</div>
+    <div class="mark">BIDY</div>
+    <div class="name">哔哩本地版</div>
     <div class="sub">LOCAL</div>
   </div>
   <div class="search" id="searchBox">
@@ -92,7 +92,7 @@
 </div>
 
 <div id="player" class="player hidden">
-  <!-- 抖音式布局：搜索栏在顶栏（播放器之上），其余全部是画面，中间浮层压在画面之上 -->
+  <!-- B站式布局：搜索栏在顶栏（播放器之上），其余全部是画面，中间浮层压在画面之上 -->
   <div class="stage" id="stage">
     <!-- crossorigin 必须开，否则 idy:// 画面会被判跨域，canvas 导出直接抛 SecurityError -->
     <video id="vid" playsinline crossorigin="anonymous"></video>
@@ -156,9 +156,9 @@
           <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5h16v11H9.5L4 20V5.5Z"/><path d="M8 10h8M8 13h5"/></svg>
           <span>评论</span>
         </button>
-        <button class="rail-act hidden" id="dyJumpBtn" title="去抖音看原片">
+        <button class="rail-act hidden" id="dyJumpBtn" title="去 B 站看原片">
           <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 14.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V7.5A1.5 1.5 0 0 1 5 6h4.5"/></svg>
-          <span>抖音</span>
+          <span>B站</span>
         </button>
       </div>
     </div>

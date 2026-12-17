@@ -171,7 +171,7 @@ async function renderDashboard() {
   const t = d.trend || { items: [], ok: 0, total: 0, avgMs: 0 };
   const maxMs = Math.max(1, ...t.items.map((x) => x.ms));
   const rate = t.total ? Math.round((t.ok / t.total) * 100) : 0;
-  $('#page').innerHTML = pageShell('采集看板', '扫描成功率 / 耗时 / 抖音通道状态', `<button class="btn sm ghost" id="dbRefresh">刷新</button>`, true) +
+  $('#page').innerHTML = pageShell('采集看板', '扫描成功率 / 耗时 / B站通道状态', `<button class="btn sm ghost" id="dbRefresh">刷新</button>`, true) +
     `<div class="pg">
       <div class="stat-grid-lg">
         <div class="cell"><b>${rate}%</b><span>扫描成功率（近 ${t.total} 次）</span></div>
@@ -188,9 +188,9 @@ async function renderDashboard() {
       </div>
       <div class="panel">
         <div class="panel-hd"><span class="t">运行状态</span></div>
-        <div class="panel-row"><span class="k">抖音通道</span><span class="v">${d.dy.busy ? '繁忙（队列 ' + d.dy.pending + '）' : '空闲'} · 参数版本 ${d.dy.version}${d.dy.badStreak ? ' · 连续失败 ' + d.dy.badStreak : ''}</span></div>
+        <div class="panel-row"><span class="k">B站通道</span><span class="v">${d.dy.busy ? '繁忙（队列 ' + d.dy.pending + '）' : '空闲'} · 参数版本 ${d.dy.version}${d.dy.badStreak ? ' · 连续失败 ' + d.dy.badStreak : ''}</span></div>
         <div class="panel-row"><span class="k">上次备份</span><span class="v">${d.backup.last ? new Date(d.backup.last).toLocaleString() : '尚未备份'}</span></div>
-        <div class="panel-row"><span class="k">抖音数据同步</span><span class="v">${d.dy.syncedAt ? new Date(d.dy.syncedAt).toLocaleString() : '尚未同步'}</span></div>
+        <div class="panel-row"><span class="k">B站数据同步</span><span class="v">${d.dy.syncedAt ? new Date(d.dy.syncedAt).toLocaleString() : '尚未同步'}</span></div>
       </div>
     </div>`;
   $('#dbRefresh').onclick = () => renderDashboard();
@@ -240,7 +240,7 @@ async function renderRepair() {
   if (!routeAlive(epoch)) return;
   const authors = data.authors || [];
   const missing = data.missingPinned || [];
-  $('#page').innerHTML = pageShell('账号修复中心', '缺 SEC_UID / 缺头像 / 置顶未同步，集中处理', '', true) +
+  $('#page').innerHTML = pageShell('账号修复中心', '缺 MID / 缺头像 / 置顶未同步，集中处理', '', true) +
     `<div class="pg">
       <div class="panel"><div class="panel-hd"><span class="t">待修复作者</span><span class="s">${authors.length} 位</span>
         <div class="acts"><button class="btn sm" id="repairPins">补齐置顶</button></div></div>
@@ -309,13 +309,13 @@ async function renderRepair() {
 
   $$('[data-repair-input]').forEach((b) => b.onclick = async () => {
     let link;
-    try { link = await askText('粘贴抖音主页链接或 SEC_UID', { placeholder: 'MS4wLjAB... 或主页链接' }); }
+    try { link = await askText('粘贴B站主页链接或 MID', { placeholder: '123456789 或主页链接' }); }
     catch (e) { return toast('打开输入框失败：' + e.message); }
     if (!link) return;
-    const sec = (String(link).match(/MS4w[A-Za-z0-9_-]{10,}/) || [])[0];
-    if (!sec) return toast('没有识别到 SEC_UID');
+    const sec = (String(link).match(/\d{5,12}/) || [])[0];
+    if (!sec) return toast('没有识别到 MID');
     const r = await run(b, () => window.idy.setSecOnly(b.dataset.repairInput, sec),
-      '已写入 SEC_UID，可继续补头像/置顶');
+      '已写入 MID，可继续补头像/置顶');
     if (r && r.ok) renderRepair();
   });
   $$('[data-repair-search]').forEach((b) => b.onclick = async () => {
@@ -326,7 +326,7 @@ async function renderRepair() {
     if (!list || !list.length) return toast('没有搜到候选，建议直接粘贴主页链接');
     let i = -1;
     try {
-      i = await pickModal(`为「${b.dataset.name}」选择抖音账号`, list.map((c) => ({
+      i = await pickModal(`为「${b.dataset.name}」选择B站账号`, list.map((c) => ({
         title: c.nickname || '(无昵称)',
         sub: `${fmtCount(c.followerCount)} 粉 · ${fmtCount(c.workCount)} 作品 · ${String(c.secUid || '').slice(0, 22)}…`,
         avatar: c.avatar,
@@ -460,7 +460,7 @@ async function renderHealth() {
           <div class="hc-row"><span class="k">图集体积</span><span class="v">${bad(h.emptyAlbum, h.emptyAlbum ? h.emptyAlbum + ' 个体积为 0' : '正常')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="albumSizes">重算体积</button></span></div>
           <div class="hc-row"><span class="k">孤儿图集记录</span><span class="v">${bad(h.orphanImages, h.orphanImages ? h.orphanImages + ' 条' : '正常')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="orphans">清理</button></span></div>
           <div class="hc-row"><span class="k">视频封面</span><span class="v">${bad(h.noThumb, h.noThumb ? h.noThumb + ' 条没有封面' : '全部有封面')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="thumbs">重新获取封面</button></span></div>
-          <div class="hc-row"><span class="k">作者 SEC_UID</span><span class="v">${bad(h.noSec, h.noSec ? h.noSec + ' 位缺失' : '全部齐全')}</span><span class="acts"><button class="btn sm ghost" id="hcRepair">去修复中心</button></span></div>
+          <div class="hc-row"><span class="k">作者 MID</span><span class="v">${bad(h.noSec, h.noSec ? h.noSec + ' 位缺失' : '全部齐全')}</span><span class="acts"><button class="btn sm ghost" id="hcRepair">去修复中心</button></span></div>
         </div>
       </div>
       <div class="grid-2">

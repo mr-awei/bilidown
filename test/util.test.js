@@ -4,12 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 
-process.env.IDY_DATA_DIR = process.env.IDY_DATA_DIR || path.join(__dirname, '..', 'data');
+process.env.BIDY_DATA_DIR = process.env.BIDY_DATA_DIR || path.join(__dirname, '..', 'data');
 
 const { parseName, cleanTitle, idOf, isInside } = require('../src/main/library');
-const { isTopOf } = require('../src/main/douyin');
+const { isTopOf } = require('../src/main/bilibili');
 
-test('parseName 识别抖音 ID 与标题', () => {
+test('parseName 识别稿件 ID 与标题', () => {
   assert.deepEqual(parseName('7585769948145290536_你好世界.mp4'), { id: '7585769948145290536', title: '你好世界' });
   assert.deepEqual(parseName('7585769948145290536.mp4'), { id: '7585769948145290536', title: '' });
   assert.deepEqual(parseName('随手拍.mp4'), { id: '', title: '随手拍' });

@@ -212,7 +212,7 @@ html[data-theme="light"]{--panel:#f4f4f7;--panel2:#e9e9ef;--card:#e8e8ee}
 .palette i.on{border-color:var(--txt);box-shadow:0 0 0 2px var(--bg) inset}
 .path{font-family:Consolas,ui-monospace,monospace;font-size:11.5px;color:var(--txt3);word-break:break-all;line-height:1.6}
 
-/* 设置页：左分组导航 + 右侧分区卡片（参考抖音 PC 设置） */
+/* 设置页：左分组导航 + 右侧分区卡片（参考B站 PC 设置） */
 .set-layout{display:grid;grid-template-columns:206px minmax(0,1fr);gap:22px;align-items:start;margin-top:8px}
 .set-nav{position:sticky;top:82px;display:flex;flex-direction:column;gap:3px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:8px}
 .set-nav button{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:9px;text-align:left;color:var(--txt2);font-size:13px;cursor:pointer;border:0;background:transparent;transition:.15s;width:100%}

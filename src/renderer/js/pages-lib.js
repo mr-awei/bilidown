@@ -99,7 +99,7 @@ async function renderSettings() {
       <div class="set-sec-head"><h3>${title}</h3><p>${sub}</p></div>${body}</section>`;
   const nav = [
     ['look', '通用', '◐'], ['data', '素材与索引', '▤'], ['collect', '采集设置', '⇩'],
-    ['dy', '抖音与作者', '◎'], ['store', '存储与备份', '◫'], ['adv', '维护与诊断', '☰']
+    ['dy', 'B站与作者', '◎'], ['store', '存储与备份', '◫'], ['adv', '维护与诊断', '☰']
   ];
   const accents = [['', '默认'], ['#e5484d', '红'], ['#0d9488', '青'], ['#7c3aed', '紫'], ['#c2410c', '橙'], ['#2563eb', '蓝']];
   const curAccent = localStorage.getItem('idy-accent') || '';
@@ -119,7 +119,7 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">自动连播<small>播完自动下一条</small></span><span class="v" id="autoPlayVal">--</span><span class="acts">${sw('autoPlayBtn', AUTOPLAY)}</span></div>
           <div class="panel-row"><span class="k">关闭窗口时<small>关闭按钮不退出，隐藏到系统托盘继续后台采集/下载</small></span><span class="v" id="trayCloseVal">${trayState.onClose ? '隐藏到托盘' : '退出程序'}</span><span class="acts">${sw('trayCloseSw', trayState.onClose)}</span></div>
           <div class="panel-row"><span class="k">最小化时<small>点最小化按钮时隐藏到系统托盘</small></span><span class="v" id="trayMinVal">${trayState.onMin ? '隐藏到托盘' : '最小化到任务栏'}</span><span class="acts">${sw('trayMinSw', trayState.onMin)}</span></div>
-          <div class="panel-row"><span class="k">系统托盘<small>托盘图标常驻；单击恢复主界面，右键可打开各页面或退出 IDY</small></span><span class="v">${trayCfg.available === false ? '<span class="pill bad">未就绪</span>' : '<span class="pill ok">常驻中</span>'}<span class="muted">退出请用托盘右键菜单（或关闭「关闭窗口时」后点关闭）</span></span></div>
+          <div class="panel-row"><span class="k">系统托盘<small>托盘图标常驻；单击恢复主界面，右键可打开各页面或退出 BIDY</small></span><span class="v">${trayCfg.available === false ? '<span class="pill bad">未就绪</span>' : '<span class="pill ok">常驻中</span>'}<span class="muted">退出请用托盘右键菜单（或关闭「关闭窗口时」后点关闭）</span></span></div>
           <div class="panel-row"><span class="k">快捷键<small>可自定义，按 ? 随时查看</small></span><span class="v muted">播放器快捷键</span><span class="acts"><button class="btn sm ghost" id="shortcutBtn">打开面板</button></span></div>
           <div class="panel-row"><span class="k">播放内核<small>缺失或损坏时自动从国内镜像修复</small></span><span class="v" id="compVal">${compText}<span class="muted">${esc(engine)}</span></span><span class="acts"><button class="btn sm ghost" id="compCheckBtn">校验并修复</button></span></div>
           <div class="panel-row"><span class="k">版本</span><span class="v muted">${esc(appVersion)} · schema v1</span></div>
@@ -173,23 +173,23 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">去重与翻页</span><span class="v"><label><input id="csSkip" type="checkbox" ${ck('skipExisting')}> 已下载跳过</label><label><input id="csForce" type="checkbox" ${ck('forceAll')}> 日常也全量翻页（慢、风控风险高）</label></span></div>
           <div class="set-foot">模板标签：%ID %Desc %Author %Date %Year %Month %Day %Time %Ratio %Digg %Comment %Collect %Share · 分年/季目录与旧工具一致：作者/2026年/第4季度/ID_文案.mp4；图集为 ID_文案/0001.jpg + 原声.mp3 · 改动即保存，采集页生效</div>
         </div>`)}
-      ${sec('dy', '抖音与作者', '账号登录、作者资料、置顶补齐与接口自检', `
+      ${sec('dy', 'B站与作者', '账号登录、作者资料、置顶补齐与接口自检', `
         <div class="set-group-t">账号与同步</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">账号登录</span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取我的点赞 / 收藏 / 关注</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录抖音'}</button></span></div>
-          <div class="panel-row"><span class="k">作者资料采集<small>头像 / 简介 / 抖音号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
+          <div class="panel-row"><span class="k">账号登录</span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取我的点赞 / 收藏 / 关注</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
+          <div class="panel-row"><span class="k">作者资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
           <div class="panel-row"><span class="k">自动追更下载<small>检查关注作者更新时自动下新作品（最多 5 条/作者）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
         </div>
         <div class="set-group-t">作者内容</div>
         <div class="panel">
           <div class="panel-row"><span class="k">作者置顶补齐<small>慢速逐位作者拉取，失败会给出原因</small></span><span class="v" id="pinsVal">等待操作</span><span class="acts"><button class="btn sm" id="pinsBtn">补齐置顶</button><button class="btn sm ghost hidden" id="pinsStop">停止</button><button class="btn sm ghost" id="pinsBulk">批量粘链接</button></span></div>
           <div class="panel-row"><span class="k">图集背景音乐<small>逐个拉取图集原声 mp3</small></span><span class="v" id="musicVal">--</span><span class="acts"><button class="btn sm" id="musicBtn">采集音乐</button><button class="btn sm ghost hidden" id="musicStopBtn">停止</button></span></div>
-          <div class="panel-row"><span class="k">账号修复中心<small>缺 SEC_UID / 缺头像 / 置顶未同步，集中处理</small></span><span class="v muted">按作者列出问题并给出修复动作</span><span class="acts"><button class="btn sm ghost" id="repairBtn">打开</button></span></div>
+          <div class="panel-row"><span class="k">账号修复中心<small>缺 MID / 缺头像 / 置顶未同步，集中处理</small></span><span class="v muted">按作者列出问题并给出修复动作</span><span class="acts"><button class="btn sm ghost" id="repairBtn">打开</button></span></div>
         </div>
         <div class="set-group-t">接口诊断</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">抖音通道</span><span class="v" id="dyStateVal">--</span><span class="acts"><button class="btn sm ghost" id="dyStateBtn">刷新</button></span></div>
-          <div class="panel-row"><span class="k">抖音接口自检<small>逐项请求核心接口，定位哪一项不可用</small></span><span class="v" id="probeVal">未检测</span><span class="acts"><button class="btn sm" id="probeBtn">开始检测</button></span></div>
+          <div class="panel-row"><span class="k">B站通道</span><span class="v" id="dyStateVal">--</span><span class="acts"><button class="btn sm ghost" id="dyStateBtn">刷新</button></span></div>
+          <div class="panel-row"><span class="k">B站接口自检<small>逐项请求核心接口，定位哪一项不可用</small></span><span class="v" id="probeVal">未检测</span><span class="acts"><button class="btn sm" id="probeBtn">开始检测</button></span></div>
           <div id="probeList" class="panel-bd" style="padding-top:0"></div>
         </div>`)}
       ${sec('store', '存储与备份', '空间分析、缓存、备份恢复与导出', `
@@ -213,7 +213,7 @@ async function renderSettings() {
         <div class="set-group-t">导出与清理</div>
         <div class="panel">
           <div class="panel-row"><span class="k">回收站</span><span class="v" id="trashVal">--</span><span class="acts"><button class="btn sm ghost" id="trashBtn">打开</button></span></div>
-          <div class="panel-row"><span class="k">文案导出</span><span class="v muted">导出全部作品的文案与抖音链接</span><span class="acts"><button class="btn sm ghost" id="exportDescBtn">导出</button></span></div>
+          <div class="panel-row"><span class="k">文案导出</span><span class="v muted">导出全部作品的文案与B站链接</span><span class="acts"><button class="btn sm ghost" id="exportDescBtn">导出</button></span></div>
           <div class="panel-row"><span class="k">导出 CSV</span><span class="v muted">作品 / 作者 / 观看记录</span><span class="acts"><button class="btn sm ghost" data-csv="works">作品</button><button class="btn sm ghost" data-csv="authors">作者</button><button class="btn sm ghost" data-csv="watch">观看</button></span></div>
           <div class="panel-row"><span class="k">搜索历史</span><span class="v" id="histVal">--</span><span class="acts"><button class="btn sm ghost" id="histClear">清空</button></span></div>
         </div>`)}
@@ -222,7 +222,7 @@ async function renderSettings() {
         <div class="panel">
           <div class="panel-row"><span class="k">数据体检<small>索引 / 缓存 / 日志一次检查，给出修复建议</small></span><span class="v muted">发现问题可直接修复</span><span class="acts"><button class="btn sm" id="healthBtn">打开</button></span></div>
           <div class="panel-row"><span class="k">任务中心<small>扫描 / 同步 / 置顶 / 查重 / 备份的进度与取消</small></span><span class="v muted">右上角任务按钮也可打开</span><span class="acts"><button class="btn sm ghost" id="taskOpen">打开</button></span></div>
-          <div class="panel-row"><span class="k">采集看板<small>扫描成功率 / 耗时趋势 / 抖音通道状态</small></span><span class="v muted">最近 40 次扫描</span><span class="acts"><button class="btn sm ghost" id="dashBtn">打开</button></span></div>
+          <div class="panel-row"><span class="k">采集看板<small>扫描成功率 / 耗时趋势 / B站通道状态</small></span><span class="v muted">最近 40 次扫描</span><span class="acts"><button class="btn sm ghost" id="dashBtn">打开</button></span></div>
           <div class="panel-row"><span class="k">运行日志<small>错误日志尾部 + 关键词过滤 + 复制</small></span><span class="v muted">不用再去文件夹翻</span><span class="acts"><button class="btn sm ghost" id="logViewBtn">打开</button></span></div>
         </div>
         <div class="set-group-t">运行错误</div>
@@ -418,7 +418,7 @@ async function renderSettings() {
   $('#setLogin').onclick = async () => {
     if (dy.loggedIn) {
       await window.idy.dyLogout();
-      toast('已退出抖音账号');
+      toast('已退出B站账号');
       if (routeAlive(epoch)) renderRoute();
       return;
     }
@@ -446,7 +446,7 @@ async function renderSettings() {
   $('#probeBtn').onclick = async () => {
     const btn = $('#probeBtn');
     btn.disabled = true; btn.textContent = '检测中…';
-    $('#probeVal').textContent = '正在逐项请求抖音接口';
+    $('#probeVal').textContent = '正在逐项请求B站接口';
     try {
       const rows = await window.idy.dyProbe().catch((e) => { toast('检测失败：' + e.message); return null; });
       if (!rows) { $('#probeVal').textContent = '检测失败，请稍后重试'; return; }
@@ -527,7 +527,7 @@ async function renderSettings() {
   $('#pinsBulk').onclick = async () => {
     const txt = await askText('批量粘贴作者主页链接', {
       multiline: true, placeholder: '一行一个链接或昵称＋链接',
-      hint: '抖音 App 里作者主页 → 分享 → 复制链接；Ctrl+Enter 提交'
+      hint: 'B站 App 里作者主页 → 分享 → 复制链接；Ctrl+Enter 提交'
     });
     if (!txt) return;
     $('#pinsVal').textContent = '正在按昵称对号入座…';

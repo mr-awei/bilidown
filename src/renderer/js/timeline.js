@@ -327,9 +327,9 @@ function openPlayer(w, keepPos = false, refetched = false) {
   }
   $('#vid').onerror = async () => {
     if (!playerWork || playerWork.kind !== 'video' || transcoding) return;
-    // 在线播放（抖音直链）失败：链接过期或防盗链，直接丢给浏览器
+    // 在线播放（B站直链）失败：链接过期或防盗链，直接丢给浏览器
     if (playerWork.remote) {
-      window.idy.openExternal('https://www.douyin.com/' + (playerWork.dyId ? 'video/' + playerWork.dyId : ''));
+      window.idy.openExternal('https://www.bilibili.com/' + (playerWork.dyId ? 'video/' + playerWork.dyId : ''));
       return toast('这条在线地址播不了，已用浏览器打开');
     }
     const w = playerWork;

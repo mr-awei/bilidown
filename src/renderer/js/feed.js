@@ -204,7 +204,7 @@ async function renderHome(mode) {
     const card = document.createElement('div');
     card.className = 'panel';
     card.style.margin = '18px 0';
-    card.innerHTML = `<div class="panel-row"><span class="k">还没有素材</span><span class="v">${STATE.stats.rootExists === false ? '当前素材目录不可读，请重新选择' : '选择抖音素材根目录后开始建立索引'}</span><button class="btn" id="onboardPick">选择素材目录</button></div>`;
+    card.innerHTML = `<div class="panel-row"><span class="k">还没有素材</span><span class="v">${STATE.stats.rootExists === false ? '当前素材目录不可读，请重新选择' : '选择B站素材根目录后开始建立索引'}</span><button class="btn" id="onboardPick">选择素材目录</button></div>`;
     const head = $('.feed-head');
     if (head) head.after(card);
     const btn = $('#onboardPick');
