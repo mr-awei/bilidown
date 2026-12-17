@@ -90,9 +90,10 @@ $('#winClose').onclick = () => window.idy.winClose();
 
 const tb = document.querySelector('.titlebar');
 // 顶栏空白处用 Electron 原生 -webkit-app-region:drag，避免 JS 拖拽与原生行为打架
-const tbInteractive = (t) => t.closest('input,button,a,select,.tb-btn,.search');
+const tbInteractive = (t) => t.closest('input,button,a,select,.tb-btn,.search,.top-tab,.logo,.win');
 tb.addEventListener('dblclick', (e) => { if (!tbInteractive(e.target)) window.idy.winMax(); });
-$$('.rail-item,.top-tab').forEach((r) => r.onclick = () => { if (playerWork) closePlayer(); location.hash = r.dataset.route; });
+$$('.rail-item,.top-tab').forEach((r) => r.onclick = (e) => { e.stopPropagation(); if (playerWork) closePlayer(); location.hash = r.dataset.route; });
+if ($('#railBack')) $('#railBack').onclick = () => { if (playerWork) closePlayer(); goBack(); };
 
 function toggleTheme() {
   const html = document.documentElement;

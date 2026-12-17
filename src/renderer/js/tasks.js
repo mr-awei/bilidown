@@ -163,11 +163,12 @@ async function renderRoute() {
   HY = '';
   const si = $('#searchInput');
   if (si) si.placeholder = '搜索你感兴趣的视频';
-  const tabRoute = route.startsWith('#/author/') ? '#/authors' : route.startsWith('#/dy/') ? '#/me' : route;
-  $$('.rail-item,.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route || r.dataset.route === tabRoute));
+  const railRoute = route.startsWith('#/author/') ? '#/authors' : route.startsWith('#/dy/') ? '#/me' : route;
+  $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route === railRoute));
+  $$('.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
 
   let fn;
-  if (route === '#/featured') fn = () => renderHome('featured');
+  if (route === '#/featured' || route === '#/hot') fn = () => renderHome('featured');
   else if (route === '#/home' || route === '#/') fn = () => renderHome('new');
   else if (route === '#/authors') fn = renderAuthors;
   else if (route === '#/collect') fn = renderCollect;

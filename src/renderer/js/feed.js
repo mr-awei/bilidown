@@ -108,9 +108,9 @@ class VirtualFeed {
       return;
     }
     const width = vspace.clientWidth || 900;
-    let cols = width >= 1500 ? 5 : width >= 1180 ? 4 : width >= 900 ? 3 : 2;
+    let cols = width >= 1120 ? 4 : width >= 820 ? 3 : 2;
     const d = density();
-    if (d === 'dense') cols += 1;
+    if (d === 'dense') cols = Math.min(5, cols + 1);
     if (d === 'loose') cols = Math.max(2, cols - 1);
     this.cols = cols;
     const gap = 16;
@@ -155,13 +155,8 @@ function pageShell(title, sub, extra = '', back = false) {
 }
 
 function feedPage(mode) {
-  const title = mode === 'featured' ? '精选' : '推荐';
-  const sub = mode === 'featured' ? '每位作者取最新 4 条，每次进入重新洗牌' : '每次进入重新洗牌 · 没看过的优先 · 看完的降权';
-  return `<div class="feed-head"><div class="feed-title"><h2>${title}</h2><div class="desc">${sub}</div>
-    <div class="right-tools"><span class="muted" id="feedCount"></span>
-      <div class="seg"><button data-density="dense">密</button><button data-density="std">标准</button><button data-density="loose">疏</button></div>
-      <button class="btn sm ghost" id="selMode">多选</button></div></div>
-    <div class="chips"><div class="chip active" data-kind="">全部</div><div class="chip" data-kind="video">视频</div></div></div>
+  // B 站 PC 首页：顶栏频道 + 左侧栏负责导航，内容区直接铺卡片，只有右下角刷新按钮
+  return `<div class="feed-head home-head hidden"></div>
     <div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>
     <button class="fab" id="feedRefresh" title="换一批">↻</button>`;
 }
@@ -237,6 +232,7 @@ async function renderHome(mode) {
       const bar = document.createElement('div');
       bar.innerHTML = `<div class="sub-bar"><b>${ups.length} 位关注作者有新作品</b><span>${ups.slice(0, 4).map((u) => esc(u.name) + ' +' + u.dy_new_count).join(' · ')}</span><button class="btn sm" id="subGo">去看</button></div>`;
       $('.feed-head').prepend(bar.firstChild);
+      $('.feed-head').classList.remove('hidden');
       $('#subGo').onclick = () => { window.idy.clearUpdates().catch(() => {}); location.hash = '#/authors'; };
     }
     // 首页续播：最近 3 条未看完的记录，带进度条，不用先跑去「我的」
