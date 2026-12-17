@@ -136,20 +136,21 @@ function hy(s) {
   return e.replace(new RegExp(q, 'gi'), (m) => `<mark class="hl">${m}</mark>`);
 }
 function cardHTML(w) {
-  const badge = w.kind === 'album' ? '<span class="badge album">图集</span>' : (w.mixId ? '<span class="badge mix">合集</span>' : '');
+  const badge = w.mixId ? '<span class="badge mix">合集</span>' : '';
   const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
   const text = w.desc || w.title || '无文案';
-  const likes = w.likes > 0 ? `<span class="lk">♥ ${fmtCount(w.likes)}</span>` : '';
+  const plays = w.plays > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7L8 5Z"/></svg>${fmtCount(w.plays)}</span>` : '';
+  const likes = w.likes > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 20s-7-4.4-7-9.3c0-2.5 2-4.4 4.3-4.4 1.4 0 2.4.7 2.7 1.5.3-.8 1.3-1.5 2.7-1.5 2.3 0 4.3 1.9 4.3 4.4 0 4.9-7 9.3-7 9.3Z"/></svg>${fmtCount(w.likes)}</span>` : '';
   return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || ''}">
     <div class="cover">
       <div class="ph">▶</div>
       <img src="idy://thumb/${w.id}" loading="lazy" decoding="async" onload="this.previousElementSibling.style.display='none'" onerror="this.style.display='none'">
       <div class="cov-top">${badge}${pin}</div>
-      <div class="cov-bot">${likes}${w.durationMs ? `<span class="dur">${fmtDur(w.durationMs)}</span>` : ''}</div>
+      <div class="cov-bot">${plays}${likes}${w.durationMs ? `<span class="dur">${fmtDur(w.durationMs)}</span>` : ''}</div>
     </div>
     <div class="card-info">
       <div class="card-desc">${hy(text)}</div>
-      <div class="card-author"><span class="avatar" style="width:20px;height:20px;font-size:9px"><img src="idy://avatar/${w.authorId}" loading="lazy" onerror="this.remove()">${esc((w.author || '?')[0])}</span><span data-author="${w.authorId}">${hy(w.author)}</span><span class="date">${fmtDate(w.createdAt)}</span></div>
+      <div class="card-author"><span class="up">UP</span><span data-author="${w.authorId}">${hy(w.author)}</span><span class="date">· ${fmtDate(w.createdAt)}</span></div>
     </div>
   </div>`;
 }

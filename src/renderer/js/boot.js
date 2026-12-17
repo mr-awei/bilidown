@@ -165,20 +165,8 @@ window.addEventListener('drop', async (e) => {
 (async function boot() {
   const saved = localStorage.getItem('idy-theme');
   if (saved) document.documentElement.dataset.theme = saved;
-  // 主题色（同时写入 RGB 变量，供 rgba(var(--red-rgb),…) 的阴影/高亮使用）
-  try {
-    const accent = localStorage.getItem('idy-accent');
-    if (accent) {
-      const root = document.documentElement;
-      root.style.setProperty('--red', accent);
-      const m = /^#?([0-9a-f]{6})$/i.exec(accent);
-      if (m) { const n = parseInt(m[1], 16); root.style.setProperty('--red-rgb', `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`); }
-    }
-  } catch { }
   await refreshState();
   AUTOPLAY = STATE.autoplay !== false;
-  const scale = Number(localStorage.getItem('idy-scale') || 1);
-  if (scale !== 1) document.documentElement.style.zoom = scale;
   if (!location.hash) location.hash = '#/home';
   else renderRoute();
   // 后台静默预热缩略图，首屏滚动不再现算

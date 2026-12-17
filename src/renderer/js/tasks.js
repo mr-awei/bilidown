@@ -162,8 +162,9 @@ async function renderRoute() {
   const route = hash.split('?')[0];
   HY = '';
   const si = $('#searchInput');
-  if (si) si.placeholder = '搜索作品、作者';
-  $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
+  if (si) si.placeholder = '搜索你感兴趣的视频';
+  const tabRoute = route.startsWith('#/author/') ? '#/authors' : route.startsWith('#/dy/') ? '#/me' : route;
+  $$('.rail-item,.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route || r.dataset.route === tabRoute));
 
   let fn;
   if (route === '#/featured') fn = () => renderHome('featured');

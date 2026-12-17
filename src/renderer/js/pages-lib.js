@@ -101,8 +101,6 @@ async function renderSettings() {
     ['look', '通用', '◐'], ['data', '素材与索引', '▤'], ['collect', '采集设置', '⇩'],
     ['dy', 'B站与作者', '◎'], ['store', '存储与备份', '◫'], ['adv', '维护与诊断', '☰']
   ];
-  const accents = [['', 'B站粉'], ['#00aeec', 'B站蓝'], ['#ff6699', '桃粉'], ['#7c3aed', '紫'], ['#0d9488', '青'], ['#ff7f24', '橙']];
-  const curAccent = localStorage.getItem('idy-accent') || '';
   $('#page').innerHTML = pageShell('设置', '按用途分组，改动即时生效', '') + `<div class="pg">
     <div class="set-layout">
       <aside class="set-nav" id="setNav">${nav.map(([k, t, ic]) => `<button data-sec-btn="${k}" class="${settingsSec === k ? 'on' : ''}"><span class="ic">${ic}</span>${t}</button>`).join('')}</aside>
@@ -111,8 +109,6 @@ async function renderSettings() {
         <div class="set-group-t">外观</div>
         <div class="panel">
           <div class="panel-row"><span class="k">主题<small>深色 / 浅色</small></span><span class="v" id="themeVal">${dark ? '深色' : '浅色'}</span><span class="acts">${sw('themeRow', dark)}</span></div>
-          <div class="panel-row"><span class="k">主题色<small>按钮与高亮强调色</small></span><span class="v"><span class="palette" id="palette">${accents.map(([c, t]) => `<i data-accent="${c}" title="${t}" style="background:${c || '#fb7299'}" class="${curAccent === c ? 'on' : ''}"></i>`).join('')}</span></span></div>
-          <div class="panel-row"><span class="k">界面缩放<small>整个窗口等比缩放，60%–200%</small></span><span class="v" id="scaleVal">100%</span><span class="acts"><button class="btn sm ghost" id="scaleDown">−</button><button class="btn sm ghost" id="scaleUp">＋</button></span></div>
         </div>
         <div class="set-group-t">播放</div>
         <div class="panel">
@@ -418,11 +414,6 @@ async function renderSettings() {
     } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = '登录'; } }
     if (routeAlive(epoch)) renderRoute();
   };
-  let scale = Number(localStorage.getItem('idy-scale') || 1);
-  const apply = () => { $('#scaleVal').textContent = Math.round(scale * 100) + '%'; document.documentElement.style.zoom = scale; localStorage.setItem('idy-scale', scale); };
-  apply();
-  $('#scaleUp').onclick = () => { scale = Math.min(2, scale + 0.1); apply(); };
-  $('#scaleDown').onclick = () => { scale = Math.max(0.6, scale - 0.1); apply(); };
   const showDyState = async () => {
     const st = await window.idy.dyState().catch(() => null);
     if (!st || !$('#dyStateVal')) return;

@@ -151,7 +151,7 @@ function rebindKey(el) {
   window.addEventListener('pointerdown', onDown, true);
 }
 $('#helpClose').onclick = () => { if (cancelRebind) cancelRebind(); $('#helpModal').classList.add('hidden'); };
-$('#helpBtn').onclick = () => { if (cancelRebind) cancelRebind(); showHelp(); };
+if ($('#helpBtn')) $('#helpBtn').onclick = () => { if (cancelRebind) cancelRebind(); showHelp(); };
 $('#helpModal').onclick = (e) => { if (e.target.id === 'helpModal') { if (cancelRebind) cancelRebind(); $('#helpModal').classList.add('hidden'); } };
 
 // 换页一律关掉播放层：原生 mpv surface 不属于 DOM，漏关就会在别的页面留下残影

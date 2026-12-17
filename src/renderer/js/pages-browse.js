@@ -864,24 +864,23 @@ async function renderAuthor(id) {
   const group = a.group || '';
   const subHTML = group
     ? `<div class="author-sub">本地分组 · 作品只保存在本机</div>`
-    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `B站当前昵称：${esc(a.dyName)} · ` : ''}B站号：${esc(a.douyin_id || '--')} · UID：${esc(a.uid || '--')}${a.secUid ? ` · MID：${esc(a.secUid.slice(0, 18))}…` : ''}</div>`;
+    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}UID：${esc(a.uid || a.secUid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}</div>`;
   const statsHTML = group
-    ? `<div class="mini-stats">
-        <span><b>${fmtCount(a.workCount)}</b> 本地作品</span>
-        <span><b id="groupCloudCount">--</b> ${group === '我的点赞' ? 'B站点赞' : 'B站收藏'}</span>
-        <span><b>${a.mixes.length}</b> 合集</span>
+    ? `<div class="author-stats">
+        <span><b>${fmtCount(a.workCount)}</b><small>本地作品</small></span>
+        <span><b id="groupCloudCount">--</b><small>${group === '我的点赞' ? 'B站点赞' : 'B站收藏'}</small></span>
+        <span><b>${a.mixes.length}</b><small>合集</small></span>
       </div>`
-    : `<div class="mini-stats">
-        <span><b>${fmtCount(a.dyWorkCount || a.workCount)}</b> B站作品</span>
-        <span><b>${fmtCount(a.dyLikeCount || a.likeCount)}</b> 获赞</span>
-        <span><b>${fmtCount(a.dyFollowerCount || a.followerCount)}</b> 粉丝</span>
-        <span><b>${fmtCount(a.dyFollowingCount || a.followingCount)}</b> 关注</span>
-        <span class="muted">本地 ${fmtCount(a.workCount)} 条</span>
+    : `<div class="author-stats">
+        <span><b>${fmtCount(a.dyFollowingCount || a.followingCount)}</b><small>关注数</small></span>
+        <span><b>${fmtCount(a.dyFollowerCount || a.followerCount)}</b><small>粉丝数</small></span>
+        <span><b>${fmtCount(a.dyLikeCount || a.likeCount)}</b><small>获赞数</small></span>
+        <span><b>${fmtCount(a.workCount)}</b><small>本地稿件</small></span>
       </div>`;
-  const actionsHTML = group ? '' : `${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
-    <button class="btn sm ghost" id="dySyncOne"${a.secUid ? ' style="margin-left:8px"' : ''}>${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
-    <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="subBtn" style="margin-left:8px">${a.subscribed ? '已订阅更新' : '订阅更新'}</button>
-    ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn" style="margin-left:8px">粘主页链接补置顶</button>'}`;
+  const actionsHTML = group ? '' : `<div class="author-actions">${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
+    <button class="btn sm ghost" id="dySyncOne">${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
+    <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="subBtn">${a.subscribed ? '已关注' : '关注'}</button>
+    ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘主页链接补置顶</button>'}</div>`;
   page.innerHTML = `
     <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}<button class="btn sm ghost back-float" onclick="goBack()">← 返回</button></div>
     <div class="author-head">
@@ -890,7 +889,6 @@ async function renderAuthor(id) {
           ${subHTML}
           ${statsHTML}
         </div>${actionsHTML}</div>
-      ${!group && a.signature ? `<div class="muted" style="margin-top:10px;font-size:12px;white-space:pre-line">${esc(a.signature)}</div>` : ''}
       ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">B站数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
     </div>
     <div class="author-tabs"><div class="t on" data-atab="works">本地作品 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>

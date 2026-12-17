@@ -71,8 +71,9 @@ document.addEventListener('pointerdown', (e) => {
   showHistPop(false);
 });
 $('#themeBtn').onclick = toggleTheme;
-$('#loginBtn').onclick = async () => {
-  const btn = $('#loginBtn');
+const loginBtnEl = $('#loginBtn');
+loginBtnEl.onclick = async () => {
+  const btn = loginBtnEl;
   const old = btn.textContent;
   btn.disabled = true; btn.textContent = '等待扫码…';
   try {
@@ -91,7 +92,7 @@ const tb = document.querySelector('.titlebar');
 // 顶栏空白处用 Electron 原生 -webkit-app-region:drag，避免 JS 拖拽与原生行为打架
 const tbInteractive = (t) => t.closest('input,button,a,select,.tb-btn,.search');
 tb.addEventListener('dblclick', (e) => { if (!tbInteractive(e.target)) window.idy.winMax(); });
-$$('.rail-item').forEach((r) => r.onclick = () => { if (playerWork) closePlayer(); location.hash = r.dataset.route; });
+$$('.rail-item,.top-tab').forEach((r) => r.onclick = () => { if (playerWork) closePlayer(); location.hash = r.dataset.route; });
 
 function toggleTheme() {
   const html = document.documentElement;
