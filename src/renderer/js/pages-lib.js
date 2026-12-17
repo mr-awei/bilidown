@@ -101,7 +101,7 @@ async function renderSettings() {
     ['look', '通用', '◐'], ['data', '素材与索引', '▤'], ['collect', '采集设置', '⇩'],
     ['dy', 'B站与作者', '◎'], ['store', '存储与备份', '◫'], ['adv', '维护与诊断', '☰']
   ];
-  const accents = [['', '默认'], ['#e5484d', '红'], ['#0d9488', '青'], ['#7c3aed', '紫'], ['#c2410c', '橙'], ['#2563eb', '蓝']];
+  const accents = [['', 'B站粉'], ['#00aeec', 'B站蓝'], ['#ff6699', '桃粉'], ['#7c3aed', '紫'], ['#0d9488', '青'], ['#ff7f24', '橙']];
   const curAccent = localStorage.getItem('idy-accent') || '';
   $('#page').innerHTML = pageShell('设置', '按用途分组，改动即时生效', '') + `<div class="pg">
     <div class="set-layout">
@@ -111,7 +111,7 @@ async function renderSettings() {
         <div class="set-group-t">外观</div>
         <div class="panel">
           <div class="panel-row"><span class="k">主题<small>深色 / 浅色</small></span><span class="v" id="themeVal">${dark ? '深色' : '浅色'}</span><span class="acts">${sw('themeRow', dark)}</span></div>
-          <div class="panel-row"><span class="k">主题色<small>按钮与高亮强调色</small></span><span class="v"><span class="palette" id="palette">${accents.map(([c, t]) => `<i data-accent="${c}" title="${t}" style="background:${c || 'var(--ink,#fe2c55)'}" class="${curAccent === c ? 'on' : ''}"></i>`).join('')}</span></span></div>
+          <div class="panel-row"><span class="k">主题色<small>按钮与高亮强调色</small></span><span class="v"><span class="palette" id="palette">${accents.map(([c, t]) => `<i data-accent="${c}" title="${t}" style="background:${c || '#fb7299'}" class="${curAccent === c ? 'on' : ''}"></i>`).join('')}</span></span></div>
           <div class="panel-row"><span class="k">界面缩放<small>整个窗口等比缩放，60%–200%</small></span><span class="v" id="scaleVal">100%</span><span class="acts"><button class="btn sm ghost" id="scaleDown">−</button><button class="btn sm ghost" id="scaleUp">＋</button></span></div>
         </div>
         <div class="set-group-t">播放</div>
@@ -130,7 +130,7 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">素材根目录<small>只读扫描，不修改原素材</small></span><span class="v"><span class="path">${esc(STATE.sourceRoot || '未设置')}</span>${s.rootExists === false ? '<span class="pill bad">不可读</span>' : '<span class="pill ok">可读</span>'}</span><span class="acts"><button class="btn sm" id="rootBtn">选择目录</button></span></div>
           <div class="panel-row"><span class="k">数据目录<small>数据库 / 缓存 / 备份</small></span><span class="v"><span class="path">${esc(STATE.dataDir)}</span></span><span class="acts"><button class="btn sm ghost" id="dataDirBtn">打开</button></span></div>
           <div class="panel-row"><span class="k">数据库</span><span class="v"><span class="path">${esc(s.dbPath || '')}</span></span></div>
-          <div class="panel-row"><span class="k">索引概况</span><span class="v">${s.authors} 位作者 · ${fmtCount(s.works)} 视频 · ${fmtCount(s.albums)} 图集 · ${s.mixes} 合集 · 素材 ${fmtBytes(s.bytes || 0)}</span></div>
+          <div class="panel-row"><span class="k">索引概况</span><span class="v">${s.authors} 位作者 · ${fmtCount(s.works)} 视频 · ${s.mixes} 合集 · 素材 ${fmtBytes(s.bytes || 0)}</span></div>
         </div>
         <div class="set-group-t">扫描与监听</div>
         <div class="panel">
@@ -146,9 +146,6 @@ async function renderSettings() {
         <div class="panel">
           <div class="panel-row"><span class="k">每位作者最多新采<small>已下载的不计数，0 = 不限</small></span><span class="v"><input id="csMaxNew" type="number" min="0" step="1" value="${Number(cs.maxNew) || 0}" style="width:90px"><span class="muted">条</span></span></div>
           <div class="panel-row"><span class="k">发布时间范围<small>留空不限 · 翻到起始日期之前自动停</small></span><span class="v"><input id="csStart" type="date" value="${esc(cs.startDate || '')}"><span class="muted">至</span><input id="csEnd" type="date" value="${esc(cs.endDate || '')}"></span></div>
-          <div class="panel-row"><span class="k">作品类型</span><span class="v"><select id="csKind" class="ipt">
-              ${[[0, '横竖均采 + 图集'], [1, '仅横屏视频'], [2, '仅竖屏视频'], [3, '只采图集']].map(([v, t]) => `<option value="${v}" ${Number(cs.videoKind) === v ? 'selected' : ''}>${t}</option>`).join('')}
-            </select><label><input id="csAlbums" type="checkbox" ${(cs.albums || Number(cs.videoKind) === 3) ? 'checked' : ''} ${Number(cs.videoKind) === 3 ? 'disabled' : ''}> 下载图集</label></span></div>
           <div class="panel-row"><span class="k">视频最长时长<small>0 = 不限</small></span><span class="v"><input id="csMaxDur" type="number" min="0" value="${Number(cs.maxDur) || 0}" style="width:90px"><span class="muted">秒</span></span></div>
         </div>
         <div class="set-group-t">内容过滤</div>
@@ -160,9 +157,8 @@ async function renderSettings() {
         <div class="set-group-t">保存与命名</div>
         <div class="panel">
           <div class="panel-row"><span class="k">目录结构</span><span class="v"><label><input id="csByYear" type="checkbox" ${ck('byYear')}> 分年度（2026年）</label><label><input id="csByQuarter" type="checkbox" ${ck('byQuarter')}> 分季度（第4季度）</label><span class="muted">存进作者现有目录</span></span></div>
-          <div class="panel-row"><span class="k">附加保存</span><span class="v"><label><input id="csSetTime" type="checkbox" ${ck('setFileTime')}> 文件时间 = 发布时间</label><label><input id="csCover" type="checkbox" ${ck('cover')}> 存封面</label><label><input id="csMusic" type="checkbox" ${ck('music')}> 存原声 mp3</label></span></div>
-          <div class="panel-row"><span class="k">文件名模板</span><span class="v"><input id="csTpl" value="${esc(cs.tpl || '%ID_%Desc')}" style="width:210px"><span class="muted">文案保留</span><input id="csDescLen" type="number" min="0" max="200" value="${cs.descLen === undefined ? 88 : Number(cs.descLen) || 0}" style="width:70px"><span class="muted">字</span></span></div>
-          <div class="panel-row"><span class="k">文案清理</span><span class="v"><label><input id="csStrip" type="checkbox" ${ck('strip')}> 去掉 # @ 符号</label></span></div>
+          <div class="panel-row"><span class="k">附加保存</span><span class="v"><label><input id="csSetTime" type="checkbox" ${ck('setFileTime')}> 文件时间 = 发布时间</label><label><input id="csCover" type="checkbox" ${ck('cover')}> 存封面</label></span></div>
+          <div class="panel-row"><span class="k">文件名模板</span><span class="v"><input id="csTpl" value="${esc(cs.tpl || '%ID_%Desc')}" style="width:210px"><span class="muted">标题保留</span><input id="csDescLen" type="number" min="0" max="200" value="${cs.descLen === undefined ? 88 : Number(cs.descLen) || 0}" style="width:70px"><span class="muted">字</span></span></div>
         </div>
         <div class="set-group-t">节奏与去重</div>
         <div class="panel">
@@ -171,7 +167,7 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">下载失败重试<small>网络抖动时单条重试次数</small></span><span class="v"><input id="csRetries" type="number" min="1" max="8" step="1" value="${Number(cs.retries) || 3}" style="width:70px"><span class="muted">次</span></span></div>
             <div class="panel-row"><span class="k">同时采集作者数<small>默认 3 个作者并行采集；遇到风控/连续失败自动降并发，稳定后自动回升</small></span><span class="v"><input id="csConcurrency" type="number" min="1" max="8" step="1" value="${Number(cs.concurrency) || 3}" style="width:70px"><span class="muted">个（动态调整范围 1～max(设定,5)）</span></span></div>
           <div class="panel-row"><span class="k">去重与翻页</span><span class="v"><label><input id="csSkip" type="checkbox" ${ck('skipExisting')}> 已下载跳过</label><label><input id="csForce" type="checkbox" ${ck('forceAll')}> 日常也全量翻页（慢、风控风险高）</label></span></div>
-          <div class="set-foot">模板标签：%ID %Desc %Author %Date %Year %Month %Day %Time %Ratio %Digg %Comment %Collect %Share · 分年/季目录与旧工具一致：作者/2026年/第4季度/ID_文案.mp4；图集为 ID_文案/0001.jpg + 原声.mp3 · 改动即保存，采集页生效</div>
+          <div class="set-foot">模板标签：%ID %Desc %Author %Date %Year %Month %Day %Time %Ratio %Digg %Comment %Collect %Share · 分年/季目录：作者/2026年/第4季度/BV号_标题.mp4 · 改动即保存，采集页生效</div>
         </div>`)}
       ${sec('dy', 'B站与作者', '账号登录、作者资料、置顶补齐与接口自检', `
         <div class="set-group-t">账号与同步</div>
@@ -183,7 +179,6 @@ async function renderSettings() {
         <div class="set-group-t">作者内容</div>
         <div class="panel">
           <div class="panel-row"><span class="k">作者置顶补齐<small>慢速逐位作者拉取，失败会给出原因</small></span><span class="v" id="pinsVal">等待操作</span><span class="acts"><button class="btn sm" id="pinsBtn">补齐置顶</button><button class="btn sm ghost hidden" id="pinsStop">停止</button><button class="btn sm ghost" id="pinsBulk">批量粘链接</button></span></div>
-          <div class="panel-row"><span class="k">图集背景音乐<small>逐个拉取图集原声 mp3</small></span><span class="v" id="musicVal">--</span><span class="acts"><button class="btn sm" id="musicBtn">采集音乐</button><button class="btn sm ghost hidden" id="musicStopBtn">停止</button></span></div>
           <div class="panel-row"><span class="k">账号修复中心<small>缺 MID / 缺头像 / 置顶未同步，集中处理</small></span><span class="v muted">按作者列出问题并给出修复动作</span><span class="acts"><button class="btn sm ghost" id="repairBtn">打开</button></span></div>
         </div>
         <div class="set-group-t">接口诊断</div>
@@ -200,7 +195,6 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">清理缓存<small>可重新生成，不影响素材文件</small></span><span class="v"></span><span class="acts">
             <button class="btn sm ghost" data-cache="thumbs">缩略图</button>
             <button class="btn sm ghost" data-cache="avatars">头像</button>
-            <button class="btn sm ghost" data-cache="music">音乐</button>
             <button class="btn sm ghost" data-cache="transcode">转码</button></span></div>
         </div>
         <div class="set-group-t">备份与恢复</div>
@@ -246,8 +240,6 @@ async function renderSettings() {
     maxNew: Math.max(0, Number($('#csMaxNew').value) || 0),
     startDate: $('#csStart').value || '',
     endDate: $('#csEnd').value || '',
-    videoKind: Number($('#csKind').value) || 0,
-    albums: Number($('#csKind').value) === 3 ? true : $('#csAlbums').checked,
     maxDur: Math.max(0, Number($('#csMaxDur').value) || 0),
     minLikes: Math.max(0, Number($('#csMinLikes').value) || 0),
     excludeWords: $('#csExWords').value.trim().slice(0, 300),
@@ -259,19 +251,14 @@ async function renderSettings() {
     byQuarter: $('#csByQuarter').checked,
     setFileTime: $('#csSetTime').checked,
     cover: $('#csCover').checked,
-    music: $('#csMusic').checked,
     tpl: $('#csTpl').value.trim() || '%ID_%Desc',
     descLen: Math.max(0, Math.min(200, Number($('#csDescLen').value) || 0)),
-    strip: $('#csStrip').checked,
     gap: Math.max(300, Math.min(8000, Number($('#csGap').value) || 1200)),
     skipExisting: $('#csSkip').checked,
     forceAll: $('#csForce').checked,
   });
   let lastCs = cs;
   $$('[data-sec="collect"] input, [data-sec="collect"] select').forEach((el) => el.addEventListener('change', async () => {
-    const kind3 = Number($('#csKind').value) === 3;
-    if (kind3) $('#csAlbums').checked = true;
-    $('#csAlbums').disabled = kind3;
     if (el.id === 'csStart' || el.id === 'csEnd') {
       const sv = $('#csStart').value, ev = $('#csEnd').value;
       if (sv && ev && sv > ev) {
@@ -382,12 +369,12 @@ async function renderSettings() {
   const showCache = async () => {
     const c = await window.idy.cacheStats().catch(() => null);
     if (!c || !$('#cacheVal')) return;
-    $('#cacheVal').textContent = `缩略图 ${fmtBytes(c.thumbs.bytes)} · 头像 ${fmtBytes(c.avatars.bytes)} · 音乐 ${fmtBytes(c.music.bytes)} · 转码 ${fmtBytes(c.transcode.bytes)}`;
+    $('#cacheVal').textContent = `缩略图 ${fmtBytes(c.thumbs.bytes)} · 头像 ${fmtBytes(c.avatars.bytes)} · 转码 ${fmtBytes(c.transcode.bytes)}`;
   };
   showCache();
   $('#cacheRefresh').onclick = showCache;
   $$('[data-cache]').forEach((b) => b.onclick = async () => {
-    if (!confirm(`清理${({ thumbs: '缩略图', avatars: '头像', music: '背景音乐', transcode: '转码产物' })[b.dataset.cache]}缓存？（可重新生成，素材文件不受影响）`)) return;
+    if (!confirm(`清理${({ thumbs: '缩略图', avatars: '头像', transcode: '转码产物' })[b.dataset.cache]}缓存？（可重新生成，素材文件不受影响）`)) return;
     const r = await window.idy.cacheClear(b.dataset.cache).catch(() => null);
     if (!r) return toast('缓存清理失败');
     toast('缓存已清理');
@@ -487,28 +474,9 @@ async function renderSettings() {
     $('#dyStop').classList.add('hidden');
     toast('已请求停止，处理完当前作者即停');
   };
-  const showMusicStats = async () => {
-    const st = await window.idy.musicStats().catch(() => null);
-    if (!st || !$('#musicVal')) return;
-    $('#musicVal').textContent = `${st.ok} / ${st.withId} 个图集已有音乐（${st.nopay} 个原声版权受限、${st.gone} 个作品已删、${st.nomusic} 个模板无音频）`;
-  };
-  showMusicStats();
-  onLeave(window.idy.onMusicProgress((p) => { if ($('#musicVal')) $('#musicVal').textContent = `已处理 ${p.done}/${p.total} · 成功 ${p.ok} · 跳过 ${p.fail}`; }));
   onLeave(window.idy.onPinsProgress((p) => {
     if ($('#pinsVal')) $('#pinsVal').textContent = `${p.done}/${p.total} · ${p.name || ''}${p.reason ? ' · ' + p.reason : ''} · 已补 ${p.tops} 条置顶${p.failed ? ' · 失败 ' + p.failed : ''}`;
   }));
-  $('#musicBtn').onclick = async () => {
-    const btn = $('#musicBtn');
-    btn.disabled = true; btn.textContent = '采集中…';
-    $('#musicStopBtn').classList.remove('hidden');
-    $('#musicVal').textContent = '正在逐个拉取图集原声…';
-    await window.idy.musicCollect().catch(() => null);
-    if (!$('#musicBtn')) return;
-    btn.disabled = false; btn.textContent = '重新采集';
-    $('#musicStopBtn').classList.add('hidden');
-    await showMusicStats();
-  };
-  $('#musicStopBtn').onclick = async () => { await window.idy.musicStop(); toast('已请求停止，当前图集处理完即停'); };
   $('#pinsBtn').onclick = async () => {
     const btn = $('#pinsBtn');
     btn.disabled = true; btn.textContent = '补齐中…';
@@ -795,7 +763,7 @@ async function renderSource() {
     <div class="panel"><div class="panel-row"><span class="k">状态</span><span class="v">${STATE.scanning ? '<span class="spin"></span> 扫描中' : '已就绪'}</span></div>
     <div class="panel-row"><span class="k">根目录</span><span class="v">${esc(STATE.sourceRoot)}</span></div>
     <div class="panel-row"><span class="k">最近扫描</span><span class="v">${esc(s.lastScan || '尚未扫描')}</span></div>
-    <div class="panel-row"><span class="k">统计</span><span class="v">${s.authors} 作者 / ${fmtCount(s.works)} 视频 / ${fmtCount(s.albums)} 图集 / ${s.mixes} 合集 / ${fmtBytes(s.bytes)}</span></div>
+    <div class="panel-row"><span class="k">统计</span><span class="v">${s.authors} 作者 / ${fmtCount(s.works)} 视频 / ${s.mixes} 合集 / ${fmtBytes(s.bytes)}</span></div>
     <div class="panel-row"><span class="k">进度</span><span class="v" id="srcProg">空闲</span><button class="btn sm ghost hidden" id="srcCancel">取消扫描</button></div>
     <div class="panel-row"><span class="k">操作</span><button class="btn sm" id="scanNow">立即扫描</button><button class="btn sm ghost" id="scanInc">增量更新</button></div></div></div>`;
   let srcBusy = false, srcTimer = null;

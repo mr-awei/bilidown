@@ -115,7 +115,7 @@ class VirtualFeed {
     this.cols = cols;
     const gap = 16;
     this.cellW = (width - gap * (this.cols - 1)) / this.cols;
-    this.coverH = this.cellW * 4 / 3;
+    this.coverH = this.cellW * 9 / 16;
     this.rowH = this.coverH + 72 + 22;
     const rows = Math.ceil(this.items.length / this.cols);
     vspace.style.height = Math.max(600, rows * this.rowH + 40) + 'px';
@@ -161,7 +161,7 @@ function feedPage(mode) {
     <div class="right-tools"><span class="muted" id="feedCount"></span>
       <div class="seg"><button data-density="dense">密</button><button data-density="std">标准</button><button data-density="loose">疏</button></div>
       <button class="btn sm ghost" id="selMode">多选</button></div></div>
-    <div class="chips"><div class="chip active" data-kind="">全部</div><div class="chip" data-kind="video">视频</div><div class="chip" data-kind="album">图集</div></div></div>
+    <div class="chips"><div class="chip active" data-kind="">全部</div><div class="chip" data-kind="video">视频</div></div></div>
     <div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>
     <button class="fab" id="feedRefresh" title="换一批">↻</button>`;
 }

@@ -1029,7 +1029,7 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
   page.innerHTML = `<div class="search-page">
     <div class="page-back"><button class="btn sm ghost" onclick="goBack()">← 返回</button></div>
     <div class="search-head">“${esc(query)}” · ${authorId ? `仅在 <b>${esc(authorName || '该作者')}</b> 的作品中搜索 · ` : ''}找到 <b>${fmtCount(res.total || 0)}</b> 条作品${(res.authors || []).length ? `、${res.authors.length} 位作者` : ''}${res.error ? ' · ' + esc(res.error) : ''}${authorId ? ` <span class="tag-pill" data-scope-clear>× 取消限定</span>` : ''}</div>
-    <div class="search-tabs">${[['all', '综合'], ['video', '视频'], ['album', '图集'], ...(authorId ? [] : [['author', '作者']])].map(([k, v]) => `<div class="t ${tab === k ? 'on' : ''}" data-stab="${k}">${v}</div>`).join('')}
+    <div class="search-tabs">${[['all', '综合'], ['video', '视频'], ...(authorId ? [] : [['author', '作者']])].map(([k, v]) => `<div class="t ${tab === k ? 'on' : ''}" data-stab="${k}">${v}</div>`).join('')}
       <span style="flex:1"></span>
       <select class="mini-sel" id="searchSort">
         ${[['new', '最新发布'], ['old', '最早发布'], ['like', '点赞最多'], ['size', '体积最大']].map(([k, v]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${v}</option>`).join('')}
