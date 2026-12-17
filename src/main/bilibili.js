@@ -78,6 +78,30 @@ class Bilibili {
     return p;
   }
 
+  // 纯 Node https 请求（带分区 Cookie）：Electron net.fetch 走 Chromium 网络栈，
+  // 请求指纹缺浏览器上下文，B 站 WBI 接口会直接 412 request was banned；Node TLS 指纹正常
+  raw(url, { method = 'GET', headers = {}, body = null } = {}) {
+    return new Promise((resolve, reject) => {
+      let u;
+      try { u = new URL(url); } catch (e) { return reject(e); }
+      const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
+      const req = mod.request(u, { method, headers }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode || 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.setTimeout(20000, () => req.destroy(new Error('请求超时')));
+      req.on('error', reject);
+      if (body) req.write(body);
+      req.end();
+    });
+  }
+
+  async cookieHeader(url) {
+    const ck = await this.ses.cookies.get({ url }).catch(() => []);
+    return ck.map((c) => `${c.name}=${c.value}`).join('; ');
+  }
+
   async http(pathName, params = {}, { signed = false, method = 'GET', body = null } = {}) {
     let query = '';
     const merged = { ...params };
@@ -95,23 +119,21 @@ class Bilibili {
       query = new URLSearchParams(merged).toString();
     }
     const url = API + pathName + (query ? '?' + query : '');
-    const net = require('electron').net;
-    const headers = { 'User-Agent': UA, Referer: REFERER, Accept: 'application/json, text/plain, */*' };
+    const headers = {
+      'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com',
+      Accept: 'application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9',
+      Cookie: await this.cookieHeader(url),
+    };
     if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    const res = await net.fetch(url, {
-      method, headers,
-      body: body || undefined,
-      session: this.ses,
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) {
+    const res = await this.raw(url, { method, headers, body: body || null });
+    if (res.status < 200 || res.status >= 300) {
       this.noteRisk(res.status);
       const e = new Error(`HTTP ${res.status}`);
       e.biliBlocked = true; e.dyBlocked = true;
       e.biliCode = res.status;
       throw e;
     }
-    const text = await res.text();
+    const text = res.text;
     if (!text || text[0] !== '{') {
       const e = new Error('接口返回非 JSON（可能被风控降级）');
       e.biliBlocked = true; e.dyBlocked = true;
@@ -135,11 +157,10 @@ class Bilibili {
     try {
       const exist = await this.ses.cookies.get({ domain: '.bilibili.com' });
       if (exist.some((c) => c.name === 'buvid3')) return;
-      const net = require('electron').net;
-      const res = await net.fetch(API + '/x/frontend/finger/spi', {
-        headers: { 'User-Agent': UA, Referer: REFERER }, session: this.ses, signal: AbortSignal.timeout(15000),
-      });
-      const json = await res.json().catch(() => null);
+      const res = await this.raw(API + '/x/frontend/finger/spi', {
+        headers: { 'User-Agent': UA, Referer: REFERER },
+      }).catch(() => null);
+      const json = res ? JSON.parse(res.text || '{}') : null;
       const d = json && json.data;
       if (!d) return;
       const put = (name, value) => this.ses.cookies.set({ url: 'https://www.bilibili.com/', name, value, domain: '.bilibili.com', path: '/', secure: true, httpOnly: false });
@@ -154,12 +175,11 @@ class Bilibili {
     if (this.imgKey && this.subKey && Date.now() - this.keysAt < 10 * 3600 * 1000) return;
     let data = null;
     try {
-      const net = require('electron').net;
-      const res = await net.fetch(API + '/x/web-interface/nav', {
-        headers: { 'User-Agent': UA, Referer: REFERER, Accept: 'application/json' },
-        session: this.ses, signal: AbortSignal.timeout(15000),
-      });
-      const json = await res.json().catch(() => null);
+      const res = await this.raw(API + '/x/web-interface/nav', {
+        headers: { 'User-Agent': UA, Referer: REFERER, Accept: 'application/json', Cookie: await this.cookieHeader(API + '/x/web-interface/nav') },
+      }).catch(() => null);
+      let json = null;
+      try { json = res ? JSON.parse(res.text || '') : null; } catch { json = null; }
       data = json && json.data;
     } catch { data = null; }
     const img = data && data.wbi_img;

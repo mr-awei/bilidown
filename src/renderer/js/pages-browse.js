@@ -1808,7 +1808,8 @@ async function renderProjects() {
     if (r.existing) parts.push(`已存在 ${r.existing}`);
     if (r.restored) parts.push(`恢复 ${r.restored}`);
     if (r.failed) parts.push(`失败 ${r.failed}`);
-    $('#pjAddSum').textContent = `上次结果：${parts.join(' · ') || '没有变化'}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`;
+    const sumEl = $('#pjAddSum');
+    if (sumEl) sumEl.textContent = `上次结果：${parts.join(' · ') || '没有变化'}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`;
     toast(`新增项目完成：${parts.join(' · ') || '没有变化'}`);
     if (r.added && cats.includes('author')) $('#pjLinks').value = '';
     await refreshProjects();
