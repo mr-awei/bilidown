@@ -890,7 +890,9 @@ class Library {
     if (mixId) { where.push('w.mix_id=?'); args.push(mixId); }
     const order = authorId
       ? `(w.pin_at>0 OR w.dy_top=1) DESC, w.pin_at DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ${sort === 'old' ? 'ASC' : 'DESC'}, w.id`
-      : (sort === 'old' ? 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ASC, w.id' : 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, w.id');
+      : sort === 'hot'
+        ? '(COALESCE(w.dy_plays,0) + COALESCE(w.dy_likes,0) * 5 + COALESCE(w.dy_collects,0) * 8) DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, w.id'
+        : (sort === 'old' ? 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ASC, w.id' : 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, w.id');
     const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`)
       .all(...args, limit, offset);
     return rows.map((w) => ({ ...mapWork(w), pinned: !!(w.dy_top || w.pin_at > 0), dyTop: !!w.dy_top, userPin: !!w.pin_at }));

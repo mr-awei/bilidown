@@ -92,21 +92,24 @@ async function refreshTlPreview() {
   const token = tl;
   const ms = tl.mode === 'gif' ? tl.start : tl.pos;
   const v = $('#vid');
-  let url = '';
+  let url = '', errText = '';
   try {
     await seekTo(v, ms);
     url = await grabFrame(v);
-  } catch (e) {
-    // canvas 被污染（理论上加了 CORS 就不会）：退回主进程 ffmpeg 抽帧
+  } catch (e) { url = ''; }
+  if (!url) {
+    // mpv 截图失败 / canvas 被污染 / 未就绪：统一退回主进程 ffmpeg 抽帧
     const r = await window.idy.framePreview(token.id, ms).catch(() => null);
     if (r && r.dataUrl) url = r.dataUrl;
-    else if (seq === tlPreviewSeq) $('#tlEmpty').textContent = (r && r.error === 'no-ffmpeg') ? '没检测到 ffmpeg：预览不可用，但仍可按时间保存' : '预览不可用';
+    else errText = (r && r.error === 'no-ffmpeg') ? '没检测到 ffmpeg：预览不可用，但仍可按时间保存' : '预览不可用';
   }
   if (seq !== tlPreviewSeq || tl !== token) return;   // 已切时间/关闭/换作品，旧帧不能覆盖
   if (url) {
     $('#tlImg').src = url;
     $('#tlImg').classList.remove('hidden');
     $('#tlEmpty').classList.add('hidden');
+  } else if (errText) {
+    $('#tlEmpty').textContent = errText;
   }
 }
 
@@ -140,8 +143,10 @@ $('#tlEnd').oninput = () => {
 const tlStep = (dir) => {
   if (!tl) return;
   if (tl.mode === 'gif') {
-    if (dir < 0) { tl.start = Math.max(0, tl.start - 40); tl.end = Math.max(tl.start + 200, tl.end - 40); }
-    else { tl.end = Math.min(tl.dur, tl.start + 30000, tl.end + 40); }
+    const span = Math.max(200, Math.min(30000, tl.end - tl.start));
+    const ns = Math.max(0, Math.min(Math.max(0, tl.dur - span), tl.start + dir * 40));
+    tl.start = ns;
+    tl.end = Math.min(tl.dur, ns + span);
     $('#tlStart').value = String(tl.start);
     $('#tlEnd').value = String(tl.end);
   } else {
@@ -189,7 +194,9 @@ $('#tlOk').onclick = async () => {
   const v = $('#vid');
   try {
     await seekTo(v, pos);
-    saved = await window.idy.saveFrame(`${id}-${pos}ms`, await grabFrame(v, 'image/png'));
+    const data = await grabFrame(v, 'image/png');
+    if (!data) throw new Error('empty-frame');
+    saved = await window.idy.saveFrame(`${id}-${pos}ms`, data);
   } catch (e) {
     const r = await window.idy.saveFrameAt(id, pos).catch((x) => ({ error: x.message }));
     saved = r && r.path ? r : null;
@@ -274,6 +281,9 @@ function openPlayer(w, keepPos = false, refetched = false) {
 
   $('#vid').src = w.media;
   $('#vid').currentTime = 0;
+  if ($('#seek')) $('#seek').value = '0';
+  if ($('#curTime')) $('#curTime').textContent = '00:00';
+  if ($('#durTime')) $('#durTime').textContent = '00:00';
   setVolume(savedVolume());
   const startMuted = savedMuted();
   $('#vid').muted = startMuted;

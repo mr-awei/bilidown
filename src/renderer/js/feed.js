@@ -167,7 +167,7 @@ function startFeed(mode) {
     if (typeof clearSelState === 'function') clearSelState();
     if (feed) feed.destroy();
     $('#page').scrollTop = 0;
-    feed = new VirtualFeed($('#page'), { mode, sort: 'new', kind: kind || null });
+    feed = new VirtualFeed($('#page'), { mode, sort: mode === 'hot' ? 'hot' : 'new', kind: kind || null });
   };
   $$('.chip').forEach((c) => c.onclick = () => {
     $$('.chip').forEach((x) => x.classList.toggle('active', x === c));
@@ -221,7 +221,7 @@ async function renderHome(mode) {
       }
     };
   }
-  if (mode !== 'featured') {
+  if (mode !== 'featured' && mode !== 'hot') {
     const stillHome = () => {
       const r = (location.hash || '#/home').split('?')[0];
       return r === '#/home' || r === '#/';

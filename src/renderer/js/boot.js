@@ -81,7 +81,7 @@ window.idy.onScan((p) => {
     toast(`索引完成：${p.authors} 位作者 / ${fmtCount(p.works)} 条作品${p.stopped ? '（已取消，未处理的作者保持原样）' : ''}`);
     refreshState();
     // 后台扫描结束不再重建当前页面：整页重排是「屏幕跳动」的主要来源
-    if (feed && feed.items.length === 0 && (location.hash === '#/home' || location.hash === '#/featured' || location.hash === '')) renderRoute();
+    if (feed && feed.items.length === 0 && (location.hash === '#/home' || location.hash === '#/featured' || location.hash === '#/hot' || location.hash === '')) renderRoute();
   }
   if (p.phase === 'error') {
     hideScanBar();
@@ -120,11 +120,22 @@ window.idy.onWorkDy((p) => {
 });
 function applyDy(card, p) {
   const bot = $('.cov-bot', card);
-  if (bot && p.likes && !$('.lk', bot)) {
-    const s = document.createElement('span');
-    s.className = 'lk';
-    s.textContent = '♥ ' + fmtCount(p.likes);
-    bot.insertBefore(s, bot.firstChild);
+  if (bot && p.likes) {
+    const old = $('.lk', bot);
+    if (old) {
+      if ($('svg', old)) {
+        const tn = old.lastChild;
+        if (tn && tn.nodeType === 3) tn.nodeValue = fmtCount(p.likes);
+        else old.appendChild(document.createTextNode(fmtCount(p.likes)));
+      } else {
+        old.textContent = '♥ ' + fmtCount(p.likes);
+      }
+    } else {
+      const s = document.createElement('span');
+      s.className = 'lk';
+      s.textContent = '♥ ' + fmtCount(p.likes);
+      bot.insertBefore(s, bot.firstChild);
+    }
   }
   if (p.desc) $('.card-desc', card).textContent = p.desc;
 }

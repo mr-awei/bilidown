@@ -1716,6 +1716,7 @@ app.whenReady().then(async () => {
     o.gap = Math.max(300, Math.min(8000, Math.round(Number(o.gap) || 1200)));
     o.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(o.startDate || '')) ? String(o.startDate) : '';
     o.endDate = /^\d{4}-\d{2}-\d{2}$/.test(String(o.endDate || '')) ? String(o.endDate) : '';
+    if (o.startDate && o.endDate && o.startDate > o.endDate) o.endDate = '';
     o.tpl = String(o.tpl || '%ID_%Desc').slice(0, 80) || '%ID_%Desc';
     o.quality = [127, 126, 125, 120, 116, 112, 80, 74, 64, 32, 16].includes(Number(o.quality)) ? Number(o.quality) : 127;
     o.codecPriority = ['avc', 'hevc', 'av1'].includes(String(o.codecPriority)) ? String(o.codecPriority) : 'avc';
@@ -1763,11 +1764,13 @@ app.whenReady().then(async () => {
   let collectRecent = [];
   try { collectRecent = JSON.parse(fs.readFileSync(RECENT_FILE, 'utf8')) || []; } catch { collectRecent = []; }
   // 上次异常退出时残留的「下载中」改成失败，别一直转圈
+  let recentStartupFixed = false;
   for (const r of collectRecent) {
     if (!r || r.status !== 'downloading') continue;
     const doneRow = r.awemeId ? lib.db.prepare('SELECT abs_path FROM work WHERE douyin_id=? AND status=? LIMIT 1').get(r.awemeId, 'ok') : null;
     if (doneRow) { r.status = 'done'; r.progress = 100; r.phase = ''; r.reason = ''; r.file = doneRow.abs_path; }
     else { r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = '上次下载中断'; }
+    recentStartupFixed = true;
   }
   let recentDirty = false;
   let recentSeq = 0;
@@ -1790,6 +1793,7 @@ app.whenReady().then(async () => {
     recentDirty = false;
     try { fs.writeFileSync(RECENT_FILE, JSON.stringify(collectRecent)); } catch { }
   }
+  if (recentStartupFixed) { recentDirty = true; recentSave(); }
   function recentClearAll() {
     collectRecent = [];
     recentSeq = 0;
@@ -2878,7 +2882,7 @@ app.whenReady().then(async () => {
             break;
           }
           lastPage = p;
-          if (t.id) authorStateSet(t.id, { status: 'running', page, fresh, skipped: Math.max(0, seen - fresh), failed: authorFailed, dir: authorDirName, reason: '' });
+          if (t.id) authorStateSet(t.id, { status: 'running', page, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
           let pageFresh = 0, pageFailed = 0, pageExisting = 0;
           for (const it of p.items) {
             if (stopped()) break;
@@ -2932,7 +2936,7 @@ app.whenReady().then(async () => {
               recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
               push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
             } catch (err) {
-              failed++; downloadFailed++; fresh++; pageFresh++; authorFailed++; pageFailed++; lastErrMsg = err.message;
+              failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message;
               recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
               push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
             }
@@ -2973,15 +2977,16 @@ app.whenReady().then(async () => {
         }
         const interrupted = stopped() && !stopAuthor;
         if (!seen) {
-          failed++;
           const reason = interrupted
             ? '已停止，下次继续'
             : (incompleteReason || '没拉到作品：可能需要先登录 B 站，或触发风控；不会自动改绑 MID，可在作者页用主页链接人工核对。');
+          if (!interrupted) failed++;
           if (t.id) authorStateSet(t.id, { status: interrupted ? 'wait' : 'fail', fresh, skipped: 0, failed: authorFailed, reason, dir: authorDirName });
-          push({ target: t.raw || authorName, ok: false, author: authorName, reason });
+          if (interrupted) push({ target: t.raw || authorName, ok: true, author: authorName, summary: '已停止，下次继续' });
+          else push({ target: t.raw || authorName, ok: false, author: authorName, reason });
           recordAuthor(authorName, interrupted ? 'stopped' : 'fail', reason);
         } else {
-          const okNew = fresh - authorFailed;
+          const okNew = fresh;
           const finalFail = authorFailed > 0 || listIncomplete;
           const caughtReason = incrementalCaughtUp
             ? `增量扫描完成：连续 ${st.incrementalPages} 页均已下载；更早历史可用「全量补漏」校验`
@@ -2992,10 +2997,10 @@ app.whenReady().then(async () => {
           if (!interrupted && !listIncomplete) clearRiskStreak();
           if (t.id) authorStateSet(t.id, {
             status: interrupted ? 'wait' : (finalFail ? 'fail' : 'done'),
-            fresh: okNew, skipped: seen - fresh, failed: authorFailed, reason: finalReason, dir: authorDirName,
+            fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
-          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${seen - fresh} 条` });
+          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
           else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条作品下载失败：${lastErrMsg || '未知原因'}`);
@@ -3129,7 +3134,7 @@ app.whenReady().then(async () => {
           let parts = [];
           try { parts = await dy.pages(item.awemeId); } catch { parts = []; }
           if (partSel) parts = parts.filter((p) => Number(p.page) === Number(partSel));
-          if (partSel && !parts.length) { failed++; recentSave(); push({ target: t.raw, ok: false, reason: '没有第 ' + partSel + ' 分 P' }); finishTarget(); continue; }
+          if (partSel && !parts.length) { failed++; downloadFailed++; recentSave(); push({ target: t.raw, ok: false, reason: '没有第 ' + partSel + ' 分 P' }); finishTarget(); continue; }
           if (partSel || parts.length > 1 || (parts.length === 1 && Number(item.durationMs || 0) === 0)) {
             let partNo = 0;
             for (const pg of parts) {

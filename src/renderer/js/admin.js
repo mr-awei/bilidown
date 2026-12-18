@@ -39,7 +39,7 @@ async function renderCol(id) {
   const total = Number(c.count || 0);
   $('#page').innerHTML = pageShell(c.name, `${total} 条作品`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出文案</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空合集</div>`);
-  $('#colRename').onclick = async () => { const name = await askText('重命名', { value: c.name }); if (name) { await window.idy.colSave(name, id); renderCol(id); } };
+  $('#colRename').onclick = async () => { const name = await askText('重命名', { value: c.name }); if (name) { await window.idy.colSave(name, id); renderRoute(); } };
   $('#colDel').onclick = async () => { if (!confirm(`删除合集「${c.name}」？（作品文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
   const ex = $('#colExport');
   if (ex) ex.onclick = async () => {
@@ -49,8 +49,10 @@ async function renderCol(id) {
     const cc = $('#colCapcut');
   if (cc) cc.onclick = async () => {
     toast('正在复制素材…');
-    const r = await window.idy.exportCapcut(id, c.name).catch(() => null);
-    toast(r && r.ok ? `已导出 ${r.n} 组素材：${r.path}` : '已取消导出');
+    const r = await window.idy.exportCapcut(id, c.name).catch((e) => ({ ok: false, error: e.message }));
+    if (!r) toast('已取消导出');
+    else if (r.ok) toast(`已导出 ${r.n} 组素材：${r.path}`);
+    else toast('导出失败：' + (r.error || '未知错误'));
   };
   // 大合集不再一次性渲染，复用信息流的窗口化滚动
   if (total) feed = new VirtualFeed($('#page'), { mode: 'collection', fetcher: (offset, limit) => window.idy.colWorks(id, offset, limit) });

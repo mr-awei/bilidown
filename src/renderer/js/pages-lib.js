@@ -4,10 +4,11 @@
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
 async function renderFavs() {
   const epoch = ROUTE_EPOCH;
+  if (paged) { paged.destroy(); paged = null; }
+  pageQueue = [];
   const page = $('#page');
   const head = await window.idy.favs(0, 1).catch(() => ({ total: 0 }));
   if (!routeAlive(epoch)) return;
-  pageQueue = [];
   page.innerHTML = pageShell('收藏', '本地收藏 · 云端收藏待登录', `<span class="muted">${fmtCount(head.total || 0)} 条</span>`) +
     `<div class="vwrap"><div class="grid" id="favGrid"></div></div>`;
   paged = new PagedList(page, $('#favGrid'), (o, l) => window.idy.favs(o, l),
@@ -18,10 +19,11 @@ async function renderFavs() {
 
 async function renderHistory() {
   const epoch = ROUTE_EPOCH;
+  if (paged) { paged.destroy(); paged = null; }
+  pageQueue = [];
   const page = $('#page');
   const head = await window.idy.history(0, 1).catch(() => ({ total: 0 }));
   if (!routeAlive(epoch)) return;
-  pageQueue = [];
   page.innerHTML = pageShell('观看历史', '本地进度记忆 · 可单条删除', `<span class="muted">${fmtCount(head.total || 0)} 条</span><button class="btn sm ghost" id="histClearAll">清空全部</button>`) +
     `<div class="vwrap"><div id="histList"></div></div>`;
   const row = (w) => `<div class="panel-row" style="cursor:pointer" data-work="${w.id}">
@@ -92,7 +94,7 @@ async function renderSettings() {
     missing: '<span class="pill bad">缺失</span>',
     corrupt: '<span class="pill bad">损坏</span>',
   }[mpvComp?.status] || '<span class="pill">未校验</span>';
-  const appVersion = compState?.appVersion || '0.2.0';
+  const appVersion = compState?.appVersion || '未知';
   const dark = document.documentElement.dataset.theme === 'dark';
   const sw = (id, on) => `<button class="switch ${on ? 'on' : ''}" id="${id}" type="button" role="switch" aria-checked="${on ? 'true' : 'false'}"><i></i></button>`;
   const setSw = (sel, on) => { const el = $(sel); if (el) { el.classList.toggle('on', !!on); el.setAttribute('aria-checked', on ? 'true' : 'false'); } };
@@ -272,7 +274,7 @@ async function renderSettings() {
     minPlays: Math.max(0, Math.round(Number($('#csMinPlays').value) || 0)),
     excludeWords: $('#csExWords').value.trim().slice(0, 300),
     skipTop: $('#csSkipTop').checked,
-    maxPages: Math.max(0, Math.min(300, Number($('#csMaxPages').value) || 0)),
+    maxPages: Math.max(0, Math.min(100000, Number($('#csMaxPages').value) || 0)),
     retries: Math.max(1, Math.min(8, Number($('#csRetries').value) || 3)),
     concurrency: Math.max(1, Math.min(8, Number($('#csConcurrency').value) || 3)),
     byYear: $('#csByYear').checked,
@@ -289,7 +291,7 @@ async function renderSettings() {
     danmaku: $('#csDanmaku').checked,
     danmakuFormat: $('#csDmFormat').value,
     dmFontSize: Math.max(14, Math.min(96, Number($('#csDmFontSize').value) || 36)),
-    dmOpacity: Math.max(0, Math.min(100, Number($('#csDmOpacity').value) || 0)),
+    dmOpacity: $('#csDmOpacity').value === '' ? 85 : Math.max(0, Math.min(100, Number($('#csDmOpacity').value) || 0)),
     dmColor: $('#csDmColor').value || '#ffffff',
     dmFont: ($('#csDmFont').value || 'Microsoft YaHei').trim().slice(0, 40),
     dmArea: Math.max(20, Math.min(100, Number($('#csDmArea').value) || 100)),
@@ -371,7 +373,7 @@ async function renderSettings() {
     const r = await window.idy.errorsClear().catch(() => null);
     if (!routeAlive(epoch)) return;
     if (!r) return toast('清空失败');
-    toast('日志已清空'); renderSettings();
+    toast('日志已清空'); renderRoute();
   };
   let scanBusy = false;
   const runManualScan = async (mode, msg) => {
@@ -461,13 +463,13 @@ async function renderSettings() {
     const r = await window.idy.dyAccountSwitch(uid).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) return toast('切换失败：' + ((r && r.error) || '未知错误'));
     toast('已切换到账号 ' + uid + (r.user ? '（' + (r.user.nickname || '') + '）' : ''));
-    renderSettings();
+    renderRoute();
   });
   $$('[data-acc-del]').forEach((b) => b.onclick = async () => {
     if (!confirm('删除该账号的本地 Cookie 快照？（不会退出当前登录）')) return;
     await window.idy.dyAccountRemove(b.dataset.accDel).catch(() => null);
     toast('快照已删除');
-    renderSettings();
+    renderRoute();
   });
   const ckExp = $('#setCookieExport');
   if (ckExp) ckExp.onclick = async () => {
@@ -483,7 +485,7 @@ async function renderSettings() {
     const r = await window.idy.dyCookieImport(text).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) return toast('导入失败：' + ((r && r.error) || '未知错误'));
     toast(r.loggedIn ? '已导入 ' + r.count + ' 条 Cookie，登录态有效' : '已导入 ' + r.count + ' 条 Cookie，但登录态可能已过期');
-    renderSettings();
+    renderRoute();
   };
   $('#setLogin').onclick = async () => {
     if (dy.loggedIn) {
@@ -837,7 +839,7 @@ async function renderSettings() {
 }
 async function renderSource() {
   const s = STATE.stats;
-  $('#page').innerHTML = `<div class="me-wrap" style="max-width:900px"><div class="feed-title"><button class="btn sm ghost page-back-btn" onclick="goBack()">← 返回</button><h2>数据源</h2><div class="desc">本地 Provider · 只读</div></div>
+  $('#page').innerHTML = `<div class="me-wrap" style="max-width:900px"><div class="feed-title"><button class="btn sm ghost page-back-btn" onclick="goBack()">← 返回</button><h2>数据源</h2><div class="desc">本地数据源 · 只读</div></div>
     <div class="panel"><div class="panel-row"><span class="k">状态</span><span class="v">${STATE.scanning ? '<span class="spin"></span> 扫描中' : '已就绪'}</span></div>
     <div class="panel-row"><span class="k">根目录</span><span class="v">${esc(STATE.sourceRoot)}</span></div>
     <div class="panel-row"><span class="k">最近扫描</span><span class="v">${esc(s.lastScan || '尚未扫描')}</span></div>

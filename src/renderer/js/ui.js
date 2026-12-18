@@ -74,11 +74,17 @@ $('#themeBtn').onclick = toggleTheme;
 const loginBtnEl = $('#loginBtn');
 loginBtnEl.onclick = async () => {
   const btn = loginBtnEl;
+  const st = await window.idy.dyStatus().catch(() => null);
+  if (st && st.loggedIn) {
+    if (playerWork) closePlayer();
+    location.hash = '#/me';
+    return;
+  }
   const old = btn.textContent;
   btn.disabled = true; btn.textContent = '等待扫码…';
   try {
     const r = await window.idy.dyLogin().catch((e) => ({ loggedIn: false, error: e.message }));
-    btn.textContent = r.loggedIn ? '已登录' : old;
+    btn.textContent = r.loggedIn ? ((r.user && r.user.nickname) || '已登录') : old;
     if (r.error) toast('登录失败：' + r.error);
     else toast(r.loggedIn ? `登录成功：${(r.user && r.user.nickname) || ''}` : (r.cancelled ? '已取消登录' : '未完成登录'));
   } finally { btn.disabled = false; if (!btn.textContent || btn.textContent === '等待扫码…') btn.textContent = old; }
@@ -169,7 +175,7 @@ function selRangeTo(id) {
 }
 async function selAction(act) {
   const ids = [...SEL.ids];
-  if (act === 'clear') { SEL.ids.clear(); SEL.on = false; selBar(); $$('#vgrid .card.sel').forEach((c) => c.classList.remove('sel')); return; }
+  if (act === 'clear') { SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar(); paintSel(); return; }
   if (!ids.length) return toast('先选作品');
   if (act === 'pin' || act === 'unpin') {
     let ok = 0, fail = 0;
@@ -455,6 +461,7 @@ $('#likeBtn').onclick = async () => {
 $('#shareBtn').onclick = () => {
   if (!playerWork) return;
   const p = playerWork.absPath || playerWork.relPath || '';
+  if (playerWork.dyId) { copyText('https://www.bilibili.com/video/' + playerWork.dyId, '已复制B站视频链接'); return; }
   if (!p) return toast('这条没有本地文件路径');
   copyText(p, '已复制素材路径');
 };

@@ -89,7 +89,7 @@ async function renderCollect() {
     if (a.status === 'wait') return ['', '等待采集'];
     if (a.status === 'done') {
       if (!a.fresh) return ['ok', `采集完毕，没有新作品${a.failed ? `（失败 ${a.failed}）` : ''}`];
-      return ['ok', `采集完毕，共 ${a.fresh} 新作品，下载成功 ${a.fresh} 个${a.failed ? `（失败 ${a.failed}）` : ''}`];
+      return ['ok', `采集完毕，下载成功 ${a.fresh} 条${a.failed ? `（失败 ${a.failed}）` : ''}`];
     }
     if (a.status === 'fail') return ['bad', `✕ ${String(a.reason || '失败').slice(0, 60)}`];
     return ['', '等待采集'];
@@ -112,11 +112,10 @@ async function renderCollect() {
     if (ps) ps.textContent = `选中 ${avail.filter((a) => picked.has(a.id)).length} / ${avail.length}`;
     const chk = $('#clAllChk');
     if (chk) chk.checked = avail.length > 0 && avail.every((a) => picked.has(a.id));
-    const kw = '';
     const view = caItems.filter((a) => !a.hidden);
     const top = box.scrollTop;
     rows.innerHTML = '';
-    if (!view.length) { rows.innerHTML = `<div class="muted cl-empty">${caItems.length ? '没有匹配的作者' : '没有作者'}</div>`; return; }
+    if (!view.length) { rows.innerHTML = `<div class="muted cl-empty">${caItems.length ? '没有可显示的作者' : '没有作者'}</div>`; return; }
     for (const [viewIdx, a] of view.entries()) {
       const [cls, txt] = caDetail(a);
       const usable = selectable(a);
@@ -147,6 +146,7 @@ async function renderCollect() {
     }
     box.scrollTop = top;
   };
+  let caSig = '';
   const refreshAuthors = async () => {
     const r = await window.idy.collectList().catch(() => null);
     if (!r || !$('#caList')) return;
@@ -177,7 +177,8 @@ async function renderCollect() {
       if (el) el.disabled = caRunning;
     }
     if ($('#collectList')) updateDlTools();
-    paintAuthors();
+    const sig = JSON.stringify({ run: caRunning, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.noWatermark, a.status, a.fresh, a.failed, a.reason]) });
+    if (sig !== caSig) { caSig = sig; paintAuthors(); }
   };
   $('#caList').onclick = (e) => {
     const row = e.target.closest('.cl-row');
@@ -304,23 +305,25 @@ async function renderCollect() {
   const updateDlTools = () => {
     const failRows = recentRows.filter(dlFailed);
     for (const rid of [...dlPicked]) if (!failRows.some((r) => r.rid === rid)) dlPicked.delete(rid);
+    const busyRetry = dlRunning || caRunning;
+    const retryLabel = dlRunning ? '重试中…' : caRunning ? '采集中…' : '';
     const count = $('#dlCount');
     if (count) count.textContent = `共 ${recentRows.length} 条 · 失败 ${failRows.length}`;
     const sum = $('#dlPickSum');
     if (sum) sum.textContent = `选中失败 ${dlPicked.size}`;
     const selectBtn = $('#dlSelectFail');
     if (selectBtn) {
-      selectBtn.disabled = dlRunning || !failRows.length;
+      selectBtn.disabled = busyRetry || !failRows.length;
       selectBtn.textContent = dlPicked.size === failRows.length && failRows.length ? '已全选失败' : '一键选中失败';
     }
     const clearBtn = $('#dlClearSel');
     if (clearBtn) clearBtn.disabled = dlRunning || !dlPicked.size;
     const clearAllBtn = $('#dlClearAll');
-    if (clearAllBtn) clearAllBtn.disabled = dlRunning || caRunning || !recentRows.length;
+    if (clearAllBtn) clearAllBtn.disabled = busyRetry || !recentRows.length;
     const selBtn = $('#dlRetrySel');
-    if (selBtn) { selBtn.disabled = dlRunning || !dlPicked.size; selBtn.textContent = dlRunning ? '重试中…' : `重试选中${dlPicked.size ? `（${dlPicked.size}）` : ''}`; }
+    if (selBtn) { selBtn.disabled = busyRetry || !dlPicked.size; selBtn.textContent = retryLabel || `重试选中${dlPicked.size ? `（${dlPicked.size}）` : ''}`; }
     const allBtn = $('#dlRetryFail');
-    if (allBtn) { allBtn.disabled = dlRunning || !failRows.length; allBtn.textContent = dlRunning ? '重试中…' : `重试全部失败${failRows.length ? `（${failRows.length}）` : ''}`; }
+    if (allBtn) { allBtn.disabled = busyRetry || !failRows.length; allBtn.textContent = retryLabel || `重试全部失败${failRows.length ? `（${failRows.length}）` : ''}`; }
   };
   const paintRecent = () => {
     const box = $('#collectList'), rows = $('#clRows');
@@ -362,12 +365,19 @@ async function renderCollect() {
     box.scrollTop = top;
     updateDlTools();
   };
+  let recentRaf = 0;
+  const scheduleRecentPaint = () => {
+    if (recentRaf) return;
+    recentRaf = requestAnimationFrame(() => { recentRaf = 0; paintRecent(); });
+  };
+  onLeave(() => { if (recentRaf) { cancelAnimationFrame(recentRaf); recentRaf = 0; } });
   const refreshRecent = async () => {
     recentRows = (await window.idy.collectRecent().catch(() => [])) || [];
     if ($('#collectList')) paintRecent();
   };
   const retryDownloads = async (rids) => {
     if (dlRunning) return;
+    if (caRunning) return toast('采集中，请先停止采集再重试失败项');
     const hasRids = Array.isArray(rids) && rids.length;
     if (hasRids) {
       for (const rid of rids) {
@@ -470,13 +480,13 @@ async function renderCollect() {
     if (e.clear) {
       recentRows = [];
       dlPicked.clear();
-      paintRecent();
+      scheduleRecentPaint();
       return;
     }
     const i = recentRows.findIndex((x) => x.rid && x.rid === e.rid);
     if (i >= 0) recentRows[i] = e; else recentRows.unshift(e);
     if (recentRows.length > 400) recentRows.length = 400;
-    paintRecent();
+    scheduleRecentPaint();
   }));
   onLeave(window.idy.onCollectAuthor((a) => {
     if (!$('#caList') || !a || !a.id) return;
@@ -594,9 +604,14 @@ async function renderCollect() {
     const r = await window.idy.collectImportList({ title: '导入采集列表（JSON / CSV / TXT）' }).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) { if (r && r.canceled) return; return toast('导入失败：' + ((r && r.error) || '')); }
     toast(`导入完成：新增 ${r.added} · 已存在 ${r.existing} · 恢复 ${r.restored} · 失败 ${r.failed}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`);
-    if (typeof renderCollect === 'function') location.reload();
+    if (typeof renderRoute === 'function') renderRoute(); else location.reload();
   };
   let streamPick = null;
+  $('#collectInput').addEventListener('input', () => {
+    if (!streamPick) return;
+    streamPick = null;
+    if ($('#collectSum')) $('#collectSum').textContent = '链接内容已修改，请重新点「探流选择」';
+  });
   $('#probeStreamBtn').onclick = async () => {
     const text = $('#collectInput').value.trim();
     const m = text.match(/BV[0-9A-Za-z]{10}/);
@@ -639,6 +654,7 @@ async function renderCollect() {
     if (!r || !r.ok) { if (r && r.canceled) return; return toast('导入失败：' + ((r && r.error) || '')); }
     const ta = $('#collectInput');
     ta.value = ta.value.trim() ? ta.value.trim() + '\n' + r.text : r.text;
+    if (streamPick) { streamPick = null; if ($('#collectSum')) $('#collectSum').textContent = '已导入新链接，请重新点「探流选择」'; }
     toast(`已导入 ${r.count} 条任务到输入框`);
   };
   $('#collectGo').onclick = async () => {
@@ -1005,7 +1021,7 @@ async function renderAuthors() {
       if (!r || !r.ok) return toast('移除失败：' + ((r && r.error) || ''));
       if (!routeAlive(epoch)) return;
       toast('已从关注列表移除，作品保留；可在作者项目管理恢复');
-      renderAuthors();
+      renderRoute();
     }
   };
 }
@@ -1028,7 +1044,6 @@ async function renderAuthor(id) {
   const statsHTML = group
     ? `<div class="author-stats">
         <span><b>${fmtCount(a.workCount)}</b><small>本地作品</small></span>
-        <span><b id="groupCloudCount">--</b><small>${group === '我的点赞' ? 'B站点赞' : 'B站收藏'}</small></span>
         <span><b>${a.mixes.length}</b><small>合集</small></span>
       </div>`
     : `<div class="author-stats">
@@ -1055,10 +1070,7 @@ async function renderAuthor(id) {
     <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${fmtYmd(t.ts)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
     <div id="authorBody"></div>`;
 
-  if (group) {
-    const cloud = $('#groupCloudCount');
-    if (cloud) cloud.textContent = fmtCount(a.workCount || 0);
-  } else {
+  if (!group) {
     if ($('#dyHomeBtn')) $('#dyHomeBtn').onclick = () => {
       if (!a.secUid) return toast('这位作者没有 MID');
       window.idy.openExternal('https://space.bilibili.com/' + a.secUid);
@@ -1122,8 +1134,15 @@ async function renderAuthor(id) {
     tlActive = i;
     $$('.atl-item', page).forEach((x) => x.classList.toggle('on', Number(x.dataset.tl) === i));
   };
+  const tlVisibleDate = () => {
+    const cards = $$('#vgrid .card');
+    if (!cards.length) return '';
+    const edge = page.getBoundingClientRect().top + 120;
+    const pick = cards.find((c) => c.getBoundingClientRect().bottom > edge) || cards[cards.length - 1];
+    return $('.date', pick)?.textContent || '';
+  };
   const tlByScroll = () => {
-    const d = document.querySelector('#vgrid .card .date')?.textContent || '';
+    const d = tlVisibleDate();
     const m = d.match(/^(\d{4})-(\d{2})/);
     if (!m) return;
     const i = tl.findIndex((t) => t.year === Number(m[1]) && t.month === Number(m[2]));
@@ -1133,7 +1152,7 @@ async function renderAuthor(id) {
   page.addEventListener('scroll', tlByScroll, { passive: true });
   onLeave(() => { page.removeEventListener('scroll', tlByScroll); if (window._tlScroll === tlByScroll) window._tlScroll = null; });
   const markTop = () => {
-    const d = document.querySelector('#vgrid .card .date')?.textContent || '';
+    const d = tlVisibleDate();
     const m = d.match(/^(\d{4})-(\d{2})/);
     if (!m) return;
     const i = tl.findIndex((t) => t.year === Number(m[1]) && t.month === Number(m[2]));
@@ -1360,7 +1379,7 @@ async function renderProjects() {
   <div class="pg">
     <div class="panel pj-card">
       <div class="pj-add-hd">
-        <span>请在下方文本框输入支持的链接再点击“新增项目”按钮：</span>
+        <span>粘贴作者主页链接 / MID（每行一个，可用「链接|自定义名称」），再点击“新增项目”：</span>
         <span class="pj-cats"><b>主链接添加项目：</b>
           <label><input id="pjCatAuthor" type="checkbox" checked> 作者作品</label>
         </span>
@@ -1368,7 +1387,7 @@ async function renderProjects() {
       <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：作者主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称"></textarea>
       <div class="pj-actions">
         <button class="btn sm" id="pjAddBtn">新增项目</button>
-        <button class="btn sm ghost" id="pjBackBtn">返回主界面</button>
+        <button class="btn sm ghost" id="pjBackBtn">返回采集列表</button>
         <button class="btn sm ghost" id="pjImportDbBtn">导入其他数据库</button>
         <span class="muted" id="pjAddSum"></span>
       </div>

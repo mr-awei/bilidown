@@ -142,6 +142,7 @@ window.idy.onLibraryReloaded((p) => {
 });
 
 async function renderRoute() {
+  if (typeof noteRouteHash === 'function') noteRouteHash();
   stopHoverPreview();
   runLeaveCleanups();
   // 换页清空多选，避免上一页的多选模式/已选状态带到新页面
@@ -168,7 +169,8 @@ async function renderRoute() {
   $$('.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
 
   let fn;
-  if (route === '#/featured' || route === '#/hot') fn = () => renderHome('featured');
+  if (route === '#/featured') fn = () => renderHome('featured');
+  else if (route === '#/hot') fn = () => renderHome('hot');
   else if (route === '#/home' || route === '#/') fn = () => renderHome('new');
   else if (route === '#/authors') fn = renderAuthors;
   else if (route === '#/collect') fn = renderCollect;

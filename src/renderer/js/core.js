@@ -122,9 +122,28 @@ function parentRoute(hash = location.hash || '#/home') {
   const head = hash.split('?')[0].split('/').slice(0, 2).join('/');
   return ROUTE_PARENT[head] || '#/home';
 }
+// 内部路由返回栈：不依赖 history.length（Electron 初始历史会让 history.back 退到未预期页面）
+const NAV_TRAIL = [];
+let lastNavHash = '';
+let navSkipPush = false;
+function noteRouteHash() {
+  const cur = location.hash || '#/home';
+  if (!navSkipPush && lastNavHash && lastNavHash !== cur) {
+    if (NAV_TRAIL[NAV_TRAIL.length - 1] !== lastNavHash) NAV_TRAIL.push(lastNavHash);
+    if (NAV_TRAIL.length > 60) NAV_TRAIL.shift();
+  }
+  navSkipPush = false;
+  lastNavHash = cur;
+}
 function goBack() {
-  if (history.length > 1) { history.back(); return; }
-  location.hash = parentRoute();
+  const cur = location.hash || '#/home';
+  while (NAV_TRAIL.length && NAV_TRAIL[NAV_TRAIL.length - 1] === cur) NAV_TRAIL.pop();
+  const prev = NAV_TRAIL.pop();
+  const target = (prev && prev !== cur) ? prev : parentRoute();
+  if (target && target !== cur) {
+    navSkipPush = true;
+    location.hash = target;
+  }
 }
 
 let HY = '';
@@ -139,7 +158,7 @@ function cardHTML(w) {
   const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
   const text = w.desc || w.title || '无文案';
   const plays = w.plays > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7L8 5Z"/></svg>${fmtCount(w.plays)}</span>` : '';
-  const likes = w.likes > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 20s-7-4.4-7-9.3c0-2.5 2-4.4 4.3-4.4 1.4 0 2.4.7 2.7 1.5.3-.8 1.3-1.5 2.7-1.5 2.3 0 4.3 1.9 4.3 4.4 0 4.9-7 9.3-7 9.3Z"/></svg>${fmtCount(w.likes)}</span>` : '';
+  const likes = w.likes > 0 ? `<span class="cstat lk"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 20s-7-4.4-7-9.3c0-2.5 2-4.4 4.3-4.4 1.4 0 2.4.7 2.7 1.5.3-.8 1.3-1.5 2.7-1.5 2.3 0 4.3 1.9 4.3 4.4 0 4.9-7 9.3-7 9.3Z"/></svg>${fmtCount(w.likes)}</span>` : '';
   return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || ''}">
     <div class="cover">
       <div class="ph">▶</div>
