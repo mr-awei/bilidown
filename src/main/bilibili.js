@@ -311,11 +311,23 @@ class Bilibili {
     const { res } = await this._rangeOpen(url, start, end, timeoutMs, 0, shouldStop);
     const ws = fs.createWriteStream(outFile, { flags: append ? 'a' : 'w' });
     let got = 0;
+    let lastDataAt = Date.now();
+    // 分片看门狗：30 秒一个字节都没到直接断开，换线路重试（否则死连接要等满 5 分钟 socket 超时）
+    const stall = setInterval(() => {
+      if (Date.now() - lastDataAt > 30000) {
+        clearInterval(stall);
+        const e = new Error('CDN 长时间无数据（已自动换线路）');
+        e.stalled = true;
+        res.destroy(e);
+      }
+    }, 5000);
+    res.on('close', () => clearInterval(stall));
     res.on('data', (c) => {
       if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
+      lastDataAt = Date.now();
       got += c.length; if (onBytes) onBytes(c.length);
     });
-    await pipeline(res, ws);
+    try { await pipeline(res, ws); } finally { clearInterval(stall); }
     if (got !== end - start + 1) throw new Error('分片长度不完整');
   }
 
@@ -329,9 +341,9 @@ class Bilibili {
     if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     const pathMod = require('node:path');
     try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
-    // 选第一条支持 Range 的线路探测总大小
+    // 选第一条支持 Range 的线路探测总大小（最多试 4 条，避免探测本身耗掉几分钟）
     let url = '', total = 0;
-    for (const u of list) {
+    for (const u of list.slice(0, 4)) {
       try { const t = await this._probeRange(u, 20000); if (t >= 2 * 1024 * 1024) { url = u; total = t; break; } } catch { }
     }
     if (!url || !total) {
@@ -386,7 +398,9 @@ class Bilibili {
             for (let a = 0; a < 3; a++) {
               try {
                 if (have < len) {
-                  await this._downloadChunk(url, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
+                  // 第 2、3 次换下一条线路（主地址/backup/镜像站轮换），别再撞同一个不回数据的节点
+                  const alt = a === 0 ? url : (list[(Math.max(0, list.indexOf(url)) + a) % list.length] || url);
+                  await this._downloadChunk(alt, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
                 }
                 let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
                 if (now !== len) throw new Error('分片长度不完整');
