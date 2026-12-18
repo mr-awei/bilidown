@@ -1,6 +1,6 @@
 {
   "name": "bilidown",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "哔哩哔哩 PC 风格的本地素材采集下载播放器，素材目录只读，不污染。",
   "main": "src/main/main.js",
   "private": true,
@@ -18,10 +18,38 @@
   "build": {
     "appId": "com.bilidown.app",
     "productName": "bilidown",
-    "directories": { "output": "release" },
-    "files": ["src/**/*", "package.json", "build/icon.png", "build/icon.ico", "!data/**/*", "!release/**/*"],
-    "extraResources": [{ "from": "vendor/mpv", "to": "mpv", "filter": ["mpv.exe", "fonts.conf"] }],
-    "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "build/icon.png",
+      "build/icon.ico",
+      "!data/**/*",
+      "!release/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/mpv",
+        "to": "mpv",
+        "filter": [
+          "mpv.exe",
+          "fonts.conf"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
