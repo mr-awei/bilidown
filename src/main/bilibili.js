@@ -484,11 +484,13 @@ class Bilibili {
 
 // ---------- 字段归一化 ----------
 
+function httpsUrl(u) { return String(u || '').replace(/^http:\/\//, 'https://'); }
+
 function normalizeUser(c) {
   const mid = String(c.mid || c.uid || '');
   return {
     secUid: mid, uid: mid, nickname: c.name || '', signature: c.sign || '',
-    avatar: c.face || '', workCount: Number(c.archive_count || 0),
+    avatar: httpsUrl(c.face), workCount: Number(c.archive_count || 0),
     likeCount: 0, followerCount: Number(c.fans || c.follower || 0),
     followingCount: Number(c.following || 0), douyinId: mid,
   };
@@ -502,7 +504,7 @@ function normalizeSpaceItem(v) {
     createTime: (v.pubdate || v.created || 0) * 1000,
     durationMs: parseBiliDuration(v.length || v.duration) * 1000,
     width: 0, height: 0,
-    coverUrl: v.pic || '', dynamicCoverUrl: '',
+    coverUrl: httpsUrl(v.pic), dynamicCoverUrl: '',
     likes: 0, comments: Number(v.comment || 0), collects: 0, shares: 0,
     plays: Number(v.play || 0), danmaku: Number(v.video_review || 0),
     secUid: String(v.mid || ''), nickname: v.author || '', avatar: '',
@@ -522,12 +524,12 @@ function normalizeVideo(v) {
     createTime: v.pubdate ? v.pubdate * 1000 : (v.created ? v.created * 1000 : 0),
     durationMs: (v.duration || 0) * 1000,
     width: Number(dim.width || 0), height: Number(dim.height || 0),
-    coverUrl: v.pic || '', dynamicCoverUrl: '',
+    coverUrl: httpsUrl(v.pic), dynamicCoverUrl: '',
     likes: Number(st.like || 0), comments: Number(st.reply || 0),
     collects: Number(st.favorite || 0), shares: Number(st.share || 0),
     plays: Number(st.view || 0), danmaku: Number(st.danmaku || 0),
     secUid: String(owner.mid || v.mid || ''), nickname: owner.name || v.author || '',
-    avatar: owner.face || v.avatar || '',
+    avatar: httpsUrl(owner.face || v.avatar),
     mixId: '', mixTitle: '', musicUrl: '', musicTitle: '', musicAuthor: '', musicDurationMs: 0,
     imageCount: 0, videoUrls: [], videoUrl: '', imageUrls: [], isTop: 0,
     pages: v.pages || [],
@@ -539,9 +541,9 @@ function normalizeSearchItem(v) {
   return {
     awemeId: v.bvid, aid: v.aid, cid: 0,
     desc: v.description || '', title: v.title || '',
-    createTime: v.pubdate ? v.pubdate * 1000 : 0,
-    durationMs: parseBiliDuration(v.duration) * 1000,
-    width: 0, height: 0, coverUrl: v.pic || '',
+    createTime: (v.pubdate || v.created || 0) * 1000,
+    durationMs: parseBiliDuration(v.length || v.duration) * 1000,
+    width: 0, height: 0, coverUrl: httpsUrl(v.pic),
     likes: Number(v.like || 0), comments: Number(v.review || 0), collects: 0, shares: 0,
     plays: Number(v.play || 0), danmaku: Number(v.video_review || 0),
     secUid: String(v.mid || ''), nickname: v.author || '', avatar: '',

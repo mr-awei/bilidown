@@ -1339,7 +1339,7 @@ class Library {
       ON CONFLICT(id) DO UPDATE SET abs_path=excluded.abs_path, size=excluded.size, mtime=excluded.mtime, status='ok',
         video_url=CASE WHEN excluded.video_url<>'' THEN excluded.video_url ELSE video_url END`)
       .run(workId, authorId, authorName, awemeId, 'video', title, fileName, relPath,
-        file, size, Date.now(), coverPath, ct, url, Number(item.durationMs) || 0, ct, yq[0], yq[1]);
+        file, size, Date.now(), coverPath, ct, usedUrl, Number(item.durationMs) || 0, ct, yq[0], yq[1]);
     this.refreshCounts();
     return { ok: true, kind: 'video', workId, file, size, md: needMd };
   }
