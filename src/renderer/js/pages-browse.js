@@ -75,7 +75,7 @@ async function renderCollect() {
 
   // —— 左：采集列表（作者）——
   let caItems = [];
-  let caRunning = false, caPaused = false;
+  let caRunning = false, caPaused = false, caStopping = false;
   const picked = new Set();
   const dispName = (a) => a.alias || a.name;
   const selectable = (a) => !!(a.secUid && a.dirRel && !a.blocked && !a.hidden);
@@ -152,6 +152,7 @@ async function renderCollect() {
     caItems = r.items || [];
     caRunning = !!r.running;
     caPaused = !!r.paused;
+    caStopping = caRunning && !!r.stopping;
     if (first) for (const a of caItems) if (selectable(a)) picked.add(a.id);
     const ids = new Set(caItems.filter(selectable).map((a) => a.id));
     for (const id of [...picked]) if (!ids.has(id)) picked.delete(id);
@@ -159,10 +160,16 @@ async function renderCollect() {
     $('#caFull').disabled = caRunning;
     $('#caPending').disabled = caRunning;
     $('#caPick').disabled = caRunning;
-    $('#caStop').disabled = !caRunning;
-    if ($('#caPause')) { $('#caPause').disabled = !caRunning; $('#caPause').textContent = caPaused ? '继续' : '暂停'; }
+    if ($('#caStop')) {
+      $('#caStop').disabled = !caRunning || caStopping;
+      $('#caStop').textContent = caStopping ? '正在停止…' : '停止';
+    }
+    if ($('#caPause')) {
+      $('#caPause').disabled = !caRunning || caStopping;
+      $('#caPause').textContent = caPaused ? '继续' : '暂停';
+    }
     const cs = $('#colState');
-    if (cs) cs.textContent = caRunning ? (caPaused ? '已暂停' : '采集中…') : '空闲';
+    if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : '采集中…')) : '空闲';
     for (const id of ['colQuality', 'colAudio']) {
       const el = $('#' + id);
       if (el) el.disabled = caRunning;
@@ -474,7 +481,7 @@ async function renderCollect() {
     clearInterval(pollTimer);
     pollTimer = setInterval(() => {
       if (!$('#caList')) { clearInterval(pollTimer); return; }
-      if (caRunning) refreshAuthors();
+      refreshAuthors();
     }, 1200);
   };
   let collectStarting = false;
@@ -512,7 +519,21 @@ async function renderCollect() {
     startCollect({ onlyPending: false, authorIds: ids }, (r) => `已开始增量采集 ${r.started} 位作者`);
   };
   $('#caPending').onclick = () => startCollect({ onlyPending: true, fullScan: true }, (r) => `继续全量校验 ${r.started} 位未完成作者`);
-  $('#caStop').onclick = async () => { await window.idy.dyCollectStop(); toast('已请求停止，当前这条下完就收手'); };
+  $('#caStop').onclick = async () => {
+    if (caStopping) return;
+    caStopping = true;
+    if ($('#caStop')) { $('#caStop').disabled = true; $('#caStop').textContent = '正在停止…'; }
+    if ($('#colState')) $('#colState').textContent = '正在停止…';
+    if ($('#caSum')) $('#caSum').textContent = '正在停止…当前这条下完即结束';
+    const ok = await window.idy.dyCollectStop().catch((e) => { toast('停止失败：' + (e.message || '未知错误')); return false; });
+    if (!ok) {
+      caStopping = false;
+      await refreshAuthors();
+      return;
+    }
+    toast('已请求停止，当前这条下完就收手');
+    refreshAuthors();
+  };
   $('#caPause').onclick = async () => {
     const r = await window.idy.dyCollectPause(!caPaused).catch(() => null);
     if (!r || !r.ok) return toast('当前没有运行中的采集任务');

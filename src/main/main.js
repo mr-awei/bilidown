@@ -1893,7 +1893,7 @@ app.whenReady().then(async () => {
       };
     });
   }
-  rpc('collect:list', () => ({ running: collectState.running, paused: collectState.paused, items: collectAuthorsList() }));
+  rpc('collect:list', () => ({ running: collectState.running, paused: collectState.paused, stopping: !!(collectState.running && collectState.stop), items: collectAuthorsList() }));
   rpc('collect:stateReset', (_e, id) => {
     if (id) { delete authorStateMap[id]; broadcast('collect:author', { id }); }
     else authorStateMap = {};

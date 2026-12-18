@@ -453,7 +453,7 @@ async function renderSettings() {
     setSw('#themeRow', document.documentElement.dataset.theme === 'dark');
     toast('已切换主题');
   };
-  $('[data-acc-switch]').forEach((b) => b.onclick = async () => {
+  $$('[data-acc-switch]').forEach((b) => b.onclick = async () => {
     const uid = b.dataset.accSwitch;
     if (!confirm('切换到账号 ' + uid + '？')) return;
     const r = await window.idy.dyAccountSwitch(uid).catch((e) => ({ ok: false, error: e.message }));
@@ -461,7 +461,7 @@ async function renderSettings() {
     toast('已切换到账号 ' + uid + (r.user ? '（' + (r.user.nickname || '') + '）' : ''));
     renderSettings();
   });
-  $('[data-acc-del]').forEach((b) => b.onclick = async () => {
+  $$('[data-acc-del]').forEach((b) => b.onclick = async () => {
     if (!confirm('删除该账号的本地 Cookie 快照？（不会退出当前登录）')) return;
     await window.idy.dyAccountRemove(b.dataset.accDel).catch(() => null);
     toast('快照已删除');
