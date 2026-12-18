@@ -305,9 +305,15 @@ async function renderCollect() {
       ds.title = r.desc || '';
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
       const st = document.createElement('div');
-      let txt = '下载中…', cls = 'cl-st-run';
+      let txt = '准备下载…', cls = 'cl-st-run';
       if (r.status === 'done') { txt = '下载成功'; cls = 'cl-st-ok'; }
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
+      else if (r.status === 'downloading') {
+        const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
+        const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'video' ? '视频 ' : '';
+        txt = r.progress ? `下载中 ${ph}${pct}%` : '准备下载…';
+        if (pct > 0) { row.classList.add('dling'); row.style.setProperty('--p', pct + '%'); }
+      }
       st.className = 'stt2 ' + cls; st.textContent = txt; st.title = txt;
       row.appendChild(idx); row.appendChild(cb); row.appendChild(nm); row.appendChild(ds); row.appendChild(du); row.appendChild(st);
       rows.appendChild(row);

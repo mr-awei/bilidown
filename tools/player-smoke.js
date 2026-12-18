@@ -50,10 +50,10 @@ function hitTest(x, y) {
     return '(命中测试失败) ' + e.message;
   }
 }
-// "BIDY 画面" 窗口里最大的那个就是浮层窗口
+// "bilidown 画面" 窗口里最大的那个就是浮层窗口
 function overlayWindowRect() {
   try {
-    const out = ps('zorder.ps1', [], { BIDY_ZFILTER: 'BIDY 画面' });
+    const out = ps('zorder.ps1', [], { BILIDOWN_ZFILTER: 'bilidown 画面' });
     const list = [];
     for (const line of out.split(/\r?\n/)) {
       const m = /^\s*TOP\s+(.*?)\s+\[([^\]]*)\]\s+(\d+)\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)/.exec(line);
@@ -173,7 +173,7 @@ function check(name, ok, detail) {
     '--user-data-dir=' + path.join(tmp, 'profile'),
     ROOT,
   ], {
-    env: { ...process.env, BIDY_DATA_DIR: dataDir },
+    env: { ...process.env, BILIDOWN_DATA_DIR: dataDir },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';
@@ -294,7 +294,7 @@ function check(name, ok, detail) {
     // 用 Win32 SW_RESTORE 恢复并激活窗口：CDP 的 winMax() 不会把窗口带到前台，
     // 那样真实鼠标点击会打到 IDE 上（测试环境里 IDE 盖着 app）
     ps('winctl.ps1', ['-mode', 'restore'], {
-      BIDY_WTITLE: Buffer.from('BIDY · 哔哩本地版', 'utf8').toString('base64'),
+      BILIDOWN_WTITLE: Buffer.from('bilidown · 哔哩本地版', 'utf8').toString('base64'),
     });
     await waitFor(async () => { const r = overlayWindowRect(); return !!r && r.x >= 0 && r.w > 800; });
     const restoredRect = overlayWindowRect();

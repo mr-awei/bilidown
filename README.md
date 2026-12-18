@@ -1,4 +1,4 @@
-# BIDY — 哔哩哔哩作者作品本地采集下载播放器
+# bilidown — 哔哩哔哩作者作品本地采集下载播放器
 
 B 站电脑版风格的本地素材采集下载播放器，素材目录只读，不污染。工程由 IDY（抖音版）按同一套软件逻辑移植，平台接口替换为哔哩哔哩 Web 接口。
 
@@ -7,7 +7,7 @@ B 站电脑版风格的本地素材采集下载播放器，素材目录只读，
 首个可运行版本已在 `E:\bilidown` 落地：Electron + SQLite 索引 + B 站风格 UI。
 
 - 素材扫描：默认 `F:\Bilibili工具x64\作品\作者作品`，可在设置页改为任意目录（写入 `data/config.json`）
-- 本地库：`E:\bilidown\data\library.db`（开发版）；安装版在 `%APPDATA%\BIDY\data`
+- 本地库：`E:\bilidown\data\library.db`（开发版）；安装版在 `%APPDATA%\bilidown\data`
 - 已实现：推荐/精选网格、作者主页、搜索、全屏播放、小窗、本地评论、点赞/收藏/历史、深浅主题、索引重建
 - 采集链路：粘贴 UP 主空间主页链接（`space.bilibili.com/<MID>`）或稿件链接（`/video/BV…`、`/av…`、`b23.tv` 短链），批量采集列表内作者的全部稿件；按 MID 校验作者身份，防串目录
 - 下载落盘：DASH 视频流 + 音频流分别下载，ffmpeg 合并为 mp4；封面、简介、发布时间、播放/弹幕/点赞/评论/收藏/分享数一并入库
@@ -28,7 +28,7 @@ B 站电脑版风格的本地素材采集下载播放器，素材目录只读，
 - 启动后在后台校验 `mpv.exe` 等运行组件的体积与 SHA256；新版本首次启动、覆盖安装和全新安装都会执行检查。
 - 发现组件缺失或哈希不匹配时，自动从国内 GitHub 代理镜像下载固定版本压缩包；下载包和解压文件均通过 SHA256 校验后才安装到 `data/components/`，不替换系统 PATH 中的 mpv。
 - 设置 → 通用中可查看播放内核状态，也可手动点「校验并修复」。修复完成后重新播放或重启应用生效。
-- 可用 `BIDY_MPV` 指定自定义 mpv 路径，用 `BIDY_MPV_URLS` 追加私有下载镜像（多个地址用分号分隔）。
+- 可用 `BILIDOWN_MPV` 指定自定义 mpv 路径，用 `BILIDOWN_MPV_URLS` 追加私有下载镜像（多个地址用分号分隔）。
 
 ## 界面与稳定性
 
@@ -48,7 +48,7 @@ npm test           # 单元测试（node:test）
 npm run dist       # 生成 Windows 安装包到 release\
 ```
 
-安装包：`release\BIDY Setup 0.1.0.exe`，安装时可自选目录，桌面/开始菜单快捷方式为“BIDY 哔哩本地版”。
+安装包：`release\bilidown Setup 0.1.0.exe`，安装时可自选目录，桌面/开始菜单快捷方式为“bilidown”。
 
 ## 目录
 

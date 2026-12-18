@@ -31,7 +31,7 @@ async function downloadFile(url, dest, onProgress) {
     res = await fetch(url, {
       redirect: 'follow',
       signal: ctrl.signal,
-      headers: { 'User-Agent': 'BIDY-Component-Installer' },
+      headers: { 'User-Agent': 'bilidown-Component-Installer' },
     });
   } finally {
     clearTimeout(timer);
@@ -124,7 +124,7 @@ class ComponentManager extends EventEmitter {
 
   paths(comp) {
     const out = [];
-    const envKey = `BIDY_${String(comp.id).toUpperCase()}_EXE`;
+    const envKey = `BILIDOWN_${String(comp.id).toUpperCase()}_EXE`;
     if (process.env[envKey]) out.push(process.env[envKey]);
     out.push(path.join(this.dir, comp.id, comp.file));
     if (this.resourcesPath && comp.resourceDir) {
@@ -162,7 +162,7 @@ class ComponentManager extends EventEmitter {
         return result;
       }
     }
-    // 系统 PATH 里的版本不由 BIDY 管理，存在即可用，不强行替换用户环境。
+    // 系统 PATH 里的版本不由 bilidown 管理，存在即可用，不强行替换用户环境。
     const system = await this.findSystem(comp.file).catch(() => '');
     if (system) {
       const result = { id: comp.id, name: comp.name, status: 'external', file: system };
@@ -301,7 +301,7 @@ class ComponentManager extends EventEmitter {
   }
 
   downloadUrls(comp) {
-    const envKey = `BIDY_${String(comp.id).toUpperCase()}_URLS`;
+    const envKey = `BILIDOWN_${String(comp.id).toUpperCase()}_URLS`;
     const extra = String(process.env[envKey] || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
     return [...extra, ...(comp.archive?.urls || [])];
   }

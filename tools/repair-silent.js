@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data');
-const FFMPEG = process.env.BIDY_FFMPEG || 'D:\\ffmpeg\\bin\\ffmpeg.exe';
+const FFMPEG = process.env.BILIDOWN_FFMPEG || 'D:\\ffmpeg\\bin\\ffmpeg.exe';
 app.setPath('userData', path.join(app.getPath('appData'), 'bilidown'));
 
 function probe(file) {

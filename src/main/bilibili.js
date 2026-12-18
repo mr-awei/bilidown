@@ -102,7 +102,7 @@ class Bilibili {
   }
 
   // 单条 CDN 下载：Node https 直连 + 分区 Cookie/Referer，跟随 302，先写 .part 再改名
-  async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0) {
+  async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0, onProgress = null) {
     let u;
     try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { throw new Error('下载地址无效'); }
     const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
@@ -118,7 +118,7 @@ class Bilibili {
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
           res.resume();
           const next = new URL(res.headers.location, u).href;
-          this._downloadOnce(next, dest, timeoutMs, referer, redirects + 1).then(resolve, reject);
+          this._downloadOnce(next, dest, timeoutMs, referer, redirects + 1, onProgress).then(resolve, reject);
           return;
         }
         if (st !== 200 && st !== 206) {
@@ -132,7 +132,11 @@ class Bilibili {
         try { fs.mkdirSync(require('node:path').dirname(dest), { recursive: true }); } catch { }
         const ws = fs.createWriteStream(tmp);
         let size = 0;
-        res.on('data', (c) => { size += c.length; });
+        const total = Number(res.headers['content-length'] || 0);
+        res.on('data', (c) => {
+          size += c.length;
+          if (onProgress) { try { onProgress(size, total); } catch { } }
+        });
         pipeline(res, ws).then(() => {
           if (!size) { try { fs.rmSync(tmp, { force: true }); } catch { } return reject(new Error('下载内容为空')); }
           try { fs.rmSync(dest, { force: true }); fs.renameSync(tmp, dest); } catch (e) { return reject(e); }
@@ -149,14 +153,14 @@ class Bilibili {
   }
 
   // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
-  async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1 } = {}) {
+  async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null } = {}) {
     const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
     if (!list.length) throw new Error('没有可用的下载地址');
     let lastErr = null;
     for (const url of list) {
       for (let a = 0; a < attempts; a++) {
         try {
-          const size = await this._downloadOnce(url, dest, timeoutMs);
+          const size = await this._downloadOnce(url, dest, timeoutMs, undefined, 0, onProgress);
           if (size >= minSize) return size;
           lastErr = new Error('下载内容不完整');
         } catch (e) {
@@ -601,7 +605,7 @@ function normalizeUser(c) {
 function normalizeSpaceItem(v) {
   return {
     awemeId: v.bvid, aid: v.aid, cid: 0,
-    desc: v.description || '', title: v.title || '',
+    desc: v.description || v.title || '', title: v.title || v.description || '',
     createTime: (v.pubdate || v.created || 0) * 1000,
     durationMs: parseBiliDuration(v.length || v.duration) * 1000,
     width: 0, height: 0,
@@ -621,7 +625,7 @@ function normalizeVideo(v) {
   const dim = v.dimension || {};
   return {
     awemeId: v.bvid, aid: v.aid, cid: v.cid || (v.pages && v.pages[0] && v.pages[0].cid) || 0,
-    desc: v.desc || '', title: v.title || '',
+    desc: v.desc || v.title || '', title: v.title || v.desc || '',
     createTime: v.pubdate ? v.pubdate * 1000 : (v.created ? v.created * 1000 : 0),
     durationMs: (v.duration || 0) * 1000,
     width: Number(dim.width || 0), height: Number(dim.height || 0),
@@ -641,7 +645,7 @@ function normalizeVideo(v) {
 function normalizeSearchItem(v) {
   return {
     awemeId: v.bvid, aid: v.aid, cid: 0,
-    desc: v.description || '', title: v.title || '',
+    desc: v.description || v.title || '', title: v.title || v.description || '',
     createTime: (v.pubdate || v.created || 0) * 1000,
     durationMs: parseBiliDuration(v.length || v.duration) * 1000,
     width: 0, height: 0, coverUrl: httpsUrl(v.pic),

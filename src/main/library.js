@@ -20,7 +20,7 @@ function electronNet() { try { return require('electron').net; } catch { return 
 let ffmpegBin = '';
 function ffmpegBinPath() {
   if (ffmpegBin) return ffmpegBin;
-  const cands = [process.env.BIDY_FFMPEG, 'D:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffmpeg.exe'];
+  const cands = [process.env.BILIDOWN_FFMPEG, 'D:\\ffmpeg\\bin\\ffmpeg.exe', 'C:\\ffmpeg\\bin\\ffmpeg.exe'];
   for (const c of cands) {
     if (c && fs.existsSync(c)) { ffmpegBin = c; return ffmpegBin; }
   }
@@ -1196,8 +1196,8 @@ class Library {
     const bili = require('./bilibili').default;
     if (!bili || typeof bili.download !== 'function') throw new Error('当前环境不支持下载');
     // 统一走 Node https 多线路重试下载（带分区 Cookie / Referer），失败返回 0 由上层决定是否中止
-    const get = async (url, dest) => {
-      try { return await bili.download([url], dest, { timeoutMs: 180000, attempts: 2 }); } catch { return 0; }
+    const get = async (url, dest, onP = null) => {
+      try { return await bili.download([url], dest, { timeoutMs: 180000, attempts: 2, onProgress: onP }); } catch { return 0; }
     };
     // 设置文件时间为作品发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
@@ -1241,7 +1241,7 @@ class Library {
     const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
-        const n = await get(u, file);
+        const n = await get(u, file, (d, t) => onProgress({ phase: 'download', percent: t ? Math.min(95, d / t * 95) : 0 }));
         if (n) { size = n; usedUrl = u; break; }
       }
       if (!size) throw new Error('视频直链下载失败（已重试备用线路）');
@@ -1281,7 +1281,8 @@ class Library {
         const vFile = path.join(tmpDir, 'v.m4s');
         const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
         let vSize = 0, vErr = null;
-        try { vSize = await bili.download(vUrls, vFile, { attempts: 3, timeoutMs: 300000 }); } catch (e) { vErr = e; }
+        onProgress({ phase: 'video', percent: 0 });
+        try { vSize = await bili.download(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: (d, t) => onProgress({ phase: 'video', percent: t ? Math.min(70, d / t * 70) : 0 }) }); } catch (e) { vErr = e; }
         if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
         let aFile = '', aSize = 0, aErr = null;
         // 有音频流就必须下到并合并进去；全部失败直接报错，不再退化保存无声视频
@@ -1290,8 +1291,9 @@ class Library {
           const candUrls = [cand.url, ...(cand.backupUrls || []), cand.backupUrl].filter(Boolean);
           if (!candUrls.length) continue;
           const candFile = path.join(tmpDir, `a-${ai}.m4s`);
+          onProgress({ phase: 'audio', percent: 70 });
           try {
-            const n = await bili.download(candUrls, candFile, { attempts: 3, timeoutMs: 180000 });
+            const n = await bili.download(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: (d, t) => onProgress({ phase: 'audio', percent: 70 + (t ? Math.min(20, d / t * 20) : 0) }) });
             if (n > 0) { aFile = candFile; aSize = n; break; }
           } catch (e) { aErr = e; }
         }
@@ -1299,6 +1301,7 @@ class Library {
           throw new Error('音频流下载失败（已重试全部备用线路），为避免生成无声视频已中止：' + (aErr && aErr.message || '空文件'));
         }
         usedUrl = v.url;
+        onProgress({ phase: 'merge', percent: 92 });
         const merged = await this._mergeDash(vFile, aFile, file);
         if (!merged) throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
       } finally {
@@ -1322,6 +1325,7 @@ class Library {
       .run(workId, authorId, authorName, awemeId, 'video', title, fileName, relPath,
         file, size, Date.now(), coverPath, ct, usedUrl, Number(item.durationMs) || 0, ct, yq[0], yq[1]);
     this.refreshCounts();
+    onProgress({ phase: 'done', percent: 100 });
     return { ok: true, kind: 'video', workId, file, size, md: needMd };
   }
 

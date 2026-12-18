@@ -31,9 +31,9 @@ const PIPE_CONNECT_RETRY = 40;
 
 function mpvCandidates() {
   const out = [];
-  if (process.env.BIDY_MPV) out.push(process.env.BIDY_MPV);
+  if (process.env.BILIDOWN_MPV) out.push(process.env.BILIDOWN_MPV);
   // 自动修复下载到可写数据目录的版本优先，避免安装目录损坏/无写权限。
-  if (process.env.BIDY_COMPONENT_DIR) out.push(path.join(process.env.BIDY_COMPONENT_DIR, 'mpv', 'mpv.exe'));
+  if (process.env.BILIDOWN_COMPONENT_DIR) out.push(path.join(process.env.BILIDOWN_COMPONENT_DIR, 'mpv', 'mpv.exe'));
   // 开发态：<repo>/vendor/mpv/mpv.exe；打包态：resources/mpv/mpv.exe
   out.push(path.join(__dirname, '..', '..', 'vendor', 'mpv', 'mpv.exe'));
   if (process.resourcesPath) out.push(path.join(process.resourcesPath, 'mpv', 'mpv.exe'));
@@ -154,8 +154,8 @@ class MpvEngine extends EventEmitter {
       '--input-default-bindings=no',
       '--input-vo-keyboard=no',
       '--no-window-dragging',
-      '--title=BIDY 播放器',
-      '--audio-client-name=BIDY',
+      '--title=bilidown 播放器',
+      '--audio-client-name=bilidown',
       // 不同素材的原生响度差得很多：统一按 -16 LUFS 归一化，避免一条震耳一条听不见。
       '--af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]',
       // 在线直链也走 mpv，带 referer 才能稳定取流。
@@ -167,8 +167,8 @@ class MpvEngine extends EventEmitter {
       // 不传 --focus-on-open / --no-focus-on-open：这个选项在某些构建上会让 mpv 直接退出，
       // 焦点由 surface 窗口的 focusable:false 保证。
     ];
-    // --no-terminal 会把报错也吞掉，排查问题时用 BIDY_MPV_DEBUG=1 落日志
-    if (process.env.BIDY_MPV_DEBUG) {
+    // --no-terminal 会把报错也吞掉，排查问题时用 BILIDOWN_MPV_DEBUG=1 落日志
+    if (process.env.BILIDOWN_MPV_DEBUG) {
       try {
         const logFile = path.join(os.tmpdir(), `idy-mpv-${process.pid}.log`);
         args.push(`--log-file=${logFile}`);
@@ -180,7 +180,7 @@ class MpvEngine extends EventEmitter {
     if (wid) args.push(`--wid=${wid}`);
     if (Array.isArray(this.opt.extraArgs)) args.push(...this.opt.extraArgs);
 
-    if (process.env.BIDY_MPV_DEBUG) this.emit('log', this.bin + ' ' + args.join(' '));
+    if (process.env.BILIDOWN_MPV_DEBUG) this.emit('log', this.bin + ' ' + args.join(' '));
     try {
       this.child = spawn(this.bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {

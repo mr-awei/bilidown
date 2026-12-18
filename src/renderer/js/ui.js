@@ -219,7 +219,7 @@ async function selAction(act) {
     const csv = rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
-    a.download = `BIDY_选中_${ids.length}条.csv`;
+    a.download = `BILIDOWN_选中_${ids.length}条.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     toast('已导出 CSV');

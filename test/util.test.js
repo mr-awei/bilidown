@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 
-process.env.BIDY_DATA_DIR = process.env.BIDY_DATA_DIR || path.join(__dirname, '..', 'data');
+process.env.BILIDOWN_DATA_DIR = process.env.BILIDOWN_DATA_DIR || path.join(__dirname, '..', 'data');
 
 const { parseName, cleanTitle, idOf, isInside } = require('../src/main/library');
 const { isTopOf } = require('../src/main/bilibili');

@@ -30,5 +30,5 @@ public class IdyWin {
   }
 }
 "@
-$title = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:BIDY_WTITLE))
+$title = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:BILIDOWN_WTITLE))
 [IdyWin]::Restore($title)

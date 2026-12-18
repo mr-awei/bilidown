@@ -14,6 +14,7 @@ const { MpvEngine } = require('./mpv');
 const { ComponentManager } = require('./components');
 let config = null;
 
+app.setName('bilidown');
 const isDev = !app.isPackaged;
 // 数据目录迁移后，新位置记在 userData/location.json，下次启动从这里读
 const LOCATION_FILE = path.join(app.getPath('userData'), 'location.json');
@@ -24,9 +25,9 @@ function dataDirOverride() {
   } catch { }
   return '';
 }
-const DATA_DIR = process.env.BIDY_DATA_DIR || dataDirOverride() || (isDev ? path.join(__dirname, '..', '..', 'data') : path.join(app.getPath('userData'), 'data'));
+const DATA_DIR = process.env.BILIDOWN_DATA_DIR || dataDirOverride() || (isDev ? path.join(__dirname, '..', '..', 'data') : path.join(app.getPath('userData'), 'data'));
 // 自动修复的组件放在可写数据目录；mpv 启动候选路径会读这个变量。
-process.env.BIDY_COMPONENT_DIR = path.join(DATA_DIR, 'components');
+process.env.BILIDOWN_COMPONENT_DIR = path.join(DATA_DIR, 'components');
 
 let win = null;
 let miniWin = null;
@@ -328,7 +329,7 @@ function createTray() {
     }
     if (!icon || icon.isEmpty()) return;
     tray = new Tray(icon);
-    tray.setToolTip('BIDY · 哔哩本地版');
+    tray.setToolTip('bilidown · 哔哩本地版');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: '显示主界面', click: () => showMainWindow() },
       { type: 'separator' },
@@ -337,7 +338,7 @@ function createTray() {
       { label: '设置', click: () => { showMainWindow(); try { if (win && !win.isDestroyed()) win.webContents.send('tray:nav', '#/settings'); } catch { } } },
       { type: 'separator' },
       { label: '隐藏到托盘', click: () => hideMainToTray() },
-      { label: '退出 BIDY', click: () => { isQuitting = true; app.quit(); } }
+      { label: '退出 bilidown', click: () => { isQuitting = true; app.quit(); } }
     ]));
     tray.on('click', () => showMainWindow());
     tray.on('double-click', () => showMainWindow());
@@ -348,7 +349,7 @@ function hideMainToTray() {
   try { if (mpv) mpv.setHostMinimized(true); } catch { }
   try { win.hide(); } catch { }
   try { if (miniWin && !miniWin.isDestroyed()) miniWin.hide(); } catch { }
-  if (tray) { try { tray.setToolTip('BIDY · 哔哩本地版（已隐藏到托盘，单击恢复）'); } catch { } }
+  if (tray) { try { tray.setToolTip('bilidown · 哔哩本地版（已隐藏到托盘，单击恢复）'); } catch { } }
 }
 function showMainWindow() {
   if (!win || win.isDestroyed()) {
@@ -361,14 +362,14 @@ function showMainWindow() {
     win.focus();
     if (mpv) { mpv.setHostMinimized(false); applyMpvRect(); }
   } catch { }
-  if (tray) { try { tray.setToolTip('BIDY · 哔哩本地版'); } catch { } }
+  if (tray) { try { tray.setToolTip('bilidown · 哔哩本地版'); } catch { } }
 }
 
 function createWindow() {
   const saved = config ? config.get('windowBounds') : null;
   const opts = {
     width: 1440, height: 900, minWidth: 1080, minHeight: 680,
-    show: false, frame: false, backgroundColor: '#161823',
+    show: false, frame: false, backgroundColor: '#161823', title: 'bilidown',
     icon: path.join(__dirname, '..', '..', 'build', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
@@ -413,7 +414,7 @@ function createWindow() {
   };
   win.on('moved', saveBounds);
   win.on('resized', saveBounds);
-  // 关闭按钮：默认隐藏到托盘继续后台运行；从托盘「退出 BIDY」或系统退出时真正关闭
+  // 关闭按钮：默认隐藏到托盘继续后台运行；从托盘「退出 bilidown」或系统退出时真正关闭
   win.on('close', (e) => {
     if (isQuitting) return;
     let toTray = true;
@@ -597,6 +598,7 @@ app.on('web-contents-created', (_e, wc) => {
   wc.setWindowOpenHandler(({ url }) => (deny(url, 'window-open') ? { action: 'deny' } : { action: 'allow' }));
 });
 
+app.setAppUserModelId('com.bilidown.app');
 app.whenReady().then(async () => {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   initLog(DATA_DIR);
@@ -858,7 +860,7 @@ app.whenReady().then(async () => {
   rpc('export:desc', async (_e, scope) => {
     const { dialog } = require('electron');
     const rows = lib.exportDescriptions(scope || {});
-    const r = await dialog.showSaveDialog(win, { title: '导出文案', defaultPath: 'BIDY-文案.txt', filters: [{ name: '文本', extensions: ['txt'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出文案', defaultPath: 'bilidown-文案.txt', filters: [{ name: '文本', extensions: ['txt'] }] });
     if (r.canceled || !r.filePath) return null;
     const text = rows.map((x) => [x.author, x.title, x.desc, x.url].filter(Boolean).join(' | ')).join('\n');
     await require('node:fs/promises').writeFile(r.filePath, text, 'utf8');
@@ -1039,7 +1041,7 @@ app.whenReady().then(async () => {
     const { dialog } = require('electron');
     const nameMap = { works: '作品列表', authors: '作者列表', watch: '观看记录' };
     const r = await dialog.showSaveDialog(win, {
-      title: '导出 CSV', defaultPath: `BIDY-${nameMap[kind] || kind}.csv`,
+      title: '导出 CSV', defaultPath: `bilidown-${nameMap[kind] || kind}.csv`,
       filters: [{ name: 'CSV', extensions: ['csv'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -1095,7 +1097,7 @@ app.whenReady().then(async () => {
     const sec = (Math.max(0, ms || 0) / 1000).toFixed(2);
     const r = await dialog.showSaveDialog(win, {
       title: '保存这一帧',
-      defaultPath: `BIDY_${row.douyin_id || id}_${sec.replace('.', '_')}s.png`,
+      defaultPath: `BILIDOWN_${row.douyin_id || id}_${sec.replace('.', '_')}s.png`,
       filters: [{ name: 'PNG', extensions: ['png'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -1118,7 +1120,7 @@ app.whenReady().then(async () => {
     const { dialog } = require('electron');
     const r = await dialog.showSaveDialog(win, {
       title: '导出 GIF 片段',
-      defaultPath: `BIDY_${row.douyin_id || id}_${from.toFixed(1)}-${(from + span).toFixed(1)}s.gif`,
+      defaultPath: `BILIDOWN_${row.douyin_id || id}_${from.toFixed(1)}-${(from + span).toFixed(1)}s.gif`,
       filters: [{ name: 'GIF', extensions: ['gif'] }]
     });
     if (r.canceled || !r.filePath) return null;
@@ -1140,7 +1142,7 @@ app.whenReady().then(async () => {
     const row = lib.db.prepare('SELECT abs_path,title,douyin_id FROM work WHERE id=?').get(id);
     if (!row) return null;
     const { dialog } = require('electron');
-    const r = await dialog.showSaveDialog(win, { title: '导出 GIF', defaultPath: `BIDY_${row.douyin_id || id}.gif`, filters: [{ name: 'GIF', extensions: ['gif'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出 GIF', defaultPath: `BILIDOWN_${row.douyin_id || id}.gif`, filters: [{ name: 'GIF', extensions: ['gif'] }] });
     if (r.canceled || !r.filePath) return null;
     const ff = ffmpegPath();
     if (!ff) return { error: 'no-ffmpeg' };
@@ -1400,10 +1402,13 @@ app.whenReady().then(async () => {
       for (let i = 0; i < list.length; i++) {
         if (downloadStop) break;
         const it = list[i];
-        taskUpdate(task, { percent: (i / list.length) * 100, note: `${it.nickname || it.authorName || ''} · ${i + 1}/${list.length}` });
+        taskUpdate(task, { percent: (i / list.length) * 100, note: `${it.nickname || it.authorName || it.title || ''} · ${i + 1}/${list.length}` });
         try {
+          let lastPct = -1;
           await lib.downloadAweme(it, (p) => {
-            if (p.phase === 'image' && p.total) taskUpdate(task, { note: `图集 ${p.done}/${p.total}` });
+            const pct = Math.round(Number(p && p.percent) || 0);
+            if (pct === lastPct) return; lastPct = pct;
+            taskUpdate(task, { percent: ((i + pct / 100) / list.length) * 100, note: `${it.nickname || it.authorName || it.title || ''} · ${i + 1}/${list.length} · ${pct}%` });
           }, { group: typeof group === 'string' ? group : '' });
           ok++;
         } catch (err) {
@@ -1648,7 +1653,12 @@ app.whenReady().then(async () => {
   let collectRecent = [];
   try { collectRecent = JSON.parse(fs.readFileSync(RECENT_FILE, 'utf8')) || []; } catch { collectRecent = []; }
   // 上次异常退出时残留的「下载中」改成失败，别一直转圈
-  for (const r of collectRecent) if (r && r.status === 'downloading') { r.status = 'fail'; r.reason = '上次下载中断'; }
+  for (const r of collectRecent) {
+    if (!r || r.status !== 'downloading') continue;
+    const doneRow = r.awemeId ? lib.db.prepare('SELECT abs_path FROM work WHERE douyin_id=? AND status=? LIMIT 1').get(r.awemeId, 'ok') : null;
+    if (doneRow) { r.status = 'done'; r.progress = 100; r.phase = ''; r.reason = ''; r.file = doneRow.abs_path; }
+    else { r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = '上次下载中断'; }
+  }
   let recentDirty = false;
   let recentSeq = 0;
   function recentPush(row) {
@@ -1687,10 +1697,11 @@ app.whenReady().then(async () => {
     const st = collectSettings();
     let success = 0, failed = 0;
     for (const entry of rows) {
-      recentUpdate(entry, { status: 'downloading', reason: '', retryAt: Date.now() });
+      recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
       try {
         const item = await dy.detail(entry.awemeId);
         if (!item) throw new Error('拿不到作品详情（可能需要登录、触发风控或作品已删除）');
+        if (!entry.desc && item.title) entry.desc = item.title;
         let dirRel = String(entry.dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
         let expectedSecUid = '';
         if (!dirRel || entry.author) {
@@ -1704,16 +1715,26 @@ app.whenReady().then(async () => {
           }
         }
         if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
-        const res = await lib.downloadAweme(item, () => { }, {
+        let rPct = -1, rAt = 0;
+        const res = await lib.downloadAweme(item, (p) => {
+          if (!p) return;
+          const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+          if (pct < rPct) rPct = -1;
+          if (pct === rPct && p.phase === entry.phase) return;
+          const now = Date.now();
+          if (now - rAt < 120 && pct < 100) return;
+          rAt = now; rPct = pct;
+          recentUpdate(entry, { progress: pct, phase: p.phase || 'download' });
+        }, {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
           requireAuthorMatch: !!expectedSecUid,
         });
-        recentUpdate(entry, { status: 'done', file: (res && res.file) || entry.file || '', reason: '' });
+        recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '' });
         success++;
       } catch (err) {
         const msg = (err && err.message) || '重试失败';
-        recentUpdate(entry, { status: 'fail', reason: msg });
+        recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: msg });
         failed++;
       }
       recentSave();
@@ -1889,10 +1910,10 @@ app.whenReady().then(async () => {
     const fmt = ['csv', 'txt'].includes(opt.format) ? opt.format : 'json';
     const rows = collectExportRows();
     const filters = fmt === 'json' ? [{ name: 'JSON', extensions: ['json'] }] : fmt === 'csv' ? [{ name: 'CSV / Excel', extensions: ['csv'] }] : [{ name: '文本', extensions: ['txt'] }];
-    const r = await dialog.showSaveDialog(win, { title: '导出采集列表', defaultPath: `BIDY-采集列表-${stampName()}.${fmt}`, filters });
+    const r = await dialog.showSaveDialog(win, { title: '导出采集列表', defaultPath: `bilidown-采集列表-${stampName()}.${fmt}`, filters });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
     let text;
-    if (fmt === 'json') text = JSON.stringify({ app: 'BIDY', type: 'collect-authors', version: 1, exportedAt: Date.now(), items: rows }, null, 2);
+    if (fmt === 'json') text = JSON.stringify({ app: 'bilidown', type: 'collect-authors', version: 1, exportedAt: Date.now(), items: rows }, null, 2);
     else if (fmt === 'csv') {
       text = '\uFEFF' + ['名称,自定义名称,MID,保存目录,作品数,已屏蔽,主页链接',
         ...rows.map((x) => [x.name, x.alias, x.secUid, x.dirRel, x.workCount, x.blocked ? 1 : 0, x.home].map(csvCell).join(','))].join('\r\n');
@@ -2116,7 +2137,7 @@ app.whenReady().then(async () => {
   rpc('projects:importDatabase', async () => {
     const { dialog } = require('electron');
     if (collectState.running) return { ok: false, error: '采集中，稍后再导入' };
-    const r = await dialog.showOpenDialog(win, { title: '导入其他数据库 / 项目列表（BIDY library.db / JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '数据库或列表', extensions: ['db', 'sqlite', 'sqlite3', 'json', 'csv', 'txt'] }] });
+    const r = await dialog.showOpenDialog(win, { title: '导入其他数据库 / 项目列表（bilidown library.db / JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '数据库或列表', extensions: ['db', 'sqlite', 'sqlite3', 'json', 'csv', 'txt'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
     const file = r.filePaths[0];
     if (/\.(db|sqlite3?|sqlite)$/i.test(file)) {
@@ -2154,7 +2175,7 @@ app.whenReady().then(async () => {
       let dirs = [];
       try { dirs = fs.readdirSync(r.filePaths[0], { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { }
       if (!dirs.length) return { ok: false, error: '所选目录里没有录制主播文件夹' };
-      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 BIDY 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到作者目录后用扫描索引）` };
+      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 bilidown 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到作者目录后用扫描索引）` };
     }
     const r = await dialog.showOpenDialog(win, { title: '导入旧版本采集项目（JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '采集项目列表', extensions: ['json', 'csv', 'txt'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
@@ -2166,10 +2187,10 @@ app.whenReady().then(async () => {
   });
   rpc('collect:exportRecent', async () => {
     const { dialog } = require('electron');
-    const r = await dialog.showSaveDialog(win, { title: '导出下载列表', defaultPath: `BIDY-下载列表-${stampName()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出下载列表', defaultPath: `bilidown-下载列表-${stampName()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
     try {
-      fs.writeFileSync(r.filePath, JSON.stringify({ app: 'BIDY', type: 'collect-recent', version: 1, exportedAt: Date.now(), items: collectRecent }, null, 2), 'utf8');
+      fs.writeFileSync(r.filePath, JSON.stringify({ app: 'bilidown', type: 'collect-recent', version: 1, exportedAt: Date.now(), items: collectRecent }, null, 2), 'utf8');
     } catch (e) { return { ok: false, error: e.message }; }
     return { ok: true, path: r.filePath, count: collectRecent.length };
   });
@@ -2486,11 +2507,11 @@ app.whenReady().then(async () => {
     };
 
     // 单条下载：网络抖动重试 N 次；「没有可用地址」这类是作品本身的问题，不重试
-    const downloadOne = async (item, dir, expectedSecUid = '', requireAuthorMatch = false) => {
+    const downloadOne = async (item, dir, expectedSecUid = '', requireAuthorMatch = false, onProgress = () => { }) => {
       let lastErr = null;
       for (let attempt = 0; attempt < st.retries; attempt++) {
         try {
-          return await lib.downloadAweme(item, () => { }, {
+          return await lib.downloadAweme(item, onProgress, {
             group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen,
             setFileTime: st.setFileTime, cover: st.cover, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
@@ -2656,16 +2677,27 @@ app.whenReady().then(async () => {
             }
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
             const dir = dirFor(authorDirName, it);
-            const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: it.desc || '', durationMs: it.durationMs || 0, status: 'downloading', reason: '', kind: 'video', dir: dir.dirRel });
+            const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: it.desc || it.title || '', durationMs: it.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
+            let lastPct = -1, lastAt = 0;
+            const onProg = (p) => {
+              if (!p) return;
+              const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+              if (pct < lastPct) lastPct = -1;
+              if (pct === lastPct && p.phase === entry.phase) return;
+              const now = Date.now();
+              if (now - lastAt < 120 && pct < 100) return;
+              lastAt = now; lastPct = pct;
+              recentUpdate(entry, { progress: pct, phase: p.phase || 'download' });
+            };
             try {
-              const res = await downloadOne(full, dir, t.secUid, true);
+              const res = await downloadOne(full, dir, t.secUid, true, onProg);
               downloaded++; fresh++; pageFresh++;
               if (diskIds) diskIds.add(String(it.awemeId));
-              recentUpdate(entry, { status: 'done', file: res && res.file });
-              push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc });
+              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+              push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
             } catch (err) {
               failed++; downloadFailed++; fresh++; pageFresh++; authorFailed++; pageFailed++; lastErrMsg = err.message;
-              recentUpdate(entry, { status: 'fail', reason: err.message });
+              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
               push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
             }
             recentSave();
@@ -2796,16 +2828,27 @@ app.whenReady().then(async () => {
           worksSeen++;
           if (skipExisting && hasLocal(item.awemeId)) { push({ target: t.raw, ok: true, skipped: true, title: item.desc }); skipped++; continue; }
           const singleDir = dirFor(existingAuthorDir(item.secUid, item.nickname) || Library.safeName(item.nickname || 'B站下载') || 'B站下载', item);
-          const sEntry = recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: item.desc || '', durationMs: item.durationMs || 0, status: 'downloading', reason: '', kind: 'video', dir: singleDir.dirRel });
+          const sEntry = recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: item.desc || item.title || '', durationMs: item.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: singleDir.dirRel });
+          let sPct = -1, sAt = 0;
+          const sProg = (p) => {
+            if (!p) return;
+            const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+            if (pct < sPct) sPct = -1;
+            if (pct === sPct && p.phase === sEntry.phase) return;
+            const now = Date.now();
+            if (now - sAt < 120 && pct < 100) return;
+            sAt = now; sPct = pct;
+            recentUpdate(sEntry, { progress: pct, phase: p.phase || 'download' });
+          };
           try {
-            const res = await downloadOne(item, singleDir);
+            const res = await downloadOne(item, singleDir, '', false, sProg);
             downloaded++;
-            recentUpdate(sEntry, { status: 'done', file: res && res.file });
+            recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file });
             recentSave();
-            push({ target: t.raw, ok: true, title: item.desc, author: item.nickname });
+            push({ target: t.raw, ok: true, title: item.desc || item.title, author: item.nickname });
           } catch (err) {
             failed++; downloadFailed++;
-            recentUpdate(sEntry, { status: 'fail', reason: err.message });
+            recentUpdate(sEntry, { status: 'fail', progress: 0, phase: '', reason: err.message });
             recentSave();
             push({ target: t.raw, ok: false, reason: err.message });
           }
@@ -2936,7 +2979,7 @@ app.whenReady().then(async () => {
     const { dialog } = require('electron');
     const r = await dialog.showOpenDialog(win, { title: '选择新的数据目录（数据库 / 缓存 / 备份都会迁过去）', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
-    const target = path.join(r.filePaths[0], 'BIDY-data');
+    const target = path.join(r.filePaths[0], 'bilidown-data');
     if (path.resolve(target) === path.resolve(DATA_DIR)) return { ok: false, error: '新目录和当前目录是同一个' };
     const task = taskStart('migrate', '迁移数据目录', { cancelable: false });
     try {
@@ -3055,7 +3098,7 @@ app.whenReady().then(async () => {
   logError('boot', e);
   try {
     const { dialog } = require('electron');
-    dialog.showErrorBox('BIDY 启动失败', `${(e && e.message) || e}\n\n详细堆栈：${path.join(DATA_DIR, 'error.log')}`);
+    dialog.showErrorBox('bilidown 启动失败', `${(e && e.message) || e}\n\n详细堆栈：${path.join(DATA_DIR, 'error.log')}`);
   } catch { }
   app.exit(1);
 });

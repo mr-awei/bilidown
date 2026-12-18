@@ -10,7 +10,7 @@ function arg(name, fallback) {
 
 const dryRun = process.argv.includes('--dry-run');
 const dataDir = path.resolve(arg('--data-dir', path.join(__dirname, '..', 'data')));
-const sourceRoot = path.resolve(arg('--source-root', process.env.BIDY_SOURCE_ROOT || DEFAULT_SOURCE_ROOT));
+const sourceRoot = path.resolve(arg('--source-root', process.env.BILIDOWN_SOURCE_ROOT || DEFAULT_SOURCE_ROOT));
 
 const lib = new Library(dataDir, { sourceRoot });
 try {

@@ -1,9 +1,9 @@
-# BIDY 技术设计文档（TECH-DESIGN v1.1）
+# bilidown 技术设计文档（TECH-DESIGN v1.1）
 
-> 文档说明：本文档由 IDY（抖音版）移植而来，平台相关表述已按哔哩哔哩版替换（IDY→BIDY、抖音号→B站号、SEC_UID→MID、aweme→bvid）；未展开的通用架构与交互设计仍然适用，B 站接口口径以 README 为准。
+> 文档说明：本文档由 IDY（抖音版）移植而来，平台相关表述已按哔哩哔哩版替换（IDY→bilidown、抖音号→B站号、SEC_UID→MID、aweme→bvid）；未展开的通用架构与交互设计仍然适用，B 站接口口径以 README 为准。
 
 
-> 目标：把 BIDY 做成「桌面版B站 1:1 复刻 UI + 本地作者素材库播放器」，并在 **百万级视频 / 百 TB 级素材 / 几十 GB 单文件** 三个量级上做到不卡、不串、不崩。
+> 目标：把 bilidown 做成「桌面版B站 1:1 复刻 UI + 本地作者素材库播放器」，并在 **百万级视频 / 百 TB 级素材 / 几十 GB 单文件** 三个量级上做到不卡、不串、不崩。
 > 基线：PRD v4.0（`E:\bilidown\PRD.md`）、prototype-v2（`E:\bilidown\prototype-v2`）。
 > 范围：只读素材目录 `F:\B站工具x64\作品\作者作品`，所有产物只写 `E:\bilidown` 与安装后的用户数据目录，不往素材目录写任何文件。
 > 本文只解决「怎么做到」，不重复 PRD 的功能清单；功能编号（F-xxx）与验收编号（AC-xxx）直接引用 PRD v4.0。
@@ -17,7 +17,7 @@
 | 版本 | 1.1（2026-12-04） |
 | 状态 | 待评审，评审通过后作为开发基线 |
 | 变更 | 1.1 新增账号与个人数据预留（5.8 / 9.5 / 10.4），令牌边界与双账号隔离 |
-| 作者 | BIDY 技术组 |
+| 作者 | bilidown 技术组 |
 | 关联文档 | `PRD.md` v4.0、`docs/PRD-v3.0.md`、`prototype-v2/README.md` |
 | 适用端 | Windows 10 1809+ / Windows 11，x64，本地 NTFS 磁盘为主 |
 | 非目标 | 直播、放映厅、短剧、热点、游戏、云同步、多端账号体系 |
@@ -143,11 +143,11 @@
 
 ### 4.2 借鉴清单（按借鉴点，不按名气）
 
-| 项目 | 借鉴什么 | BIDY 怎么落地 |
+| 项目 | 借鉴什么 | bilidown 怎么落地 |
 |---|---|---|
 | **Everything (voidtools)** | 直接读 NTFS MFT 建轻量索引；USN Change Journal 做增量；搜索编译成字节码执行 | 首扫用 `FindFirstFileExW` 并行枚举（不直接解析 MFT，避免驱动风险）；增量用 USN；查询用 SQLite 预编译语句 |
 | **mpv / mpv.net** | libmpv 作为可嵌入内核；属性/命令/事件三件套；`--hr-seek` 的精确 seek 成本模型 | Media Host 封装 libmpv，统一 `command/property/event` |
-| **mpvQt / Jellyfin Desktop / Plex Media Player** | Qt 前端 + libmpv 渲染层叠加；媒体中心的信息架构 | 证明「Web UI + 原生播放层」可行；BIDY 把 Qt 换成 Electron |
+| **mpvQt / Jellyfin Desktop / Plex Media Player** | Qt 前端 + libmpv 渲染层叠加；媒体中心的信息架构 | 证明「Web UI + 原生播放层」可行；bilidown 把 Qt 换成 Electron |
 | **electron-libmpv** | libmpv render context + 零拷贝 GPU 共享纹理进 Electron；软件渲染回退 | 直接按此路线做 `idy-mpv` 原生插件；Windows 用 ANGLE/D3D11 共享 NT handle |
 | **SQLite FTS5** | trigram 分词支持任意子串；可加速 `LIKE '%x%'`/`GLOB` | 标题/作者/标签/文件名建 trigram 索引；<3 字符走前缀索引 |
 | **TanStack Virtual** | 只渲染可视区，10 万项冷挂载毫秒级 | 首页/作者页/搜索页统一虚拟网格 |
@@ -168,7 +168,7 @@
 ### 5.1 物理布局
 
 ```
-%LOCALAPPDATA%\BIDY\
+%LOCALAPPDATA%\bilidown\
 ├─ app.db                      # 全局：设置、源注册、账号索引、窗口状态（小，MB 级）
 ├─ libraries\
 │  └─ <source-uuid>\
@@ -186,13 +186,13 @@
 └─ logs\
 ```
 
-账号令牌不落盘明文：写入 **Windows Credential Manager**（`BIDY/douyin/<account-uuid>`），DB 里只存 `secret_ref`。凭据管理器不可用时，退化为 DPAPI 加密的 `secrets\<account-uuid>.bin`，密钥绑定当前 Windows 用户。
+账号令牌不落盘明文：写入 **Windows Credential Manager**（`bilidown/douyin/<account-uuid>`），DB 里只存 `secret_ref`。凭据管理器不可用时，退化为 DPAPI 加密的 `secrets\<account-uuid>.bin`，密钥绑定当前 Windows 用户。
 
 安装目录与数据目录分离：
 
-- 程序：用户安装时自选，默认 `C:\Program Files\BIDY`。
-- 数据：默认 `%LOCALAPPDATA%\BIDY`，设置页可迁移；迁移是「复制 → 校验 → 切换指针 → 保留旧目录 7 天」，不做原地移动。
-- **素材目录零写入**：所有缓存、缩略图、日志、DB 都在数据目录。启动时对源做只读探测，若发现源内出现 BIDY 生成物，告警并停止写入。
+- 程序：用户安装时自选，默认 `C:\Program Files\bilidown`。
+- 数据：默认 `%LOCALAPPDATA%\bilidown`，设置页可迁移；迁移是「复制 → 校验 → 切换指针 → 保留旧目录 7 天」，不做原地移动。
+- **素材目录零写入**：所有缓存、缩略图、日志、DB 都在数据目录。启动时对源做只读探测，若发现源内出现 bilidown 生成物，告警并停止写入。
 
 ### 5.2 一源一库：不串库的物理保证
 
@@ -233,7 +233,7 @@ CREATE TABLE account (
 规则：
 
 1. DB 文件名为 `<uuid>.db`，**不按作者/年份命名**，避免改名即换库。
-2. 每个 DB 头部写 `PRAGMA application_id = 0x49445931`（"BIDY1"）+ `user_version`；打开时校验，不匹配直接拒绝，不尝试「修复」。
+2. 每个 DB 头部写 `PRAGMA application_id = 0x49445931`（"bilidown1"）+ `user_version`；打开时校验，不匹配直接拒绝，不尝试「修复」。
 3. DB 内 `meta` 表存 `source_uuid` 与 `root`；打开时与 `app.db` 比对。路径不一致（盘符变化）先走「重新定位」，确认卷序列号一致后才更新，不静默接受。
 4. 所有业务表都带 `source_id` 列（冗余但必要），所有仓储方法强制传入 `source_id`，SQL 层再加 `WHERE source_id = ?` 双保险。
 5. **禁止 `ATTACH` 跨源做 JOIN**。跨源搜索是「分别查、内存归并」。
@@ -645,7 +645,7 @@ query("关键词")
 | 作者名精确 | ≤ 5 ms | B-tree |
 | 首次冷查询（索引未进页缓存） | ≤ 250 ms | `mmap` + 预热常用词 |
 
-> 参照：第三方 100 万条文件名索引的最坏全表查询约 170~320 ms；BIDY 要求 60 ms，靠的是「不全表扫」，不是更快的 CPU。
+> 参照：第三方 100 万条文件名索引的最坏全表查询约 170~320 ms；bilidown 要求 60 ms，靠的是「不全表扫」，不是更快的 CPU。
 
 ### 7.6 慢查询治理
 
@@ -893,7 +893,7 @@ ffprobe -v error -select_streams v:0 \
 
 ### 11.1 安装器
 
-- NSIS（electron-builder），per-machine 安装，默认 `C:\Program Files\BIDY`，允许用户改目录。
+- NSIS（electron-builder），per-machine 安装，默认 `C:\Program Files\bilidown`，允许用户改目录。
 - 安装包内置 VC++ 运行库检测；libmpv DLL 随包，不依赖系统。
 - 卸载保留用户数据（默认），提供「同时删除数据」勾选。
 - 自动更新：差分更新（blockmap），失败回滚到上一版；更新前 checkpoint DB。
