@@ -497,7 +497,8 @@ class Bilibili {
       throw e;
     }
     this.noteHealthy();
-    return json.data;
+    // PGC / 番剧课程接口把数据放在 result，普通接口放在 data
+    return json.data !== undefined ? json.data : json.result;
   }
 
   // 设备指纹：分区里缺 buvid3/buvid4 时，从指纹 SPI 播种一份，降低匿名请求被 -352 拦的概率
@@ -755,7 +756,7 @@ class Bilibili {
         let u = String(s.subtitle_url || '');
         if (!u) continue;
         if (u.startsWith('//')) u = 'https:' + u;
-        const res = await this.raw(u, { headers: { 'User-Agent': UA, Referer: REFERER } }).catch(() => null);
+        const res = await this.raw(u, { headers: { 'User-Agent': UA, Referer: REFERER, Cookie: await this.cookieHeader(u).catch(() => '') } }).catch(() => null);
         if (!res || res.status !== 200) continue;
         let j = null; try { j = JSON.parse(res.text); } catch { continue; }
         const body = (j && j.body) || [];
@@ -763,6 +764,19 @@ class Bilibili {
         out.push({ lan: s.lan || 'zh-CN', lanDoc: s.lan_doc || s.lan || '中文', items: body.map((x) => ({ from: Number(x.from) || 0, to: Number(x.to) || 0, text: String(x.content || '') })) });
       }
       return out;
+    });
+  }
+
+  // 章节：player/v2 的 view_points
+  chapters(bvid, cid) {
+    if (!bvid || !cid) return Promise.resolve([]);
+    return this.enqueue(async () => {
+      const pv = await this.http('/x/player/v2', { bvid, cid }).catch(() => null);
+      const list = (pv && pv.view_points) || [];
+      return list.map((c) => ({
+        start_time: Number(c.from || c.start_time || 0), end_time: Number(c.to || c.end_time || 0),
+        content: c.content || c.title || '',
+      })).filter((c) => c.content && c.end_time > c.start_time);
     });
   }
 
@@ -804,11 +818,11 @@ class Bilibili {
     }
     if (kind === 'watchlater') {
       const out = [];
-      for (let pn = 1; pn <= 10; pn++) {
-        const d = await this.http('/x/v2/watchlater', { pn, ps: 20 });
+      for (let pn = 1; pn <= 20; pn++) {
+        const d = await this.http('/x/v2/history/toview', { pn, ps: 20 });
         const list = (d && d.list) || [];
-        for (const x of list) out.push(normalizeVideo({ bvid: x.bvid, aid: x.aid, cid: x.cid, title: x.title, pic: x.pic, desc: x.desc || '', duration: x.duration, owner: { mid: x.owner && x.owner.mid, name: x.owner && x.owner.name, face: x.owner && x.owner.face }, stat: x.stat || {}, pubdate: x.pubdate || 0 }));
-        if (!d || !d.count || pn * 20 >= d.count) break;
+        for (const x of list) out.push(normalizeVideo(x));
+        if (!d || !d.count || pn * 20 >= d.count || !list.length) break;
       }
       return out;
     }
@@ -841,8 +855,30 @@ class Bilibili {
       }
       return out;
     }
+    if (kind === 'collection') {
+      const [sub, mid, sid] = String(id || '').split(':');
+      const prof = await this.profile(mid).catch(() => null);
+      const ownerName = (prof && prof.nickname) || 'B站合集';
+      const out = [];
+      for (let pn = 1; pn <= 50; pn++) {
+        let arr = [], total = 0;
+        if (sub === 'series') {
+          const d = await this.http('/x/series/archives', { mid, series_id: sid, only_normal: 'true', sort: 'desc', pn, ps: 30 });
+          arr = (d && d.archives) || [];
+          total = Number((d && d.page && d.page.total) || 0);
+        } else {
+          const d = await this.http('/x/polymer/web-space/seasons_archives_list', { mid, season_id: sid, sort_reverse: 'false', page_num: pn, page_size: 30 });
+          arr = (d && d.archives) || [];
+          total = Number((d && d.page && d.page.total) || 0);
+        }
+        for (const x of arr) out.push(normalizeSpaceItem({ bvid: x.bvid, aid: x.aid, title: x.title, pic: x.pic, pubdate: x.pubdate, duration: x.duration, author: ownerName, mid, play: x.stat && x.stat.view, danmaku: x.stat && x.stat.danmaku }));
+        if (!arr.length || !total || pn * 30 >= total) break;
+      }
+      return out;
+    }
     if (kind === 'audio') {
       const sid = String(id || '').replace(/\D/g, '');
+      try { await this.http('/x/audio/music-service-c/web/song/info', { sid }); } catch (e) { throw new Error('B站旧音频接口已下线，请改用视频 BV 链接并选「仅音频」模式'); }
       const info = await this.http('/x/audio/music-service-c/web/song/info', { sid });
       const urls = await this.http('/x/audio/music-service-c/web/url', { sid, quality: 2 }).catch(() => null);
       const url = urls && (urls.cdns || []).find(Boolean);
@@ -919,6 +955,7 @@ class Bilibili {
     if (kind === 'audioAlbum') {
       const aid = String(id || '').replace(/\D/g, '');
       let songs = [];
+      // 旧音频专辑接口若全部 404，给出可操作的提示
       for (const pth of ['/x/audio/music-service-c/web/album/songs', '/x/audio/music-service-c/web/album/list']) {
         try {
           const d = await this.http(pth, { album_id: aid, albumId: aid, page: 1, pageSize: 50 });
@@ -926,7 +963,7 @@ class Bilibili {
           if (arr.length) { songs = arr; break; }
         } catch { }
       }
-      if (!songs.length) return [];
+      if (!songs.length) throw new Error('B站旧音频专辑接口已下线，请改用视频 BV / 合集链接并选「仅音频」模式');
       const out = [];
       for (const sg of songs.slice(0, 50)) {
         try {
@@ -1124,7 +1161,7 @@ function normalizeVideo(v) {
     avatar: httpsUrl(owner.face || v.avatar),
     mixId: '', mixTitle: '', musicUrl: '', musicTitle: '', musicAuthor: '', musicDurationMs: 0,
     imageCount: 0, videoUrls: [], videoUrl: '', imageUrls: [], isTop: 0,
-    pages: v.pages || [],
+    pages: v.pages || [], chapters: v.view_points || v.chapters || [],
   };
 }
 

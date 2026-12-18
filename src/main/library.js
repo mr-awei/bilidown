@@ -1169,7 +1169,8 @@ class Library {
     if (f === 'txt') return list.map((x) => x.text).join('\n');
     if (f === 'ass') {
       const hdr = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,42,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
-      return hdr + list.map((x) => `Dialogue: 0,${ts(x.from, false).replace('.', '.')},${ts(x.to, false).replace('.', '.')},Default,,${String(x.text).replace(/\r?\n/g, '\\N')}`).join('\n');
+      const tsA = (v) => ts(v, false).replace(/\.(\d{3})$/, (_, ms) => '.' + String(Math.floor(Number(ms) / 10)).padStart(2, '0'));
+      return hdr + list.map((x) => `Dialogue: 0,${tsA(x.from)},${tsA(x.to)},Default,,${String(x.text).replace(/\r?\n/g, '\\N').replace(/[{}]/g, '')}`).join('\n');
     }
     return list.map((x, i) => `${i + 1}\n${ts(x.from)} --> ${ts(x.to)}\n${x.text}\n`).join('\n');
   }
@@ -1181,15 +1182,19 @@ class Library {
     if (f === 'json') return JSON.stringify(list.map((x) => ({ t: x.time, m: x.mode, s: x.size, c: x.color, text: x.text })), null, 2);
     if (f === 'xml') return '<?xml version="1.0" encoding="UTF-8"?><i>' + list.map((x) => `<d p="${x.time},${x.mode},${x.size},${x.color},0,0,0,0">${esc(x.text)}</d>`).join('') + '</i>';
     const fs = Math.max(14, Math.min(96, Number(style.fontSize) || 36));
-    const alpha = Math.max(0, Math.min(100, Number(style.opacity) || 85));
+    const alpha = Math.max(0, Math.min(100, style.opacity === undefined ? 85 : Number(style.opacity) || 0));
+    const fontName = String(style.font || 'Microsoft YaHei').replace(/[,{}\r\n]/g, '').trim().slice(0, 40) || 'Microsoft YaHei';
+    const area = Math.max(20, Math.min(100, Number(style.area) || 100));
     const hex = String(style.color || '#ffffff').replace('#', '').padStart(6, 'f').slice(0, 6);
     const bb = hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2);
     const aHex = Math.round((1 - alpha / 100) * 255).toString(16).padStart(2, '0').toUpperCase();
-    const hdr = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,${fs},&H${aHex}${bb},&H000000FF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,2,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
+    const hdr = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,${fontName},${fs},&H${aHex}${bb},&H000000FF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,2,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
     const ts = (v) => { v = Math.max(0, Number(v) || 0); const h = Math.floor(v / 3600), m = Math.floor(v % 3600 / 60), sec = Math.floor(v % 60), cs = Math.floor((v - Math.floor(v)) * 100); return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}`; };
-    return hdr + list.map((x) => {
+    const maxY = Math.max(120, Math.round(1080 * area / 100) - 60);
+    return hdr + list.map((x, i) => {
       const mode = Number(x.mode) || 1;
-      const anim = (mode === 4) ? '{\\an8}' : ((mode === 5) ? '{\\an2}' : '{\\move(1920,120,-300,120)}');
+      const y = 60 + ((i * 53) % Math.max(1, maxY - 60));
+      const anim = (mode === 4) ? '{\\an8}' : ((mode === 5) ? '{\\an2}' : `{\\move(1920,${y},-300,${y})}`);
       const dur = (mode === 4 || mode === 5) ? 4 : Math.max(4, Math.min(12, 12 - Number(x.time || 0) % 4));
       return `Dialogue: 1,${ts(x.time)},${ts(Number(x.time || 0) + dur)},Default,,${anim}${String(x.text).replace(/\r?\n/g, ' ').replace(/[{}]/g, '')}`;
     }).join('\n');
@@ -1345,6 +1350,8 @@ class Library {
     let size = 0, usedUrl = '';
     // 直链兜底（极少数已带 videoUrl 的条目）
     const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
+    let cid = Number(item.cid || 0);
+    let detail = null;
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
         let n = 0; try { n = await dl(u, file, { timeoutMs: 180000, attempts: 2, onProgress: timed('download', 0, 95) }); } catch { n = 0; }
@@ -1353,8 +1360,6 @@ class Library {
       if (!size) throw new Error('视频直链下载失败（已重试备用线路）');
     } else {
       // DASH：按设置选择清晰度/编码/仅音视频，支持字幕/弹幕/封面/章节/NFO 附加
-      let cid = Number(item.cid || 0);
-      let detail = null;
       const needExtra = !!(opts.subtitles || opts.danmaku || opts.nfo || opts.chapters);
       if (!cid || (needExtra && !item.pgc)) {
         detail = await bili.detail(awemeId).catch(() => null);
@@ -1370,24 +1375,38 @@ class Library {
         if (codecPref === 'av1' || codecPref === 'av01') return /av01/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
         return /^avc|avc1/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
       };
+      const qWant = Number(opts.quality) || 127;
+      const qScore = (x) => (qWant === 126 && x.id === 126) || (qWant === 125 && x.id === 125) ? 1 : 0;
       const vList = (dash.videos || []).slice().sort((a, b) => {
         const ha = Number(a.height) || 0, hb = Number(b.height) || 0;
         if (hb !== ha) return hb - ha;
+        const qa = qScore(a), qb = qScore(b);
+        if (qb !== qa) return qb - qa;
         const ca = codecScore(a), cb = codecScore(b);
         if (cb !== ca) return cb - ca;
         return (Number(b.bandwidth) || 0) - (Number(a.bandwidth) || 0);
       });
+      const pickKey = (x) => `${x.id || 0}|${x.codecs || ''}|${x.bandwidth || 0}`;
+      const usePick = opts.streamPick && opts.streamPick.bvid === awemeId ? opts.streamPick : null;
+      const aMode = String(opts.audioPrefer || 'aac');
       const aList = (dash.audios || []).slice().sort((a, b) => {
         const sc = (x) => {
           const c = String(x.codecs || '').toLowerCase();
           let s = 0;
-          if (c.includes('mp4a') || c.includes('aac')) s += 1e9;
-          if (/flac|ec-3|ac-3|eac3/.test(c)) s -= 1e9;
+          if (aMode === 'hires') {
+            if (/flac|alac|lpcm/.test(c)) s += 2e9; else if (c.includes('mp4a') || c.includes('aac')) s += 1e9;
+          } else if (aMode === 'dolby') {
+            if (/ec-3|eac3|ac-3/.test(c)) s += 2e9; else if (c.includes('mp4a') || c.includes('aac')) s += 1e9;
+          } else if (c.includes('mp4a') || c.includes('aac')) s += 1e9;
           return s + (Number(x.bandwidth) || 0);
         };
         return sc(b) - sc(a);
       });
-      const v = vList[0];
+      if (usePick && usePick.audioKey) {
+        const ai = aList.findIndex((x) => pickKey(x) === usePick.audioKey);
+        if (ai > 0) aList.unshift(aList.splice(ai, 1)[0]);
+      }
+      const v = (usePick && usePick.videoKey && vList.find((x) => pickKey(x) === usePick.videoKey)) || vList[0];
       if (mediaMode !== 'audio' && (!v || !v.url)) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
       const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, '') + (item.cid ? '-' + item.cid : ''));
       await fsp.mkdir(tmpDir, { recursive: true });
@@ -1456,6 +1475,10 @@ class Library {
           const dest = path.join(outDir, base + '.danmaku.' + dfmt);
           await fsp.writeFile(dest, Library.danmakuText(list, dfmt, opts.danmakuStyle || {}), 'utf8');
           if (fs.existsSync(dest) && fs.statSync(dest).size > 0) extras.push(path.basename(dest));
+          if (dfmt !== 'ass') {
+            const assSide = path.join(outDir, base + '.danmaku.ass');
+            await fsp.writeFile(assSide, Library.danmakuText(list, 'ass', opts.danmakuStyle || {}), 'utf8').catch(() => { });
+          }
         }
       }
       if (opts.subtitles && cid && mediaMode !== 'audio' && !item.pgc) {
@@ -1472,7 +1495,9 @@ class Library {
       let chapters = [];
       if (opts.chapters || opts.nfo) {
         if (!detail && !item.pgc) detail = await bili.detail(awemeId).catch(() => null);
-        const src = (detail && (detail.chapters || detail.view_points)) || item.chapters || [];
+        let src = (detail && (detail.chapters || detail.view_points)) || [];
+        if (!src.length && !item.pgc && cid && typeof bili.chapters === 'function') src = await bili.chapters(awemeId, cid).catch(() => []);
+        if (!src.length) src = item.chapters || [];
         chapters = (Array.isArray(src) ? src : []).map((c) => ({ from: Number(c.start_time || c.from || c.start || 0), to: Number(c.end_time || c.to || c.end || 0), content: c.content || c.title || c.label || '' })).filter((c) => c.content && c.to > c.from);
         if (opts.chapters && chapters.length) {
           const cf = path.join(outDir, base + '.chapters.txt');

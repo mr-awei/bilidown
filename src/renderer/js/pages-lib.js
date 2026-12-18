@@ -164,13 +164,14 @@ async function renderSettings() {
           </select></span></div>
           <div class="panel-row"><span class="k">编码优先级<small>同分辨率下优先选择的编码</small></span><span class="v"><select class="ipt" id="csCodec"><option value="avc">AVC / H.264（兼容最好）</option><option value="hevc">HEVC / H.265</option><option value="av1">AV1</option></select></span></div>
           <div class="panel-row"><span class="k">下载内容<small>全量=音视频；也可只下视频、音频或封面</small></span><span class="v"><select class="ipt" id="csMediaMode"><option value="all">视频 + 音频（完整 MP4）</option><option value="video">仅视频（无音轨）</option><option value="audio">仅音频（M4A）</option><option value="cover">仅封面（JPG）</option></select></span></div>
-          <div class="panel-row"><span class="k">封面处理<small>缓存不落素材目录；嵌入会把封面写入 MP4</small></span><span class="v"><select class="ipt" id="csCoverMode"><option value="none">不保存</option><option value="cache">仅缓存（列表缩略图）</option><option value="save">保存原图到作品旁</option><option value="embed">保存并嵌入视频</option></select></span></div>
+          <div class="panel-row"><span class="k">音频优先级<small>同视频下优先选择的音轨；Hi-Res / 杜比失败自动回退 AAC</small></span><span class="v"><select class="ipt" id="csAudioPrefer"><option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option></select></span></div>
+<div class="panel-row"><span class="k">封面处理<small>缓存不落素材目录；嵌入会把封面写入 MP4</small></span><span class="v"><select class="ipt" id="csCoverMode"><option value="none">不保存</option><option value="cache">仅缓存（列表缩略图）</option><option value="save">保存原图到作品旁</option><option value="embed">保存并嵌入视频</option></select></span></div>
         </div>
         <div class="set-group-t">附加内容</div>
         <div class="panel">
           <div class="panel-row"><span class="k">字幕下载<small>拉取 CC / AI 字幕并转换格式</small></span><span class="v"><label><input id="csSubtitles" type="checkbox" ${ck('subtitles')}> 下载字幕</label><select class="ipt" id="csSubFormat"><option value="srt">SRT</option><option value="ass">ASS</option><option value="lrc">LRC</option><option value="txt">TXT</option><option value="json">JSON</option></select></span></div>
           <div class="panel-row"><span class="k">弹幕下载<small>保存 B 站弹幕并支持转 ASS / JSON</small></span><span class="v"><label><input id="csDanmaku" type="checkbox" ${ck('danmaku')}> 下载弹幕</label><select class="ipt" id="csDmFormat"><option value="xml">XML</option><option value="ass">ASS</option><option value="json">JSON</option></select></span></div>
-          <div class="panel-row"><span class="k">弹幕样式<small>用于生成 ASS 弹幕的字号 / 透明度 / 颜色</small></span><span class="v"><input id="csDmFontSize" type="number" min="14" max="96" value="${Number(cs.dmFontSize) || 36}" style="width:70px"><span class="muted">号</span><input id="csDmOpacity" type="number" min="0" max="100" value="${cs.dmOpacity === undefined ? 85 : Number(cs.dmOpacity)}" style="width:70px"><span class="muted">%</span><input id="csDmColor" type="color" value="${esc(cs.dmColor || '#ffffff')}"></span></div>
+          <div class="panel-row"><span class="k">弹幕样式<small>ASS 弹幕的字体 / 字号 / 透明度 / 颜色 / 显示区域（垂直占比）</small></span><span class="v"><input id="csDmFont" value="${esc(cs.dmFont || 'Microsoft YaHei')}" placeholder="Microsoft YaHei" style="width:130px"><input id="csDmFontSize" type="number" min="14" max="96" value="${Number(cs.dmFontSize) || 36}" style="width:60px"><span class="muted">号</span><input id="csDmOpacity" type="number" min="0" max="100" value="${cs.dmOpacity === undefined ? 85 : Number(cs.dmOpacity)}" style="width:60px"><span class="muted">%</span><input id="csDmArea" type="number" min="20" max="100" value="${Number(cs.dmArea) || 100}" style="width:60px"><span class="muted">%区域</span><input id="csDmColor" type="color" value="${esc(cs.dmColor || '#ffffff')}"></span></div>
           <div class="panel-row"><span class="k">章节与元数据<small>章节写入 MP4；NFO 供 Kodi / Jellyfin / Emby 刮削</small></span><span class="v"><label><input id="csChapters" type="checkbox" ${ck('chapters')}> 章节信息</label><label><input id="csNfo" type="checkbox" ${ck('nfo')}> NFO 元数据</label></span></div>
         </div>
         <div class="set-group-t">网络与限速</div>
@@ -278,6 +279,7 @@ async function renderSettings() {
     quality: Number($('#csQuality').value) || 127,
     codecPriority: $('#csCodec').value,
     mediaMode: $('#csMediaMode').value,
+    audioPrefer: $('#csAudioPrefer').value,
     subtitles: $('#csSubtitles').checked,
     subtitleFormat: $('#csSubFormat').value,
     danmaku: $('#csDanmaku').checked,
@@ -285,6 +287,8 @@ async function renderSettings() {
     dmFontSize: Math.max(14, Math.min(96, Number($('#csDmFontSize').value) || 36)),
     dmOpacity: Math.max(0, Math.min(100, Number($('#csDmOpacity').value) || 0)),
     dmColor: $('#csDmColor').value || '#ffffff',
+    dmFont: ($('#csDmFont').value || 'Microsoft YaHei').trim().slice(0, 40),
+    dmArea: Math.max(20, Math.min(100, Number($('#csDmArea').value) || 100)),
     chapters: $('#csChapters').checked,
     nfo: $('#csNfo').checked,
     speedLimitKB: Math.max(0, Number($('#csSpeedLimit').value) || 0),
@@ -319,7 +323,7 @@ async function renderSettings() {
     }
   }));
   $('#csByQuarter').disabled = !cs.byYear;
-  [['csQuality', cs.quality], ['csCodec', cs.codecPriority], ['csMediaMode', cs.mediaMode], ['csCoverMode', cs.coverMode], ['csSubFormat', cs.subtitleFormat], ['csDmFormat', cs.danmakuFormat], ['csApiMode', cs.apiMode]].forEach(([id, v]) => { const el = $('#' + id); if (el) el.value = String(v || el.options[0].value); });
+  [['csQuality', cs.quality], ['csCodec', cs.codecPriority], ['csMediaMode', cs.mediaMode], ['csAudioPrefer', cs.audioPrefer], ['csCoverMode', cs.coverMode], ['csSubFormat', cs.subtitleFormat], ['csDmFormat', cs.danmakuFormat], ['csApiMode', cs.apiMode]].forEach(([id, v]) => { const el = $('#' + id); if (el) el.value = String(v || el.options[0].value); });
   $('#dataDirBtn').onclick = () => window.idy.reveal(STATE.dataDir);
   $('#shortcutBtn').onclick = () => showHelp();
   const compBtn = $('#compCheckBtn');

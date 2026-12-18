@@ -7,7 +7,9 @@ async function renderCollect() {
   const page = $('#page');
   page.innerHTML = pageShell('采集列表', '日常增量追新 · 手动全量补漏 · 本地已有自动跳过', `<span class="muted" id="colState">空闲</span>
     <button class="btn sm" id="colProjectsBtn">作者管理</button>
-    <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>`) +
+    <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>
+    <button class="btn sm ghost" id="colExportBtn">导出采集</button>
+    <button class="btn sm ghost" id="colImportBtn">导入采集</button>`) +
     `<div class="cl-wrap">
       <div class="cl-bar">
         <label><input id="clAllChk" type="checkbox" checked> 全选</label>
@@ -51,7 +53,7 @@ async function renderCollect() {
         <summary>按链接采集（作者 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 音频 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
         <div style="padding:4px 16px 14px">
           <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← 作者主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文案"></textarea>
-          <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><button class="btn sm ghost" id="taskImportBtn" type="button">导入任务</button><button class="btn sm ghost" id="taskExportBtn" type="button">导出任务</button><span class="muted" id="collectSum"></span></div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><button class="btn sm ghost" id="probeStreamBtn" type="button">探流选择</button><button class="btn sm ghost" id="taskImportBtn" type="button">导入任务</button><button class="btn sm ghost" id="taskExportBtn" type="button">导出任务</button><span class="muted" id="collectSum"></span></div>
         </div>
       </details>
     </div>`;
@@ -516,6 +518,51 @@ async function renderCollect() {
   };
 
   // —— 按链接临时采集（折叠）——
+  $('#colExportBtn').onclick = async () => {
+    const fi = await pickModal('导出采集列表格式', [{ title: 'JSON（完整备份）', sub: '可原样导入' }, { title: 'CSV（Excel 可打开）', sub: '' }, { title: 'TXT（制表符分隔）', sub: '' }]);
+    if (fi < 0) return;
+    const fmt = ['json', 'csv', 'txt'][fi];
+    const r = await window.idy.collectExportList({ format: fmt }).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) { if (r && r.canceled) return; return toast('导出失败：' + ((r && r.error) || '')); }
+    toast(`已导出 ${r.count} 位作者 → ${r.path}`);
+  };
+  $('#colImportBtn').onclick = async () => {
+    const r = await window.idy.collectImportList({ title: '导入采集列表（JSON / CSV / TXT）' }).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) { if (r && r.canceled) return; return toast('导入失败：' + ((r && r.error) || '')); }
+    toast(`导入完成：新增 ${r.added} · 已存在 ${r.existing} · 恢复 ${r.restored} · 失败 ${r.failed}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`);
+    if (typeof renderCollect === 'function') location.reload();
+  };
+  let streamPick = null;
+  $('#probeStreamBtn').onclick = async () => {
+    const text = $('#collectInput').value.trim();
+    const m = text.match(/BV[0-9A-Za-z]{10}/);
+    if (!m) return toast('输入框里先放一个 BV 号');
+    const btn = $('#probeStreamBtn'); if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = '探流中…';
+    const r = await window.idy.inspectStream(m[0]).catch((e) => ({ ok: false, error: e.message }));
+    btn.disabled = false; btn.textContent = '探流选择';
+    if (!r || !r.ok) return toast('探流失败：' + ((r && r.error) || '未知错误'));
+    const bw = (b) => b ? (b / 1e6).toFixed(1) + ' Mbps' : '';
+    const vs = r.videos || [];
+    if (!vs.length) return toast('没有可用视频流');
+    const vi = await pickModal('选择视频流（清晰度 / 编码）', vs.map((v) => ({ title: `${v.height ? v.height + 'P' : '未知清晰度'} · ${v.codecs || '?'} · 编号 ${v.id}`, sub: bw(v.bandwidth) })));
+    if (vi < 0) return;
+    let aKey = '';
+    const as = r.audios || [];
+    if (as.length) {
+      const ai = await pickModal('选择音频流（可关掉弹窗用默认）', as.map((a) => ({ title: `${a.codecs || '音频'} · 编号 ${a.id}`, sub: bw(a.bandwidth) })));
+      if (ai >= 0) aKey = as[ai].key;
+    }
+    let partNo = 0;
+    const pgs = r.pages || [];
+    if (pgs.length > 1) {
+      const pi = await pickModal('选择分 P（关闭弹窗 = 全部下载）', pgs.map((p) => ({ title: 'P' + p.page + ' ' + (p.part || ''), sub: p.duration ? Math.round(p.duration) + ' 秒' : '' })));
+      if (pi >= 0) partNo = Number(pgs[pi].page) || 0;
+    }
+    streamPick = { bvid: r.bvid, videoKey: vs[vi].key, audioKey: aKey, part: partNo };
+    $('#collectSum').textContent = `已选流：${vs[vi].height}P ${vs[vi].codecs}${partNo ? ' · P' + partNo : (pgs.length > 1 ? ' · 全部分P' : '')}，点「采集链接」生效`;
+    toast('已选择流');
+  };
   $('#taskExportBtn').onclick = async () => {
     const text = $('#collectInput').value.trim();
     if (!text) return toast('先粘贴链接再导出');
@@ -538,7 +585,7 @@ async function renderCollect() {
     btn.disabled = true; btn.textContent = '采集中…';
     $('#collectSum').textContent = '采集中…';
     try {
-      const r = await window.idy.dyCollect({ text }).catch((err) => ({ ok: false, error: err.message }));
+      const r = await window.idy.dyCollect({ text, streamPick }).catch((err) => ({ ok: false, error: err.message }));
       if (!btn.isConnected) return;   // 已离开采集页，别再操作旧页面
       if (!r || !r.ok) { $('#collectSum').textContent = ''; return toast('采集失败：' + ((r && r.error) || '未知原因')); }
       $('#collectSum').textContent = `下载 ${r.downloaded} · 跳过 ${r.skipped} · 失败 ${r.failed}`;
