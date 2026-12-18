@@ -75,6 +75,7 @@ async function renderSettings() {
   const s = STATE.stats;
   const dy = await window.idy.dyStatus().catch(() => ({ loggedIn: false, syncedAt: 0, authors: 0 }));
   const cs = await window.idy.collectSettings().catch(() => ({}));
+  const accInfo = await window.idy.dyAccounts().catch(() => ({ accounts: [], current: '' }));
   const trayCfg = await window.idy.trayGet().catch(() => ({ onClose: true, onMin: false, available: false }));
   const compState = await window.idy.components.status().catch(() => null);
   if (!routeAlive(epoch)) return;   // 加载期间已切到别的页面，不能把新页面盖掉
@@ -175,6 +176,8 @@ async function renderSettings() {
         <div class="set-group-t">网络与限速</div>
         <div class="panel">
           <div class="panel-row"><span class="k">分块并发线程<small>1 = 顺序单线程；2-8 = Range 分块并发（不支持 Range 的线路自动回退）</small></span><span class="v"><input id="csThreads" type="number" min="1" max="8" step="1" value="${Number(cs.threads) || 4}" style="width:70px"><span class="muted">线程</span></span></div>
+          <div class="panel-row"><span class="k">取流接口<small>Web 失败会自动回退；TV / APP / 国际版按需选择</small></span><span class="v"><select class="ipt" id="csApiMode"><option value="web">Web（默认）</option><option value="tv">TV 接口</option><option value="app">APP 接口</option><option value="intl">国际版接口</option></select></span></div>
+          <div class="panel-row"><span class="k">自定义播放参数<small>追加到 playurl 请求，格式 k=v&k2=v2，最多 12 项</small></span><span class="v"><input id="csPlayExtra" value="${esc(cs.playExtra || '')}" placeholder="try_look=1&platform=pc" style="width:240px"></span></div>
           <div class="panel-row"><span class="k">单任务限速<small>KB/s，0 = 不限速</small></span><span class="v"><input id="csSpeedLimit" type="number" min="0" max="204800" step="128" value="${Number(cs.speedLimitKB) || 0}" style="width:100px"><span class="muted">KB/s</span></span></div>
           <div class="panel-row"><span class="k">代理设置<small>支持 http:// 或 https://（可带账号密码），留空=直连；同时作用于接口、下载与播放器</small></span><span class="v"><input id="csProxy" value="${esc(cs.proxy || '')}" placeholder="http://127.0.0.1:7890" style="width:240px"></span></div>
         </div>
@@ -191,6 +194,7 @@ async function renderSettings() {
         <div class="set-group-t">账号与同步</div>
         <div class="panel">
           <div class="panel-row"><span class="k">账号登录<small>登录窗内支持扫码 / 密码登录；也可用 Cookie 快速切换账号</small></span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取关注 / 收藏 / 稍后再看 / 历史</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setCookieExport">导出 Cookie</button><button class="btn sm ghost" id="setCookieImport">从剪贴板导入</button><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
+          <div class="panel-row"><span class="k">多账号切换<small>登录不同账号后自动保存 Cookie 快照，点击账号即可切换</small></span><span class="v">${(accInfo.accounts && accInfo.accounts.length) ? accInfo.accounts.slice(0, 6).map((a) => `<span style="display:inline-flex;gap:4px;align-items:center;margin:2px"><button class="btn sm ${a.uid === accInfo.current ? '' : 'ghost'}" data-acc-switch="${esc(a.uid)}">${esc(a.uid)}${a.uid === accInfo.current ? '（当前）' : ''}</button><button class="btn sm ghost" data-acc-del="${esc(a.uid)}" title="删除快照">×</button></span>`).join('') : '<span class="muted">暂无快照：登录后自动保存</span>'}</span></div>
           <div class="panel-row"><span class="k">作者资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
           <div class="panel-row"><span class="k">自动追更下载<small>检查关注作者更新时自动下新作品（最多 5 条/作者）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
         </div>
@@ -284,6 +288,8 @@ async function renderSettings() {
     nfo: $('#csNfo').checked,
     speedLimitKB: Math.max(0, Number($('#csSpeedLimit').value) || 0),
     threads: Math.max(1, Math.min(8, Number($('#csThreads').value) || 4)),
+    apiMode: $('#csApiMode').value,
+    playExtra: $('#csPlayExtra').value.trim().slice(0, 300),
     proxy: $('#csProxy').value.trim().slice(0, 200),
     tpl: $('#csTpl').value.trim() || '%ID_%Desc',
     descLen: Math.max(0, Math.min(200, Number($('#csDescLen').value) || 0)),
@@ -311,7 +317,7 @@ async function renderSettings() {
     }
   }));
   $('#csByQuarter').disabled = !cs.byYear;
-  [['csQuality', cs.quality], ['csCodec', cs.codecPriority], ['csMediaMode', cs.mediaMode], ['csCoverMode', cs.coverMode], ['csSubFormat', cs.subtitleFormat], ['csDmFormat', cs.danmakuFormat]].forEach(([id, v]) => { const el = $('#' + id); if (el) el.value = String(v || el.options[0].value); });
+  [['csQuality', cs.quality], ['csCodec', cs.codecPriority], ['csMediaMode', cs.mediaMode], ['csCoverMode', cs.coverMode], ['csSubFormat', cs.subtitleFormat], ['csDmFormat', cs.danmakuFormat], ['csApiMode', cs.apiMode]].forEach(([id, v]) => { const el = $('#' + id); if (el) el.value = String(v || el.options[0].value); });
   $('#dataDirBtn').onclick = () => window.idy.reveal(STATE.dataDir);
   $('#shortcutBtn').onclick = () => showHelp();
   const compBtn = $('#compCheckBtn');
@@ -437,6 +443,20 @@ async function renderSettings() {
     setSw('#themeRow', document.documentElement.dataset.theme === 'dark');
     toast('已切换主题');
   };
+  $('[data-acc-switch]').forEach((b) => b.onclick = async () => {
+    const uid = b.dataset.accSwitch;
+    if (!confirm('切换到账号 ' + uid + '？')) return;
+    const r = await window.idy.dyAccountSwitch(uid).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) return toast('切换失败：' + ((r && r.error) || '未知错误'));
+    toast('已切换到账号 ' + uid + (r.user ? '（' + (r.user.nickname || '') + '）' : ''));
+    renderSettings();
+  });
+  $('[data-acc-del]').forEach((b) => b.onclick = async () => {
+    if (!confirm('删除该账号的本地 Cookie 快照？（不会退出当前登录）')) return;
+    await window.idy.dyAccountRemove(b.dataset.accDel).catch(() => null);
+    toast('快照已删除');
+    renderSettings();
+  });
   const ckExp = $('#setCookieExport');
   if (ckExp) ckExp.onclick = async () => {
     const r = await window.idy.dyCookieExport().catch((e) => ({ ok: false, error: e.message }));

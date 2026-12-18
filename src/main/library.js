@@ -1357,7 +1357,7 @@ class Library {
         if (detail) { cid = cid || Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
       }
       const qn = Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127;
-      const dash = await bili.playUrl(awemeId, cid, qn, item.pgc ? { pgc: true, epId: item.epId } : {}).catch(() => null);
+      const dash = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra }).catch(() => null);
       if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
       const codecPref = String(opts.codecPriority || 'avc').toLowerCase();
       const codecScore = (x) => {

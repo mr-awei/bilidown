@@ -48,7 +48,7 @@ async function renderCollect() {
         </div>
       </div>
       <details class="panel cl-more">
-        <summary>按链接采集（作者主页 / 单个作品，临时采几条）</summary>
+        <summary>按链接采集（作者 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 音频 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
         <div style="padding:4px 16px 14px">
           <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← 作者主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文案"></textarea>
           <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><span class="muted" id="collectSum"></span></div>

@@ -74,11 +74,15 @@ class Bilibili {
     this.win = null;
     this.speedLimitKB = 0; // 0 = 不限速
     this.proxy = '';
+    this.playApi = 'web';
+    this.playExtra = '';
   }
 
   setNetOptions(o = {}) {
     if (o.speedLimitKB !== undefined) this.speedLimitKB = Math.max(0, Math.min(1024 * 200, Number(o.speedLimitKB) || 0));
     if (o.proxy !== undefined) this.proxy = String(o.proxy || '').trim();
+    if (o.playApi !== undefined) this.playApi = ['web', 'tv', 'app', 'intl'].includes(String(o.playApi)) ? String(o.playApi) : 'web';
+    if (o.playExtra !== undefined) this.playExtra = String(o.playExtra || '').trim().slice(0, 300);
   }
 
   // 主进程启动 / showWindow 前预热：播种指纹 + 取 WBI 密钥（不建后台窗口）
@@ -616,35 +620,66 @@ class Bilibili {
     });
   }
 
-  // 播放流（DASH，音视频分离）。返回最高清晰度的视频/音频候选。
+  // 播放流（DASH，音视频分离）。支持 Web / TV / APP / 国际版接口与自定义播放参数
   playUrl(bvid, cid, qn = 127, extra = {}) {
     return this.enqueue(async () => {
-      let data;
+      const parseExtra = () => {
+        const raw = String(extra.extra !== undefined ? extra.extra : this.playExtra || '').trim();
+        const o = {};
+        if (!raw) return o;
+        try { for (const [k, v] of new URLSearchParams(raw)) if (k && Object.keys(o).length < 12) o[k] = v; } catch { }
+        return o;
+      };
+      const extras = parseExtra();
+      const fromData = (data) => {
+        if (!data) return null;
+        const dash = data.dash;
+        if (!dash) {
+          const durl = (data.durl || []).map((x) => ({ url: x.url, bandwidth: x.size || 0, width: 0, height: 0, codecs: '' }));
+          return { videos: durl, audios: [], quality: data.quality, format: data.format };
+        }
+        const pick = (arr) => (arr || []).map((x) => ({
+          id: x.id || 0,
+          url: x.baseUrl || x.base_url,
+          backupUrl: (x.backupUrl || x.backup_url || [])[0] || '',
+          backupUrls: (x.backupUrl || x.backup_url || []).filter(Boolean),
+          bandwidth: x.bandwidth || 0, width: x.width || 0, height: x.height || 0,
+          codecs: x.codecs || '', mimeType: x.mimeType || x.mime_type,
+        })).sort((a, b) => b.bandwidth - a.bandwidth);
+        return { videos: pick(dash.video), audios: pick(dash.audio), quality: data.quality, format: 'dash', duration: dash.duration };
+      };
+      const web = () => this.http('/x/player/wbi/playurl', {
+        bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json', ...extras,
+      }, { signed: true });
+      let data = null;
+      const api = extra.apiMode || this.playApi || 'web';
       if (extra.pgc || /^(ep|ss)/i.test(String(bvid || ''))) {
         data = await this.http('/pgc/player/web/playurl', {
-          ep_id: extra.epId || String(bvid || '').replace(/^ep/i, ''), cid, qn, fnval: 4048, fnver: 0, fourk: 1,
+          ep_id: extra.epId || String(bvid || '').replace(/^ep/i, ''), cid, qn, fnval: 4048, fnver: 0, fourk: 1, ...extras,
         });
+        return fromData(data);
+      }
+      if (api === 'intl') {
+        try {
+          data = await this.http('/x/intl/player/playurl', { bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, platform: 'pc', ...extras });
+        } catch { data = await web(); }
+      } else if (api === 'tv' || api === 'app') {
+        const isTv = api === 'tv';
+        const appkey = isTv ? '4409e2ce8ffd12b8' : '1d8b6e7d45233436';
+        const secret = isTv ? '59b43e04ad6965f34319062b478f83dd' : '560c52ccd288fed045859ed18bffd973';
+        const params = { appkey, build: isTv ? '109500' : '8001200', bvid, cid, fnval: 4048, fnver: 0, fourk: 1, platform: isTv ? 'android' : 'android', qn, ts: Math.floor(Date.now() / 1000), ...extras };
+        const qs = Object.keys(params).sort().map((k) => k + '=' + encodeURIComponent(String(params[k]))).join('&');
+        const url = API + '/x/player/playurl?' + qs + '&sign=' + md5(qs + secret);
+        try {
+          const res = await this.raw(url, { headers: { 'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: 'application/json', Cookie: await this.cookieHeader(url) } });
+          const json = JSON.parse(res.text || '{}');
+          if (json.code !== 0 || !json.data) throw new Error(json.message || '接口返回异常');
+          data = json.data;
+        } catch { data = await web(); }
       } else {
-        data = await this.http('/x/player/wbi/playurl', {
-          bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json',
-        }, { signed: true });
+        data = await web();
       }
-      if (!data) return null;
-      const dash = data.dash;
-      if (!dash) {
-        // 旧 FLV/mp4 直链兜底（fnval=1）
-        const durl = (data.durl || []).map((x) => ({ url: x.url, bandwidth: x.size || 0, width: 0, height: 0, codecs: '' }));
-        return { videos: durl, audios: [], quality: data.quality, format: data.format };
-      }
-      const pick = (arr) => (arr || []).map((x) => ({
-        id: x.id || 0,
-        url: x.baseUrl || x.base_url,
-        backupUrl: (x.backupUrl || x.backup_url || [])[0] || '',
-        backupUrls: (x.backupUrl || x.backup_url || []).filter(Boolean),
-        bandwidth: x.bandwidth || 0, width: x.width || 0, height: x.height || 0,
-        codecs: x.codecs || '', mimeType: x.mimeType || x.mime_type,
-      })).sort((a, b) => b.bandwidth - a.bandwidth);
-      return { videos: pick(dash.video), audios: pick(dash.audio), quality: data.quality, format: 'dash', duration: dash.duration };
+      return fromData(data);
     });
   }
 
