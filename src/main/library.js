@@ -1051,6 +1051,16 @@ class Library {
 
   // DASH 音视频合并：视频流 + 音频流 → 单个 mp4；合并后校验音轨是否真的写入，失败返回 false
   // 只做无损封装（视频流原样拷贝，画质零损失）；音轨复制失败才单独把音频转 AAC 兜底
+  // 播放流地址：主地址 + backupUrl + 镜像 CDN 主机替换，任一线路能连通即可
+  _streamUrls(list = []) {
+    const base = (list || []).filter(Boolean);
+    if (!base.length) return base;
+    try {
+      const b = require('./bilibili').default;
+      return b && b.withMirrors ? b.withMirrors(base, 8) : base;
+    } catch { return base; }
+  }
+
   async _mergeDash(vFile, aFile, outFile, shouldStop = null) {
     const hasA = !!(aFile && fs.existsSync(aFile) && fs.statSync(aFile).size > 0);
     this._mergeErr = '';
@@ -1478,7 +1488,7 @@ class Library {
         let vSize = 0, aFile = '', aSize = 0;
         if (aborted()) throw abortErr();
         if (mediaMode !== 'audio') {
-          const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
+          const vUrls = this._streamUrls([v.url, ...(v.backupUrls || []), v.backupUrl]);
           let vErr = null;
           onProgress({ phase: 'video', percent: 0 });
           try { vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) }); } catch (e) { if (e && e.aborted) throw e; vErr = e; }
@@ -1490,7 +1500,7 @@ class Library {
           let aErr = null;
           for (let ai = 0; ai < aList.length && ai < 3; ai++) {
             const cand = aList[ai];
-            const candUrls = [cand.url, ...(cand.backupUrls || []), cand.backupUrl].filter(Boolean);
+            const candUrls = this._streamUrls([cand.url, ...(cand.backupUrls || []), cand.backupUrl]);
             if (!candUrls.length) continue;
             const candFile = path.join(tmpDir, `a-${ai}.m4s`);
             onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70 });

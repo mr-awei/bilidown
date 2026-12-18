@@ -99,8 +99,32 @@ class Bilibili {
   noteRisk(status) {
     const code = Number(status) || 0;
     if (code !== 412 && code !== 429 && code !== -352 && code !== 799) return;
-    this.riskBackoff = Math.min(120000, Math.max(4000, (this.riskBackoff || 2000) * 2));
+    // B站风控冷却通常要几分钟：退避上限放到 8 分钟，别 2 分钟就再去撞
+    this.riskBackoff = Math.min(480000, Math.max(6000, (this.riskBackoff || 2000) * 2));
     this.cooldownUntil = Date.now() + this.riskBackoff;
+  }
+
+  // 距离风控冷却结束还有多久（毫秒），采集线程据此等待而不是硬撞
+  riskLeft() { return Math.max(0, (this.cooldownUntil || 0) - Date.now()); }
+
+  // 备用 CDN：B站 upos 主机可互换，某个节点限速/不回数据时换镜像站继续下（BBDown 的 --upos-host 思路）
+  static UPOS_HOSTS = ['upos-sz-mirrorali.bilivideo.com', 'upos-sz-mirrorcos.bilivideo.com', 'upos-sz-mirrorhw.bilivideo.com', 'upos-sz-mirrorbda.bilivideo.com', 'upos-hz-mirrorakam.akamaized.net'];
+  withMirrors(urls = [], limit = 6) {
+    const out = [];
+    const seen = new Set();
+    const add = (u) => { const s = String(u || '').trim(); if (!s || seen.has(s)) return; seen.add(s); out.push(s); };
+    for (const u of urls) add(u);
+    for (const u of urls) {
+      let parsed;
+      try { parsed = new URL(String(u)); } catch { continue; }
+      if (!/\.bilivideo\.com$|\.akamaized\.net$|\.bilivideo\.cn$/.test(parsed.hostname)) continue;
+      for (const host of Bilibili.UPOS_HOSTS) {
+        if (out.length >= limit) break;
+        const next = new URL(parsed.href); next.hostname = host; add(next.href);
+      }
+      if (out.length >= limit) break;
+    }
+    return out.slice(0, limit);
   }
 
   noteHealthy() {
@@ -807,6 +831,11 @@ class Bilibili {
       const web = () => this.http('/x/player/wbi/playurl', {
         bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json', ...extras,
       }, { signed: true });
+      // 播放流短时缓存：同一稿件重试/换线路时直接复用地址，减少接口请求（接口请求才是风控重点）
+      const cacheKey = `${bvid}|${cid}|${qn}`;
+      if (!this.playCache) this.playCache = new Map();
+      const hit = this.playCache.get(cacheKey);
+      if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.val;
       let data = null;
       const api = extra.apiMode || this.playApi || 'web';
       if (extra.pgc || /^(ep|ss)/i.test(String(bvid || ''))) {
@@ -815,27 +844,42 @@ class Bilibili {
         });
         return fromData(data);
       }
-      if (api === 'intl') {
-        try {
-          data = await this.http('https://api.bilibili.tv/intl/gateway/web/playurl', { bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, platform: 'pc', ...extras });
-        } catch { data = await web(); }
-      } else if (api === 'tv' || api === 'app') {
-        const isTv = api === 'tv';
-        const appkey = isTv ? '4409e2ce8ffd12b8' : '1d8b6e7d45233436';
-        const secret = isTv ? '59b43e04ad6965f34319062b478f83dd' : '560c52ccd288fed045859ed18bffd973';
-        const params = { appkey, build: isTv ? '109500' : '8001200', bvid, cid, fnval: 4048, fnver: 0, fourk: 1, platform: isTv ? 'android' : 'android', qn, ts: Math.floor(Date.now() / 1000), ...extras };
-        const qs = Object.keys(params).sort().map((k) => k + '=' + encodeURIComponent(String(params[k]))).join('&');
-        const url = API + '/x/player/playurl?' + qs + '&sign=' + md5(qs + secret);
-        try {
+      const byMode = async (m) => {
+        if (m === 'intl') {
+          const d = await this.http('https://api.bilibili.tv/intl/gateway/web/playurl', { bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, platform: 'pc', ...extras });
+          return d;
+        }
+        if (m === 'tv' || m === 'app') {
+          const isTv = m === 'tv';
+          const appkey = isTv ? '4409e2ce8ffd12b8' : '1d8b6e7d45233436';
+          const secret = isTv ? '59b43e04ad6965f34319062b478f83dd' : '560c52ccd288fed045859ed18bffd973';
+          const params = { appkey, build: isTv ? '109500' : '8001200', bvid, cid, fnval: 4048, fnver: 0, fourk: 1, platform: 'android', qn, ts: Math.floor(Date.now() / 1000), ...extras };
+          const qs = Object.keys(params).sort().map((k) => k + '=' + encodeURIComponent(String(params[k]))).join('&');
+          const url = API + '/x/player/playurl?' + qs + '&sign=' + md5(qs + secret);
           const res = await this.raw(url, { headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: 'application/json', Cookie: await this.cookieHeader(url) } });
           const json = JSON.parse(res.text || '{}');
           if (json.code !== 0 || !json.data) throw new Error(json.message || '接口返回异常');
-          data = json.data;
-        } catch { data = await web(); }
-      } else {
-        data = await web();
+          return json.data;
+        }
+        return await web();
+      };
+      // 依次尝试用户选择的接口 + 其余接口兜底：单一接口被风控/不给流时换 API 模式，而不是整条失败
+      const order = [api, 'web', 'tv', 'app'].filter((m, i, a) => a.indexOf(m) === i);
+      let lastErr = null;
+      let out = null;
+      for (const m of order) {
+        try {
+          const d = await byMode(m);
+          const parsed = fromData(d);
+          const hasStream = parsed && ((parsed.videos || []).length || (parsed.audios || []).length);
+          if (hasStream) { out = parsed; break; }
+        } catch (e) { lastErr = e; }
+        // 接口切换间隔一点，避免连续打同一接口
+        await sleep(400 + Math.round(Math.random() * 400));
       }
-      return fromData(data);
+      if (!out) throw lastErr || new Error('没有拿到可用的播放流');
+      this.playCache.set(cacheKey, { at: Date.now(), val: out });
+      return out;
     });
   }
 

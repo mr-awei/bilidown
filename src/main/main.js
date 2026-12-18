@@ -2789,6 +2789,7 @@ app.whenReady().then(async () => {
           if (e && (e.aborted || e.retryable === false)) break;   // 停止 / 合并失败 / 空间不足：重试只会重下整条
           if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;
           if (stopped()) break;
+          if (e && (e.dyBlocked || e.biliBlocked)) await riskWait();   // 接口风控：先等冷却再重试
           await sleep(jitter(1200, 1800) * gapK * (attempt + 1));
         }
       }
@@ -2829,6 +2830,18 @@ app.whenReady().then(async () => {
       try { logError('collect.circuit', new Error(collectState.riskReason)); } catch { }
     };
     const clearRiskStreak = () => { riskStreak = 0; };
+
+    // 风控冷却等待：接口被限时先睡到冷却结束（最多 5 分钟一段），期间给用户明确提示，而不是干撞到整轮下不动
+    const riskWait = async () => {
+      for (let guard = 0; guard < 20; guard++) {
+        if (stopped()) return;
+        const left = (dy.riskLeft && dy.riskLeft()) || 0;
+        if (left <= 0) return;
+        const sec = Math.ceil(left / 1000);
+        taskUpdate(task, { note: `B 站限流冷却中，约 ${sec}s 后自动继续（不要停止软件）…` });
+        await sleep(Math.min(left, 300000) + 300);
+      }
+    };
 
     async function runAuthorPool(authorList) {
       summary.authors.total = authorList.length;
@@ -2888,7 +2901,7 @@ app.whenReady().then(async () => {
         // 采集期禁止自动改绑 SEC，避免把同名或推荐账号的视频写进当前UP主目录；
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
-        let foreignItems = 0;   // 联合投稿等「非本UP主」条目：跳过并计数，不再整位UP主中止
+        let foreignItems = 0;   // 联合投稿等「非本UP主」条目：照下并计数，只有整页几乎全是别人的稿子才判串号中止
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
         let knownStreakPages = 0;
         const postDiag = {};
@@ -2922,8 +2935,8 @@ app.whenReady().then(async () => {
             const itemSec = String(it.secUid || '').trim();
             const targetSec = String(t.secUid || '').trim();
             if (targetSec && (!itemSec || itemSec !== targetSec)) {
-              // 联合投稿：B 站空间列表会把「本人参与、主投稿人是别人」的稿件一起返回，
-              // 这类条目 owner MID 不是本UP主，属于正常结果，跳过即可；只有满屏都是别人的稿子才判定为串号/风控。
+              // 联合投稿：B 站空间列表会把「本人参与、主投稿人是别人」的稿件一起返回。
+              // 用户要求照下（不限制），只保留一道防线：整页几乎全是别人的稿子才算风控串号、整位中止。
               foreignItems++;
               if (page === 1 && foreignItems > Math.max(3, p.items.length * 0.6)) {
                 const reason = '接口返回的稿件绝大多数属于其他UP主（疑似风控返回他人数据），已停止该UP主并拒绝落盘';
@@ -2938,8 +2951,6 @@ app.whenReady().then(async () => {
                 push({ target: it.awemeId, ok: false, author: authorName, reason });
                 break;
               }
-              skipped++; pageExisting++;
-              continue;
             }
             if (limit && fresh >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
@@ -2955,37 +2966,55 @@ app.whenReady().then(async () => {
             }
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
             const dir = dirFor(authorDirName, it);
-            const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: it.desc || it.title || '', durationMs: it.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
-            let lastPct = -1, lastAt = 0;
-            const onProg = (p) => {
-              if (!p) return;
-              const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-              if (pct < lastPct) lastPct = -1;
-              if (pct === lastPct && p.phase === entry.phase) return;
-              const now = Date.now();
-              if (now - lastAt < 120 && pct < 100) return;
-              lastAt = now; lastPct = pct;
-              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
-            };
-            try {
-              const res = await downloadOne(full, dir, t.secUid, true, onProg);
-              downloaded++; fresh++; pageFresh++;
-              if (diskIds) diskIds.add(String(it.awemeId));
-              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-            } catch (err) {
-              if (err && err.aborted) {
-                recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
-                push({ target: it.awemeId, ok: false, author: full.authorName, reason: '已手动停止' });
-                recentSave();
-                break;
+            const ownSec = itemSec || t.secUid;   // 联合投稿按稿件自己的投稿人校验，避免被 fail-closed 挡掉
+            // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
+            await riskWait();
+            let parts = [];
+            try { parts = await dy.pages(it.awemeId); } catch { parts = []; }
+            if (parts.length === 1 && parts[0].cid) full.cid = parts[0].cid;
+            // 多 P 稿件：采集路径也全部分 P 下载
+            const units = parts.length > 1
+              ? parts.map((pg) => ({
+                ...full, cid: pg.cid, partNo: pg.page, partName: pg.part,
+                desc: `${full.desc || ''} P${pg.page}${pg.part ? ' ' + pg.part : ''}`.trim(),
+                durationMs: Number(pg.duration) ? pg.duration * 1000 : full.durationMs,
+              }))
+              : [full];
+            for (const unit of units) {
+              if (stopped()) break;
+              await riskWait();
+              const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
+              let lastPct = -1, lastAt = 0;
+              const onProg = (p) => {
+                if (!p) return;
+                const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+                if (pct < lastPct) lastPct = -1;
+                if (pct === lastPct && p.phase === entry.phase) return;
+                const now = Date.now();
+                if (now - lastAt < 120 && pct < 100) return;
+                lastAt = now; lastPct = pct;
+                recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+              };
+              try {
+                const res = await downloadOne(unit, dir, ownSec, true, onProg);
+                downloaded++; fresh++; pageFresh++;
+                if (diskIds) diskIds.add(String(it.awemeId));
+                recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+              } catch (err) {
+                if (err && err.aborted) {
+                  recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
+                  push({ target: it.awemeId, ok: false, author: full.authorName, reason: '已手动停止' });
+                  recentSave();
+                  break;
+                }
+                failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message;
+                recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+                push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
               }
-              failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message;
-              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
-              push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
+              recentSave();
+              taskUpdate(task, { note: `${full.authorName || t.secUid} · 本次新采 ${fresh}${limit ? '/' + limit : ''} · 累计下载 ${downloaded} · 并行 ${desired} 位UP主` });
+              await sleep(jitter(pace.itemMin, pace.itemSpan));
             }
-            recentSave();
-            taskUpdate(task, { note: `${full.authorName || t.secUid} · 本次新采 ${fresh}${limit ? '/' + limit : ''} · 累计下载 ${downloaded} · 并行 ${desired} 位UP主` });
-            await sleep(jitter(pace.itemMin, pace.itemSpan));
           }
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
           // 日常增量：视频按时间倒序，连续 N 页全部已在本地，就认为已追到上次采集位置。
@@ -3043,7 +3072,7 @@ app.whenReady().then(async () => {
             fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
-          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${foreignItems ? `（含 ${foreignItems} 条联合投稿/非本UP主稿件）` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
+          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${foreignItems ? `（其中 ${foreignItems} 条为联合投稿，已照常下载）` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
           else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条视频下载失败：${lastErrMsg || '未知原因'}`);
