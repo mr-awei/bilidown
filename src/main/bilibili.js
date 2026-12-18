@@ -165,10 +165,15 @@ class Bilibili {
         Accept: '*/*', 'Accept-Encoding': 'identity',
       };
       if (cookie) headers.Cookie = cookie;
-      if (resumeAt > 0) headers.Range = 'bytes=' + resumeAt + '-';
+      // 始终带 Range：部分 B 站 CDN 节点对「无 Range 的整文件请求」会一直不返回数据（卡到超时），
+      // 带 bytes=0- 走 206 分块响应才稳定
+      headers.Range = 'bytes=' + resumeAt + '-';
       const ro = { method: 'GET', headers };
       if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
+      // CDN 偶发「连上了但迟迟不返回响应头」：20 秒没响应就断开换线路，别干等满 5 分钟
+      let respTimer = null;
       const req = mod.request(u, ro, (res) => {
+        if (respTimer) { clearTimeout(respTimer); respTimer = null; }
         const st = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
           res.resume();
@@ -194,9 +199,21 @@ class Bilibili {
         const ws = fs.createWriteStream(tmp, { flags: offset > 0 ? 'a' : 'w' });
         let size = offset;
         let chunkBytes = 0, windowAt = Date.now();
+        let lastDataAt = Date.now();
         const limit = this.speedLimitKB;
+        // 卡死看门狗：45 秒一个字节都没到就断开换线路，别让用户对着 0% 干等 5 分钟
+        const stall = setInterval(() => {
+          if (Date.now() - lastDataAt > 30000) {
+            clearInterval(stall);
+            const e = new Error('连接长时间无数据（已自动换线路重试）');
+            e.stalled = true;
+            res.destroy(e);
+          }
+        }, 5000);
+        res.on('close', () => clearInterval(stall));
         res.on('data', (c) => {
           if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
+          lastDataAt = Date.now();
           size += c.length; chunkBytes += c.length;
           if (onProgress) { try { onProgress(size, total || size); } catch { } }
           if (limit > 0) {
@@ -220,6 +237,7 @@ class Bilibili {
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
       req.on('error', reject);
+      respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（20 秒无响应，已换线路）')); } catch { } }, 20000);
       req.end();
     });
   }
@@ -236,7 +254,9 @@ class Bilibili {
       if (cookie) headers.Cookie = cookie;
       const ro = { method: 'GET', headers };
       if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
+      let respTimer = null;
       const req = mod.request(u, ro, (res) => {
+        if (respTimer) { clearTimeout(respTimer); respTimer = null; }
         const st = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
           res.resume();
@@ -249,6 +269,7 @@ class Bilibili {
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
       req.on('error', reject);
+      respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（20 秒无响应，已换线路）')); } catch { } }, 20000);
       req.end();
     });
   }
@@ -320,44 +341,62 @@ class Bilibili {
       const done = sizes.reduce((a, b) => a + b, 0);
       if (onProgress) { try { onProgress(done, total); } catch { } }
     };
-    try {
-      const tasks = [];
-      for (let i = 0; i < n; i++) {
-        const start = i * chunk;
-        const end = Math.min(total - 1, start + chunk - 1);
-        if (end < start) continue;
-        const pf = require('node:path').join(partDir, 'p' + i);
-        const len = end - start + 1;
-        tasks.push((async () => {
-          let lastErr = null;
-          let have = 0;
-          try { have = fs.existsSync(pf) ? fs.statSync(pf).size : 0; } catch { have = 0; }
-          if (have > len) { have = 0; try { fs.rmSync(pf, { force: true }); } catch { } }
-          sizes[i] = have;
-          if (have === len) { emit(); return; }
-          for (let a = 0; a < 3; a++) {
-            try {
-              if (have < len) {
-                await this._downloadChunk(url, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
+    // 多轮：分片失败时保留已下分片，下一轮从各自断点续传；多轮仍失败才清空并回退顺序单流下载
+    let chunkErr = null;
+    for (let pass = 0; pass < 3; pass++) {
+      try {
+        const tasks = [];
+        for (let i = 0; i < n; i++) {
+          const start = i * chunk;
+          const end = Math.min(total - 1, start + chunk - 1);
+          if (end < start) continue;
+          const pf = require('node:path').join(partDir, 'p' + i);
+          const len = end - start + 1;
+          tasks.push((async () => {
+            let lastErr = null;
+            let have = 0;
+            try { have = fs.existsSync(pf) ? fs.statSync(pf).size : 0; } catch { have = 0; }
+            if (have > len) { have = 0; try { fs.rmSync(pf, { force: true }); } catch { } }
+            sizes[i] = have;
+            if (have === len) { emit(); return; }
+            for (let a = 0; a < 3; a++) {
+              try {
+                if (have < len) {
+                  await this._downloadChunk(url, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
+                }
+                let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
+                if (now !== len) throw new Error('分片长度不完整');
+                sizes[i] = len; emit();
+                return;
+              } catch (e) {
+                lastErr = e;
+                if ((e && e.aborted) || aborted()) throw abortError();
+                try { have = fs.existsSync(pf) ? Math.min(len, fs.statSync(pf).size) : 0; } catch { have = 0; }
+                sizes[i] = have;
+                if (have >= len) return;
+                await sleep(500 + a * 800);
               }
-              let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
-              if (now !== len) throw new Error('分片长度不完整');
-              sizes[i] = len; emit();
-              return;
-            } catch (e) {
-              lastErr = e;
-              if ((e && e.aborted) || aborted()) throw abortError();
-              try { have = fs.existsSync(pf) ? Math.min(len, fs.statSync(pf).size) : 0; } catch { have = 0; }
-              sizes[i] = have;
-              if (have >= len) return;
-              await sleep(500 + a * 800);
             }
-          }
-          throw lastErr || new Error('分片下载失败');
-        })());
+            throw lastErr || new Error('分片下载失败');
+          })());
+        }
+        await Promise.all(tasks);
+        emit(true);
+        chunkErr = null;
+        break;
+      } catch (e) {
+        if ((e && e.aborted) || aborted()) throw abortError();
+        chunkErr = e;
+        // 分片原样保留，下一轮从断点续传；短暂等待给 CDN 限流恢复
+        if (pass < 2) await sleep(1200 * (pass + 1));
       }
-      await Promise.all(tasks);
-      emit(true);
+    }
+    if (chunkErr) {
+      try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
+      try { fs.rmSync(dest + '.part', { force: true }); } catch { }
+      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
+    }
+    try {
       // 合并分片 → dest.part → dest
       const tmp = dest + '.part';
       try { fs.rmSync(tmp, { force: true }); } catch { }
@@ -455,6 +494,7 @@ class Bilibili {
         } catch (e) {
           if (e && e.aborted) throw e;
           lastErr = e;
+          if (e && e.stalled) throw e;   // 卡死换线路：同一条线路重试只会继续卡
         }
         if (shouldStop && shouldStop()) throw abortError();
         if (a < attempts - 1 || url !== list[list.length - 1]) {

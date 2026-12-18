@@ -179,8 +179,7 @@ async function renderSettings() {
         </div>
         <div class="set-group-t">网络与限速</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">分块并发线程<small>1 = 顺序单线程；2-8 = Range 分块并发（不支持 Range 的线路自动回退）</small></span><span class="v"><input id="csThreads" type="number" min="1" max="8" step="1" value="${Number(cs.threads) || 4}" style="width:70px"><span class="muted">线程</span></span></div>
-          <div class="panel-row"><span class="k">外置 aria2c<small>aria2c.exe 路径，留空用内置下载；失败自动回退内置多线程</small></span><span class="v"><input id="csAria2" value="${esc(cs.aria2c || '')}" placeholder="留空或 D:\aria2\aria2c.exe" style="width:240px"></span></div>
+          <div class="panel-row"><span class="k">外置 aria2c<small>aria2c.exe 路径，留空用内置单流下载（支持断点续传）；填了则用多连接下载，失败自动回退内置下载</small></span><span class="v"><input id="csAria2" value="${esc(cs.aria2c || '')}" placeholder="留空或 D:\aria2\aria2c.exe" style="width:240px"></span></div>
 <div class="panel-row"><span class="k">取流接口<small>Web 失败会自动回退；TV / APP / 国际版按需选择</small></span><span class="v"><select class="ipt" id="csApiMode"><option value="web">Web（默认）</option><option value="tv">TV 接口</option><option value="app">APP 接口</option><option value="intl">国际版接口（仅境外IP）</option></select></span></div>
           <div class="panel-row"><span class="k">自定义播放参数<small>追加到 playurl 请求，格式 k=v&k2=v2，最多 12 项</small></span><span class="v"><input id="csPlayExtra" value="${esc(cs.playExtra || '')}" placeholder="try_look=1&platform=pc" style="width:240px"></span></div>
           <div class="panel-row"><span class="k">单任务限速<small>KB/s，0 = 不限速</small></span><span class="v"><input id="csSpeedLimit" type="number" min="0" max="204800" step="128" value="${Number(cs.speedLimitKB) || 0}" style="width:100px"><span class="muted">KB/s</span></span></div>
@@ -297,7 +296,7 @@ async function renderSettings() {
     chapters: $('#csChapters').checked,
     nfo: $('#csNfo').checked,
     speedLimitKB: Math.max(0, Number($('#csSpeedLimit').value) || 0),
-    threads: Math.max(1, Math.min(8, Number($('#csThreads').value) || 4)),
+    // 分块线程只作用于外置 aria2c，内置下载固定单流；界面上不再单独设置，沿用已保存值
     aria2c: ($('#csAria2').value || '').trim().slice(0, 260),
     apiMode: $('#csApiMode').value,
     playExtra: $('#csPlayExtra').value.trim().slice(0, 300),

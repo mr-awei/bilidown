@@ -1810,6 +1810,20 @@ app.whenReady().then(async () => {
   let recentDirty = false;
   let recentSeq = 0;
   function recentPush(row) {
+    // 同一条视频（同一 awemeId + 同一标题，多 P 稿件各 P 标题不同）未成功时复用原行，
+    // 避免下载列表里堆一串重复记录
+    const key = row && row.awemeId ? row.awemeId + '|' + String(row.desc || '') : '';
+    const prevIdx = key
+      ? collectRecent.findIndex((r) => r && r.awemeId && (r.awemeId + '|' + String(r.desc || '')) === key && r.status !== 'done')
+      : -1;
+    if (prevIdx >= 0) {
+      const prev = collectRecent.splice(prevIdx, 1)[0];
+      const e = Object.assign(prev, row, { at: Date.now(), retryCount: (prev.retryCount || 0) + 1 });
+      collectRecent.unshift(e);
+      recentDirty = true;
+      try { broadcast('collect:item', { ...e }); } catch { }
+      return e;
+    }
     const e = { rid: 'r' + (++recentSeq) + '_' + Date.now(), at: Date.now(), ...row };
     collectRecent.unshift(e);
     if (collectRecent.length > 400) collectRecent.length = 400;
@@ -2614,7 +2628,7 @@ app.whenReady().then(async () => {
     collectState.stop = false;
     collectState.riskAbort = false;
     collectState.riskReason = '';
-    recentClearAll();
+    // 不清空下载列表：清空会让上一次的失败记录无法重试；同一条视频再次采集时会复用原行
     // 采集节奏系数：设置里的「请求间隔」越大越慢（1200ms = 原来的默认节奏）
     const gapK = Math.max(0.35, Math.min(6, st.gap / 1200));
     const pace = { pageMin: PACE.pageMin * gapK, pageSpan: PACE.pageSpan * gapK, itemMin: PACE.itemMin * gapK, itemSpan: PACE.itemSpan * gapK, authorMin: PACE.authorMin * gapK, authorSpan: PACE.authorSpan * gapK };
@@ -2669,8 +2683,8 @@ app.whenReady().then(async () => {
     };
     // 「已下载」必须是索引正常且文件还在，否则（进回收站/文件被删）重新下回来
     const hasLocal = (awemeId) => {
-      const row = lib.db.prepare('SELECT abs_path,status FROM work WHERE douyin_id=? LIMIT 1').get(String(awemeId));
-      if (!row || row.status !== 'ok' || !row.abs_path) return false;
+      const row = lib.db.prepare("SELECT abs_path,status FROM work WHERE douyin_id=? AND status='ok' LIMIT 1").get(String(awemeId));
+      if (!row || !row.abs_path) return false;
       return fs.existsSync(row.abs_path);
     };
     // 索引可能还没扫到刚下/外部工具放进去的文件：再按UP主目录里的「ID_…」文件名查重（含年份/季度子目录）
@@ -2681,7 +2695,8 @@ app.whenReady().then(async () => {
       const walk = (dir, depth) => {
         let es; try { es = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of es) {
-          const m = e.name.match(/^(BV[0-9A-Za-z]+|av\d+|\d{8,})/);
+          // 文件名里的 BV/av 号可能出现在任意位置（模板如 %Desc_%ID），不能只匹配开头
+          const m = e.name.match(/(BV[0-9A-Za-z]{8,}|av\d{6,})/);
           if (m) set.add(m[1]);
           if (e.isDirectory() && depth < 4) walk(path.join(dir, e.name), depth + 1);
         }
@@ -2699,7 +2714,8 @@ app.whenReady().then(async () => {
       if (startMs && t && t < startMs) return '早于起始日期';
       if (endMs && t && t > endMs) return '晚于结束日期';
       if (st.skipTop && it.isTop) return '设置跳过置顶视频';
-      if (st.minLikes && Number(it.likes || 0) < st.minLikes) return `点赞低于 ${st.minLikes}`;
+      // 空间列表接口不返回点赞数（恒为 0），只有拿到真实值时才用它过滤，避免把整页视频全过滤掉
+      if (st.minLikes && Number(it.likes) > 0 && Number(it.likes) < st.minLikes) return `点赞低于 ${st.minLikes}`;
       if (st.minPlays && Number(it.plays || 0) < st.minPlays) return `播放低于 ${st.minPlays}`;
       if (exWords.length && exWords.some((w) => String(it.desc || '').includes(w))) return '命中排除关键词';
       if (st.maxDur && Number(it.durationMs) > st.maxDur * 1000) return `时长超过 ${st.maxDur} 秒`;
@@ -2770,14 +2786,11 @@ app.whenReady().then(async () => {
           }));
         } catch (e) {
           lastErr = e;
-          if (e && e.aborted) break;
+          if (e && (e.aborted || e.retryable === false)) break;   // 停止 / 合并失败 / 空间不足：重试只会重下整条
           if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;
           if (stopped()) break;
           await sleep(jitter(1200, 1800) * gapK * (attempt + 1));
         }
-      }
-      if (lastErr && !lastErr.aborted && st.retries > 1 && /合并失败|下载失败|封装失败/.test(lastErr.message)) {
-        lastErr = new Error(lastErr.message + `（已自动重试 ${st.retries} 次仍失败）`);
       }
       throw lastErr || new Error('下载失败');
     };
@@ -2875,6 +2888,7 @@ app.whenReady().then(async () => {
         // 采集期禁止自动改绑 SEC，避免把同名或推荐账号的视频写进当前UP主目录；
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
+        let foreignItems = 0;   // 联合投稿等「非本UP主」条目：跳过并计数，不再整位UP主中止
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
         let knownStreakPages = 0;
         const postDiag = {};
@@ -2889,6 +2903,7 @@ app.whenReady().then(async () => {
             });
           }
           if (!p) {
+            if (stopped()) break;   // 手动停止不是「拉取失败」，别记成风控错误
             listIncomplete = true;
             incompleteReason = blocked
               ? `B 站稿件接口拒绝返回列表（${postDiag.error.message || '空响应/风控'}）；账号资料接口仍可访问，通常是登录态被降级或请求被风控。请在设置中重新登录 B 站、降低采集频率或稍后再试。已停止该UP主，不会自动改绑 MID。`
@@ -2907,19 +2922,24 @@ app.whenReady().then(async () => {
             const itemSec = String(it.secUid || '').trim();
             const targetSec = String(t.secUid || '').trim();
             if (targetSec && (!itemSec || itemSec !== targetSec)) {
-              const reason = !itemSec
-                ? '接口视频未返回UP主 MID，已停止该UP主并拒绝落盘，防止风控异常时下载未知视频'
-                : `接口返回了其他UP主的视频（${it.nickname || itemSec.slice(0, 16)}），已停止该UP主并拒绝下载`;
-              failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = reason;
-              listIncomplete = true; incompleteReason = reason; stopAuthor = true;
-              if (t.id) {
-                lib.auditAuthor(t.id, 'collect-identity-block', {
-                  field: 'work_sec_uid', old: targetSec, next: itemSec || '(empty)',
-                  source: 'collect:download-gate', result: 'blocked', detail: `${it.awemeId || ''} ${reason}`,
-                });
+              // 联合投稿：B 站空间列表会把「本人参与、主投稿人是别人」的稿件一起返回，
+              // 这类条目 owner MID 不是本UP主，属于正常结果，跳过即可；只有满屏都是别人的稿子才判定为串号/风控。
+              foreignItems++;
+              if (page === 1 && foreignItems > Math.max(3, p.items.length * 0.6)) {
+                const reason = '接口返回的稿件绝大多数属于其他UP主（疑似风控返回他人数据），已停止该UP主并拒绝落盘';
+                failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = reason;
+                listIncomplete = true; incompleteReason = reason; stopAuthor = true;
+                if (t.id) {
+                  lib.auditAuthor(t.id, 'collect-identity-block', {
+                    field: 'work_sec_uid', old: targetSec, next: itemSec || '(empty)',
+                    source: 'collect:download-gate', result: 'blocked', detail: `页面 ${p.items.length} 条中 ${foreignItems} 条非本UP主`,
+                  });
+                }
+                push({ target: it.awemeId, ok: false, author: authorName, reason });
+                break;
               }
-              push({ target: it.awemeId, ok: false, author: authorName, reason });
-              break;
+              skipped++; pageExisting++;
+              continue;
             }
             if (limit && fresh >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
@@ -3023,7 +3043,7 @@ app.whenReady().then(async () => {
             fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
-          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
+          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${foreignItems ? `（含 ${foreignItems} 条联合投稿/非本UP主稿件）` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
           else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条视频下载失败：${lastErrMsg || '未知原因'}`);

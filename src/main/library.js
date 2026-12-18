@@ -1247,7 +1247,7 @@ class Library {
     await fsp.mkdir(outDir, { recursive: true });
     const rawDesc = String(item.desc || item.title || '').trim();
     const title = Library.safeName(rawDesc) || '无标题';
-    const base = Library.fileBase(item, awemeId, opts) + (item.partNo ? '_P' + item.partNo : '');
+    let base = Library.fileBase(item, awemeId, opts) + (item.partNo ? '_P' + item.partNo : '');
     const mediaMode = ['all', 'video', 'audio', 'cover'].includes(opts.mediaMode) ? opts.mediaMode : (item.audioOnly ? 'audio' : 'all');
     const coverMode = ['none', 'cache', 'save', 'embed'].includes(opts.coverMode) ? opts.coverMode : (opts.cover ? 'cache' : 'none');
     const stamp = Date.now();
@@ -1265,7 +1265,7 @@ class Library {
     const get = async (url, dest, onP = null) => {
       try { return await bili.download([url], dest, { timeoutMs: 180000, attempts: 2, onProgress: onP, shouldStop }); } catch { return 0; }
     };
-    // 分块并发下载（线程数 > 1 时使用，支持 Range 的线路自动并发，失败回退顺序续传）
+    // 内置下载：单流 + Range 断点续传（多连接交给可选的 aria2c）
     const threads = Math.max(1, Math.min(8, Number(opts.threads) || 1));
     const dl = async (urls, dest, o = {}) => {
       if (aborted()) throw abortErr();
@@ -1275,8 +1275,19 @@ class Library {
       }
       if (aborted()) throw abortErr();
       const opt = { ...o, shouldStop };
-      if (threads > 1 && typeof bili.downloadParallel === 'function') return bili.downloadParallel(urls, dest, { ...opt, threads });
-      return bili.download(urls, dest, opt);
+      // 分块并发优先（B站大文件在部分 CDN 节点上只有带显式 Range 的分片请求才有数据），
+      // 分片多轮续传后仍失败，再退回单流 + 断点续传
+      if (threads > 1 && typeof bili.downloadParallel === 'function') {
+        try {
+          const n = await bili.downloadParallel(urls, dest, { ...opt, threads });
+          if (aborted()) throw abortErr();
+          return n;
+        } catch (e) {
+          if (e && e.aborted) throw e;
+          try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
+        }
+      }
+      return await bili.download(urls, dest, opt);
     };
     // 设置文件时间为视频发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
@@ -1330,8 +1341,16 @@ class Library {
 
     const ct = item.createTime || Date.now();
     const yq = [Number(opts.year) || 0, Number(opts.quarter) || 0];
-    const fileName = base + (mediaMode === 'audio' ? '.m4a' : '.mp4');
+    // 路径长度保护：Windows 单路径超过 ~260 字符时 fs 写/ffmpeg 都会失败，超长就缩短标题
+    let fileName = base + (mediaMode === 'audio' ? '.m4a' : '.mp4');
+    const maxNameLen = 240 - outDir.length;   // 预留 ".part" / ".aria2" 等后缀
+    if (fileName.length > maxNameLen && maxNameLen >= 24) {
+      const cut = Math.max(8, maxNameLen - awemeId.length - 6);
+      fileName = base.slice(0, cut).trim() + (mediaMode === 'audio' ? '.m4a' : '.mp4');
+    }
     const file = path.join(outDir, fileName);
+    const fileNameBase = fileName.replace(/\.(mp4|m4a)$/i, '');
+    base = fileNameBase;   // 后续 .md/.nfo/弹幕/封面 与视频同名，避免超长路径再次踩坑
     onProgress({ phase: 'download', percent: 0 });
     let size = 0, usedUrl = '';
     // 直链兜底（极少数已带 videoUrl 的条目）
@@ -1433,8 +1452,27 @@ class Library {
       pickedQuality = Number((v && v.id) || dash.quality || 0);
       pickedWidth = Number((v && v.width) || item.width || 0);
       pickedHeight = Number((v && v.height) || item.height || 0);
+      // 剩余空间预检查：按码率×时长估算，边下边合并需要约 2 倍空间；不足时提前给明确原因
+      try {
+        const bw = Number(v && v.bandwidth) || 0;
+        const sec = Number(item.durationMs) > 0 ? Number(item.durationMs) / 1000 : Number(dash.duration) || 0;
+        const need = bw > 0 && sec > 0 ? Math.round(bw * sec / 8) : 0;
+        if (need > 0) {
+          const sf = fs.statfsSync(this.sourceRoot);
+          const free = Number(sf.bavail) * Number(sf.bsize);
+          if (free < need * 2.1) {
+            const e = new Error(`磁盘剩余空间不足：这条视频约需 ${(need * 2.1 / 1073741824).toFixed(1)}GB（含临时文件），当前只剩 ${(free / 1073741824).toFixed(1)}GB。请清理空间、换个素材根目录，或把清晰度调低一档再试。`);
+            e.retryable = false;
+            throw e;
+          }
+        }
+      } catch (e) {
+        if (e && e.retryable === false) throw e;   // 只有空间不足才中止，其它异常（statfs 不支持等）忽略
+      }
       const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, '') + (item.cid ? '-' + item.cid : ''));
       await fsp.mkdir(tmpDir, { recursive: true });
+      // 停止/网络失败时保留已下分片，下次重试可断点续传，不必从 0 重下几 GB
+      let keepTmp = false;
       try {
         const vFile = path.join(tmpDir, 'v.m4s');
         let vSize = 0, aFile = '', aSize = 0;
@@ -1443,7 +1481,7 @@ class Library {
           const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
           let vErr = null;
           onProgress({ phase: 'video', percent: 0 });
-          try { vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, 70) }); } catch (e) { if (e && e.aborted) throw e; vErr = e; }
+          try { vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) }); } catch (e) { if (e && e.aborted) throw e; vErr = e; }
           if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
         }
         if (aborted()) throw abortErr();
@@ -1487,11 +1525,18 @@ class Library {
           if (!merged) {
             try { fs.rmSync(file, { force: true }); } catch { }
             const detail = String(this._mergeErr || '').replace(/\s+/g, ' ').slice(0, 140);
-            throw new Error((aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败') + (detail ? `（ffmpeg：${detail}）` : '') + '。视频流已下载但合并出错：请在下载列表右键该条重试，或把清晰度/音质调低一档再试。');
+            const e = new Error((aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败') + (detail ? `（ffmpeg：${detail}）` : '') + '。视频流已下载但合并出错：请在下载列表右键该条重试，或把清晰度/音质调低一档再试。');
+            // 合并失败重试要整条重下（几 GB），标成不可重试，避免自动重试反复消耗流量
+            e.retryable = false;
+            throw e;
           }
         }
+      } catch (e) {
+        // 停止 / 网络失败 / 下载不完整：保留分片供下次续传；合并失败或空间不足则清理干净
+        keepTmp = !!(e && (e.aborted || e.retryable !== false));
+        throw e;
       } finally {
-        try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { }
+        if (!keepTmp) { try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { } }
       }
       size = fs.existsSync(file) ? fs.statSync(file).size : 0;
       if (!size) throw new Error('下载失败或文件为空');
