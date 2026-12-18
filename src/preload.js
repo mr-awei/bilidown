@@ -210,6 +210,7 @@ contextBridge.exposeInMainWorld('idy', {
   collectStateReset: (id) => ipcRenderer.invoke('collect:stateReset', id),
   collectAuthorAdd: (opt) => ipcRenderer.invoke('collect:authorAdd', opt),
   collectAuthorEdit: (id, patch) => ipcRenderer.invoke('collect:authorEdit', id, patch),
+  collectAuthorWatermark: (id, off) => ipcRenderer.invoke('collect:authorWatermark', id, off),
   collectAuthorBlock: (id, on) => ipcRenderer.invoke('collect:authorBlock', id, on),
   collectAuthorDelete: (id) => ipcRenderer.invoke('collect:authorDelete', id),
   collectAuthorRestore: (id) => ipcRenderer.invoke('collect:authorRestore', id),

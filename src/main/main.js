@@ -1551,7 +1551,7 @@ app.whenReady().then(async () => {
             for (const w of fresh.slice(0, 5)) {
               if (catchUpStop) break;
               const full = { ...w, nickname: a.name, authorName: a.name };
-              try { await lib.downloadAweme(full, () => { }, { expectedSecUid: a.sec_uid, requireAuthorMatch: true }); downloaded++; }
+              try { await lib.downloadAweme(full, () => { }, { expectedSecUid: a.sec_uid, requireAuthorMatch: true, watermark: !!collectSettings().watermark && !isWatermarkOff(a.sec_uid) }); downloaded++; }
               catch (err) { failed++; if (errors.length < 8) errors.push(`${a.name}：${err.message || '下载失败'}`); }
             }
           }
@@ -1686,6 +1686,7 @@ app.whenReady().then(async () => {
     mediaMode: 'all',   // all=音视频 / video=仅视频 / audio=仅音频 / cover=仅封面
     audioPrefer: 'aac', // 音频优先级：aac 兼容 / hires 无损 / dolby 全景声
     coverMode: 'none',  // none / cache=缓存 / save=保存原图 / embed=保存并嵌入视频
+    watermark: false,   // 下载后烧录 B站风格水印（右上角 logo + bilibili）
     subtitles: false, subtitleFormat: 'srt',
     danmaku: false, danmakuFormat: 'xml',
     userAgent: '',       // 自定义 User-Agent，留空用内置 Chrome UA
@@ -1721,6 +1722,7 @@ app.whenReady().then(async () => {
     o.mediaMode = ['all', 'video', 'audio', 'cover'].includes(String(o.mediaMode)) ? String(o.mediaMode) : 'all';
     o.audioPrefer = ['aac', 'hires', 'dolby'].includes(String(o.audioPrefer)) ? String(o.audioPrefer) : 'aac';
     o.coverMode = ['none', 'cache', 'save', 'embed'].includes(String(o.coverMode)) ? String(o.coverMode) : (o.cover ? 'cache' : 'none');
+    o.watermark = !!o.watermark;
     o.subtitleFormat = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(o.subtitleFormat)) ? String(o.subtitleFormat) : 'srt';
     o.danmakuFormat = ['xml', 'ass', 'json'].includes(String(o.danmakuFormat)) ? String(o.danmakuFormat) : 'xml';
     o.dmFontSize = Math.max(14, Math.min(96, Math.round(Number(o.dmFontSize) || 36)));
@@ -1848,6 +1850,7 @@ app.whenReady().then(async () => {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
           requireAuthorMatch: !!expectedSecUid,
+          watermark: !!st.watermark && !isWatermarkOff(expectedSecUid || item.secUid),
           quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
           subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
           danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
@@ -1881,6 +1884,8 @@ app.whenReady().then(async () => {
     saveAuthorState();
     broadcast('collect:author', { id, ...authorStateMap[id] });
   }
+  const watermarkOffKeys = () => new Set((config.get('watermarkOffAuthors', []) || []).map(String));
+  const isWatermarkOff = (sec) => !!sec && watermarkOffKeys().has(String(sec));
   function collectAuthorsList() {
     const rows = lib.db.prepare("SELECT id,name,alias,sec_uid,dir_rel,work_count,blocked,hidden,collect_removed,collect_dismissed,dy_nickname,dy_follower_count FROM author WHERE COALESCE(collect_dismissed,0)=0 ORDER BY name COLLATE NOCASE").all();
     return rows.map((r) => {
@@ -1889,7 +1894,8 @@ app.whenReady().then(async () => {
         id: r.id, name: r.name, alias: r.alias || '', displayName: r.alias || r.name, secUid: r.sec_uid || '',
         dirRel: group ? '' : (r.dir_rel || ''), absDir: r.dir_rel || '', group: group ? r.dir_rel.split('/')[0] : '', workCount: r.work_count || 0,
         dyName: r.dy_nickname || '', followerCount: r.dy_follower_count || 0,
-        blocked: !!r.blocked, hidden: !!(r.hidden || r.collect_removed), collectRemoved: !!r.collect_removed, libraryHidden: !!r.hidden, ...(authorStateMap[r.id] || {})
+        blocked: !!r.blocked, hidden: !!(r.hidden || r.collect_removed), collectRemoved: !!r.collect_removed, libraryHidden: !!r.hidden,
+        noWatermark: isWatermarkOff(r.sec_uid || r.id), ...(authorStateMap[r.id] || {})
       };
     });
   }
@@ -1999,6 +2005,15 @@ app.whenReady().then(async () => {
     lib.db.prepare('UPDATE author SET alias=? WHERE id=?').run(alias || null, a.id);
     broadcast('library:reloaded', { at: Date.now(), reason: 'authorEdit' });
     return { ok: true, alias, secUid: sec };
+  });
+  rpc('collect:authorWatermark', (_e, id, off) => {
+    const a = lib.db.prepare('SELECT id,sec_uid FROM author WHERE id=?').get(String(id || ''));
+    if (!a) return { ok: false, error: '作者不存在' };
+    const key = String(a.sec_uid || a.id);
+    const set = watermarkOffKeys();
+    if (off) set.add(key); else set.delete(key);
+    config.set('watermarkOffAuthors', [...set]);
+    return { ok: true, noWatermark: !!off };
   });
   rpc('collect:authorBlock', (_e, id, on) => {
     const r = lib.setAuthorBlocked(String(id || ''), !!on);
@@ -2730,6 +2745,7 @@ app.whenReady().then(async () => {
             group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen,
             setFileTime: st.setFileTime, cover: st.cover, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
+            watermark: !!st.watermark && !isWatermarkOff(item.secUid || expectedSecUid),
             quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
             subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
             danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,

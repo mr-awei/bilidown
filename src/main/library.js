@@ -1087,6 +1087,43 @@ class Library {
     }
   }
 
+  // 烧录 B站风格水印：右上角 logo + bilibili 文字，半透明；需重编码，保留音频流
+  async _watermarkVideo(file, width = 0, height = 0) {
+    if (!file || !fs.existsSync(file)) return false;
+    const wm = path.join(__dirname, '..', '..', 'build', 'icon.png');
+    if (!fs.existsSync(wm)) return false;
+    const tmp = file + '.wm.mp4';
+    const vw = Number(width) || 1920, vh = Number(height) || 1080;
+    const base = Math.max(320, Math.min(vw, vh));
+    const wmH = Math.max(36, Math.min(180, Math.round(base * 0.075)));
+    const margin = Math.max(10, Math.round(base * 0.022));
+    const fsz = Math.max(12, Math.round(wmH * 0.32));
+    const fontFile = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf'].find((f) => fs.existsSync(f));
+    let filter = `[1:v]scale=-1:${wmH},format=rgba,colorchannelmixer=aa=0.72[wm];[0:v][wm]overlay=W-w-${margin}:${margin}:format=auto[wb]`;
+    let outLabel = '[wb]';
+    if (fontFile) {
+      const ff = fontFile.replace(':', '\\:');
+      filter += `;[wb]drawtext=fontfile='${ff}':text='bilibili':fontcolor=white@0.92:fontsize=${fsz}:x=W-tw-${margin}:y=${margin}+${wmH}+${Math.round(margin * 0.2)}:shadowcolor=black@0.45:shadowx=2:shadowy=2[v]`;
+      outLabel = '[v]';
+    }
+    const enc = (audioArgs) => new Promise((resolve) => {
+      execFile(ffmpegBinPath(), ['-y', '-v', 'error', '-i', file, '-i', wm, '-filter_complex', filter, '-map', outLabel, '-map', '0:a?',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...audioArgs, '-movflags', '+faststart', tmp],
+      { timeout: 1800000, windowsHide: true }, (err) => resolve(!err && fs.existsSync(tmp) && fs.statSync(tmp).size > 0));
+    });
+    try {
+      let ok = await enc(['-c:a', 'copy']);
+      if (!ok) {
+        try { fs.rmSync(tmp, { force: true }); } catch { }
+        ok = await enc(['-c:a', 'aac', '-b:a', '256k']);
+      }
+      if (!ok) return false;
+      await fsp.rm(file, { force: true });
+      await fsp.rename(tmp, file);
+      return true;
+    } catch { return false; } finally { try { fs.rmSync(tmp, { force: true }); } catch { } }
+  }
+
   // DASH 音视频合并：视频流 + 音频流 → 单个 mp4；合并后校验音轨是否真的写入，失败返回 false
   async _mergeDash(vFile, aFile, outFile) {
     const hasA = !!(aFile && fs.existsSync(aFile) && fs.statSync(aFile).size > 0);
@@ -1470,6 +1507,12 @@ class Library {
         } else {
           const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file);
           if (!merged) throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
+          if (opts.watermark) {
+            onProgress({ phase: 'watermark', percent: 95 });
+            const wmOk = await this._watermarkVideo(file, pickedWidth, pickedHeight);
+            if (!wmOk) throw new Error('B站水印添加失败（请检查 ffmpeg 是否支持 libx264）');
+            onProgress({ phase: 'watermark', percent: 99 });
+          }
         }
       } finally {
         try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { }
