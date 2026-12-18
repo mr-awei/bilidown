@@ -264,46 +264,6 @@ async function selAction(act) {
   }
 }
 
-/* 找无水印源：源片自带的水印是 UP 上传时就烧进画面的，程序擦不掉；按标题搜同款原版/无水印搬运，并给出外站搜索入口 */
-async function findCleanSource(info = {}) {
-  const bvid = String(info.bvid || info.awemeId || '').trim();
-  const title = String(info.title || info.desc || '').trim();
-  if (!title) return toast('这条没有标题，无法按标题搜无水印源');
-  toast('正在按标题搜无水印源…');
-  const r = await window.idy.findCleanSource({ bvid, title, author: info.author || '' }).catch((e) => ({ ok: false, error: e.message }));
-  if (!r || !r.ok) return toast('搜索失败：' + ((r && r.error) || '未知错误'));
-  const rows = [];
-  if (r.searchError) rows.push({ kind: 'note', title: r.searchError, sub: '选下方外站入口继续找' });
-  for (const c of (r.items || [])) {
-    rows.push({
-      kind: 'cand', bvid: c.bvid, url: 'https://www.bilibili.com/video/' + c.bvid,
-      title: c.title || c.bvid,
-      sub: `${c.sameAuthor ? '同UP主 · ' : ''}${c.author || '未知UP'} · ${fmtDur(c.durationMs)} · ${fmtCount(c.plays)} 播放 · 标题相似 ${c.sim}% · ${c.bvid}`,
-    });
-  }
-  if (!r.items || !r.items.length) {
-    if (!r.searchError) rows.push({ kind: 'note', title: 'B站站内没搜到同款候选', sub: '试试下面外站入口找原站无水印源' });
-  }
-  for (const l of (r.links || [])) rows.push({ kind: 'link', url: l.url, title: `在${l.label}搜索：${r.keyword}`, sub: l.hint || '打开浏览器查找原站无水印版本' });
-  const i = await pickModal('找无水印源 · 点一项打开', rows.map((x) => ({ title: x.title, sub: x.sub })));
-  if (!(i >= 0 && i < rows.length)) return;
-  const hit = rows[i];
-  if (hit.kind === 'note') return;
-  if (hit.kind === 'link') { window.idy.openExternal(hit.url); return; }
-  const act = await pickModal(`候选：${hit.title.slice(0, 42)}`, [
-    { title: '用本程序下载这一条', sub: '按当前画质/音质设置走采集链接下载' },
-    { title: '在浏览器打开预览', sub: hit.url },
-    { title: '复制链接', sub: hit.url },
-  ]);
-  if (act === 0) {
-    toast('已开始下载候选：' + hit.bvid);
-    const res = await window.idy.dyCollect({ text: hit.url, streamPick: null }).catch((e) => ({ ok: false, error: e.message }));
-    if (!res || !res.ok) return toast('下载失败：' + ((res && res.error) || '未知错误'));
-    toast(`候选下载完成：成功 ${res.downloaded} · 跳过 ${res.skipped} · 失败 ${res.failed}`);
-  } else if (act === 1) { window.idy.openExternal(hit.url); }
-  else if (act === 2) { copyText(hit.url, '已复制链接'); }
-}
-
 /* 列表页右键菜单 */
 let cardCtxSeq = 0;
 document.addEventListener('contextmenu', async (e) => {
@@ -330,7 +290,6 @@ document.addEventListener('contextmenu', async (e) => {
     ...(dyUrl ? [
       { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
       { label: '在浏览器打开B站原片', run: () => window.idy.openExternal(dyUrl) },
-      { label: '找无水印源', hint: '按标题搜原版/无水印', run: () => findCleanSource({ bvid: w.dyId, title: w.desc || w.title || '', author: w.author || (a && a.name) || '' }) },
     ] : []),
     { sep: true },
     { label: '加入合集 / 标签', run: () => openCollectionPicker(id) },
@@ -424,7 +383,6 @@ $('#player').addEventListener('contextmenu', (e) => {
     ...(dyUrl ? [
       { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
       { label: '用浏览器打开B站原视频', run: () => window.idy.openExternal(dyUrl) },
-      { label: '找无水印源', hint: '按标题搜原版/无水印', run: () => findCleanSource({ bvid: w.dyId, title: w.desc || w.title || '', author: w.author || '' }) },
     ] : []),
     { sep: true },
     ...(w.remote ? [] : [{

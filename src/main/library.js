@@ -8,6 +8,7 @@ const { execFile } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { Readable } = require('node:stream');
 const { logError } = require('./log');
+const { detectWatermarkBoxes, delogoFilters } = require('./dewatermark');
 
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1049,53 +1050,29 @@ class Library {
     }
   }
 
-  // 烧录 B站风格水印：右上角 logo + bilibili 文字，半透明；需重编码，保留音频流
-  async _watermarkVideo(file, width = 0, height = 0) {
-    if (!file || !fs.existsSync(file)) return false;
-    const wm = path.join(__dirname, '..', '..', 'build', 'icon.png');
-    if (!fs.existsSync(wm)) return false;
-    const tmp = file + '.wm.mp4';
-    const vw = Number(width) || 1920, vh = Number(height) || 1080;
-    const base = Math.max(320, Math.min(vw, vh));
-    const wmH = Math.max(36, Math.min(180, Math.round(base * 0.075)));
-    const margin = Math.max(10, Math.round(base * 0.022));
-    const fsz = Math.max(12, Math.round(wmH * 0.32));
-    const fontFile = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf'].find((f) => fs.existsSync(f));
-    let filter = `[1:v]scale=-1:${wmH},format=rgba,colorchannelmixer=aa=0.72[wm];[0:v][wm]overlay=W-w-${margin}:${margin}:format=auto[wb]`;
-    let outLabel = '[wb]';
-    if (fontFile) {
-      const ff = fontFile.replace(':', '\\:');
-      filter += `;[wb]drawtext=fontfile='${ff}':text='bilibili':fontcolor=white@0.92:fontsize=${fsz}:x=W-tw-${margin}:y=${margin}+${wmH}+${Math.round(margin * 0.2)}:shadowcolor=black@0.45:shadowx=2:shadowy=2[v]`;
-      outLabel = '[v]';
-    }
-    const enc = (audioArgs) => new Promise((resolve) => {
-      execFile(ffmpegBinPath(), ['-y', '-v', 'error', '-i', file, '-i', wm, '-filter_complex', filter, '-map', outLabel, '-map', '0:a?',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...audioArgs, '-movflags', '+faststart', tmp],
-      { timeout: 1800000, windowsHide: true }, (err) => resolve(!err && fs.existsSync(tmp) && fs.statSync(tmp).size > 0));
-    });
-    try {
-      let ok = await enc(['-c:a', 'copy']);
-      if (!ok) {
-        try { fs.rmSync(tmp, { force: true }); } catch { }
-        ok = await enc(['-c:a', 'aac', '-b:a', '256k']);
-      }
-      if (!ok) return false;
-      await fsp.rm(file, { force: true });
-      await fsp.rename(tmp, file);
-      return true;
-    } catch { return false; } finally { try { fs.rmSync(tmp, { force: true }); } catch { } }
-  }
-
   // DASH 音视频合并：视频流 + 音频流 → 单个 mp4；合并后校验音轨是否真的写入，失败返回 false
-  async _mergeDash(vFile, aFile, outFile) {
+  // boxes 非空时：用 delogo 擦掉水印角标并重编码视频（音频仍优先直接拷贝）
+  async _mergeDash(vFile, aFile, outFile, boxes = []) {
     const hasA = !!(aFile && fs.existsSync(aFile) && fs.statSync(aFile).size > 0);
     const run = (args) => new Promise((resolve) => {
-      execFile(ffmpegBinPath(), args, { timeout: 180000, windowsHide: true }, (err) => {
+      execFile(ffmpegBinPath(), args, { timeout: 1800000, windowsHide: true }, (err) => {
         resolve(!err && fs.existsSync(outFile) && fs.statSync(outFile).size > 0);
       });
     });
     const base = ['-y', '-v', 'error', '-i', vFile];
     if (hasA) base.push('-i', aFile);
+    const vf = delogoFilters(boxes);
+    if (vf) {
+      const mapArgs = hasA ? ['-map', '0:v:0', '-map', '1:a:0'] : ['-map', '0:v:0'];
+      const enc = async (audioArgs) => {
+        try { fs.rmSync(outFile, { force: true }); } catch { }
+        return await run([...base, '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', ...mapArgs, ...audioArgs, '-movflags', '+faststart', outFile]) && await this._hasAudio(outFile, hasA);
+      };
+      if (await enc(hasA ? ['-c:a', 'copy'] : ['-an'])) return true;
+      if (hasA && await enc(['-c:a', 'aac', '-b:a', '192k'])) return true;
+      try { fs.rmSync(outFile, { force: true }); } catch { }
+      // 重编码失败（例如 ffmpeg 缺 libx264）时回退为原样无损合并，不让整条下载失败
+    }
     // 首选无损拷贝；音轨复制失败再转 AAC 兜底
     const copyArgs = [...base, '-c:v', 'copy'];
     if (hasA) copyArgs.push('-c:a', 'copy', '-map', '0:v:0', '-map', '1:a:0');
@@ -1496,20 +1473,17 @@ class Library {
             if (!ok2) throw new Error('音频封装失败');
           }
         } else {
-          const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file);
+          // 去水印：B 站服务端会把「UP名 + bilibili」水印直接烧进视频流，只能在合并时本地擦除
+          let wmBoxes = [];
+          if (opts.dewatermark) {
+            onProgress({ phase: 'dewatermark', percent: 91 });
+            try { wmBoxes = await detectWatermarkBoxes(ffmpegBinPath(), vFile, pickedWidth, pickedHeight, item.durationMs); } catch { wmBoxes = []; }
+          }
+          onProgress({ phase: 'merge', percent: 92 });
+          const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file, wmBoxes);
           if (!merged) {
             try { fs.rmSync(file, { force: true }); } catch { }
             throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
-          }
-          if (opts.watermark) {
-            onProgress({ phase: 'watermark', percent: 95 });
-            const wmOk = await this._watermarkVideo(file, pickedWidth, pickedHeight);
-            if (!wmOk) {
-              // 不留下未加水印的半成品，避免被扫描当成已下载视频
-              try { fs.rmSync(file, { force: true }); } catch { }
-              throw new Error('B站水印添加失败（请检查 ffmpeg 是否支持 libx264）');
-            }
-            onProgress({ phase: 'watermark', percent: 99 });
           }
         }
       } finally {

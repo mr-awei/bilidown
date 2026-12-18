@@ -29,7 +29,7 @@ async function renderCollect() {
         <select class="ipt" id="colAudio" title="本次下载音质，改动立即保存">
           <option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option>
         </select>
-        <label title="勾选后程序会在视频右上角再叠加一层 B站 logo 水印（默认不勾）；注意：视频左上角/右上角UP主自带的水印是源片烧录，程序无法去除，需要去水印请先在源站找无水印版本"><input type="checkbox" id="colWatermark"> 叠加 B站水印</label>
+        <label title="下载时自动检测并用 delogo 擦除 B 站服务端烧录在左上/右上角的官方水印（UP主开启「原创水印」才有）；没有检测到水印就不重编码，检测到才会重编码视频（CPU 占用较高、耗时略长）"><input type="checkbox" id="colDewatermark"> 自动去水印</label>
         <span style="flex:1"></span>
         <button class="btn sm ghost" id="dlImportBtn">导入下载列表</button>
         <button class="btn sm ghost" id="dlExportBtn">导出下载列表</button>
@@ -185,7 +185,6 @@ async function renderCollect() {
       meta.push(`本地 ${a.workCount || 0} 条`);
       if (a.blocked && !a.hidden) meta.push('已屏蔽');
       if (a.hidden) meta.push('已移除');
-      if (a.noWatermark) meta.push('不叠加水印');
       nmS.textContent = meta.join(' · ');
       nmS.title = a.secUid || '';
       nm.appendChild(nmT); nm.appendChild(nmS);
@@ -224,12 +223,12 @@ async function renderCollect() {
     }
     const cs = $('#colState');
     if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : '采集中…')) : '空闲';
-    for (const id of ['colQuality', 'colAudio', 'colWatermark']) {
+    for (const id of ['colQuality', 'colAudio', 'colDewatermark']) {
       const el = $('#' + id);
       if (el) el.disabled = caRunning;
     }
     if ($('#collectList')) updateDlTools();
-    const sig = JSON.stringify({ run: caRunning, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.noWatermark, a.status, a.fresh, a.failed, a.reason]) });
+    const sig = JSON.stringify({ run: caRunning, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.status, a.fresh, a.failed, a.reason]) });
     if (sig !== caSig) { caSig = sig; paintAuthors(); }
   };
   $('#caList').onclick = (e) => {
@@ -290,14 +289,6 @@ async function renderCollect() {
     if (usable && !caRunning) {
       items.push({ label: '采集该UP主', run: () => startCollect({ onlyPending: false, authorIds: [a.id] }, () => `已开始采集「${dispName(a)}」`) });
       if (picked.has(a.id) && selIds.length > 1) items.push({ label: `采集选中UP主（${selIds.length} 位）`, run: () => startCollect({ onlyPending: false, authorIds: selIds }, (r) => `已开始采集 ${r.started} 位UP主`) });
-    }
-    if (!a.hidden && !a.group) {
-      items.push({ label: a.noWatermark ? '恢复叠加B站水印' : '该UP主不叠加B站水印', run: async () => {
-        const r = await window.idy.collectAuthorWatermark(a.id, !a.noWatermark).catch((err) => ({ ok: false, error: err.message }));
-        if (!r || !r.ok) return toast('设置失败：' + ((r && r.error) || '未知错误'));
-        toast(r.noWatermark ? `已设置「${dispName(a)}」不叠加 B站水印` : `已恢复「${dispName(a)}」叠加 B站水印`);
-        await refreshAuthors();
-      } });
     }
     items.push({ label: '重置该UP主采集状态', run: async () => { await window.idy.collectStateReset(a.id).catch(() => { }); await refreshAuthors(); toast('已重置「' + dispName(a) + '」的采集状态'); } });
     items.push({ sep: true });
@@ -432,7 +423,7 @@ async function renderCollect() {
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
-        const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'watermark' ? '水印 ' : r.phase === 'video' ? '视频 ' : '';
+        const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'dewatermark' ? '去水印 ' : r.phase === 'video' ? '视频 ' : '';
         const sp = Number(r.speed) || 0, eta = Number(r.eta) || 0;
         const spTxt = sp > 0 ? ` · ${(sp / 1048576).toFixed(1)}MB/s` : '';
         const etaTxt = eta > 0 ? ` · 剩${eta >= 60 ? Math.ceil(eta / 60) + '分' : Math.ceil(eta) + '秒'}` : '';
@@ -547,10 +538,6 @@ async function renderCollect() {
       { label: '定位采集项目', run: () => { if (author) locateAuthor(author.id); else toast('左侧列表里没有这位UP主'); } },
       { sep: true },
       { label: '打开视频网页', run: () => { if (url) window.idy.openExternal(url); else toast('没有视频 ID'); } },
-      { label: '找无水印源', hint: '按标题搜原版/无水印', run: () => {
-        if (!r.awemeId) return toast('没有视频 ID，无法按标题搜无水印源');
-        findCleanSource({ bvid: r.awemeId, title: r.desc || '', author: r.author || '' });
-      } },
       { label: '打开对应UP主B站主页', run: () => { if (author && author.secUid) window.idy.openExternal('https://space.bilibili.com/' + author.secUid); else toast('这位UP主没有 MID'); } },
       { label: '查看UP主主页', run: () => { if (author) location.hash = '#/author/' + encodeURIComponent(author.id); else toast('左侧列表里没有这位UP主'); } },
       { sep: true },
@@ -775,36 +762,36 @@ async function renderCollect() {
     }
   };
 
-  let quickSaved = { quality: '127', audioPrefer: 'aac', watermark: false };
+  let quickSaved = { quality: '127', audioPrefer: 'aac', dewatermark: true };
   let quickTouchSeq = 0;
   const applyQuick = (v) => {
     if ($('#colQuality')) $('#colQuality').value = String(v.quality || 127);
     if ($('#colAudio')) $('#colAudio').value = v.audioPrefer || 'aac';
-    if ($('#colWatermark')) $('#colWatermark').checked = !!v.watermark;
+    if ($('#colDewatermark')) $('#colDewatermark').checked = v.dewatermark !== false;
   };
   window.idy.collectSettings().then((cs) => {
     if (!cs || quickTouchSeq) return;   // 用户已经改过设置，别再用旧读取结果覆盖
-    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', watermark: !!cs.watermark };
+    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', dewatermark: cs.dewatermark !== false };
     applyQuick(quickSaved);
   }).catch(() => {});
   const saveQuickMedia = async () => {
-    const q = $('#colQuality'), a = $('#colAudio'), wm = $('#colWatermark');
+    const q = $('#colQuality'), a = $('#colAudio'), wm = $('#colDewatermark');
     if (!q || !a || !wm) return;
     const seq = ++quickTouchSeq;
-    const next = { quality: q.value, audioPrefer: a.value, watermark: !!wm.checked };
-    const cs = await window.idy.collectSettings({ quality: Number(next.quality) || 127, audioPrefer: next.audioPrefer, watermark: next.watermark }).catch(() => null);
+    const next = { quality: q.value, audioPrefer: a.value, dewatermark: !!wm.checked };
+    const cs = await window.idy.collectSettings({ quality: Number(next.quality) || 127, audioPrefer: next.audioPrefer, dewatermark: next.dewatermark }).catch(() => null);
     if (seq !== quickTouchSeq || !$('#colQuality')) return;
     if (!cs) {
       applyQuick(quickSaved);   // 保存失败回滚控件，避免界面显示的其实没保存
       return toast('保存失败，已恢复上次设置');
     }
-    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', watermark: !!cs.watermark };
+    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', dewatermark: cs.dewatermark !== false };
     applyQuick(quickSaved);
-    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${quickSaved.watermark ? ' · 叠加水印' : ' · 不叠加水印'}`);
+    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${quickSaved.dewatermark ? ' · 自动去水印' : ' · 不去水印'}`);
   };
   $('#colQuality').onchange = saveQuickMedia;
   $('#colAudio').onchange = saveQuickMedia;
-  $('#colWatermark').onchange = saveQuickMedia;
+  $('#colDewatermark').onchange = saveQuickMedia;
 
   refreshAuthors();
   refreshRecent();

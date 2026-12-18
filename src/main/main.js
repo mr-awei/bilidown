@@ -1476,7 +1476,6 @@ app.whenReady().then(async () => {
           }, downloadOptionsFromSettings(cs, {
             group: typeof group === 'string' ? group : '',
             expectedSecUid: String(it.secUid || ''),
-            watermark: !!cs.watermark && !isWatermarkOff(String(it.secUid || '')),
           }));
           ok++;
         } catch (err) {
@@ -1575,7 +1574,6 @@ app.whenReady().then(async () => {
                 await lib.downloadAweme(full, () => { }, downloadOptionsFromSettings(catchSettings, {
                   expectedSecUid: a.sec_uid, requireAuthorMatch: true,
                   dirRel: parts.join('/'), year, quarter,
-                  watermark: !!catchSettings.watermark && !isWatermarkOff(a.sec_uid),
                 }));
                 downloaded++;
               }
@@ -1713,7 +1711,7 @@ app.whenReady().then(async () => {
     mediaMode: 'all',   // all=音视频 / video=仅视频 / audio=仅音频 / cover=仅封面
     audioPrefer: 'aac', // 音频优先级：aac 兼容 / hires 无损 / dolby 全景声
     coverMode: 'none',  // none / cache=缓存 / save=保存原图 / embed=保存并嵌入视频
-    watermark: false,   // 下载后烧录 B站风格水印（右上角 logo + bilibili）
+    dewatermark: true, // 下载时自动擦除 B站服务端烧录在角落的官方水印（检测到才重编码）
     subtitles: false, subtitleFormat: 'srt',
     danmaku: false, danmakuFormat: 'xml',
     userAgent: '',       // 自定义 User-Agent，留空用内置 Chrome UA
@@ -1750,7 +1748,7 @@ app.whenReady().then(async () => {
     o.mediaMode = ['all', 'video', 'audio', 'cover'].includes(String(o.mediaMode)) ? String(o.mediaMode) : 'all';
     o.audioPrefer = ['aac', 'hires', 'dolby'].includes(String(o.audioPrefer)) ? String(o.audioPrefer) : 'aac';
     o.coverMode = ['none', 'cache', 'save', 'embed'].includes(String(o.coverMode)) ? String(o.coverMode) : (o.cover ? 'cache' : 'none');
-    o.watermark = !!o.watermark;
+    o.dewatermark = !!o.dewatermark;
     o.subtitleFormat = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(o.subtitleFormat)) ? String(o.subtitleFormat) : 'srt';
     o.danmakuFormat = ['xml', 'ass', 'json'].includes(String(o.danmakuFormat)) ? String(o.danmakuFormat) : 'xml';
     o.dmFontSize = Math.max(14, Math.min(96, Math.round(Number(o.dmFontSize) || 36)));
@@ -1773,7 +1771,7 @@ app.whenReady().then(async () => {
   function downloadOptionsFromSettings(st, extra = {}) {
     return {
       tpl: st.tpl, descLen: st.descLen, setFileTime: st.setFileTime, cover: st.cover,
-      watermark: !!st.watermark,
+      dewatermark: !!st.dewatermark,
       quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
       subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
       danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
@@ -1894,7 +1892,7 @@ app.whenReady().then(async () => {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
           requireAuthorMatch: !!expectedSecUid,
-          watermark: !!st.watermark && !isWatermarkOff(expectedSecUid || item.secUid),
+          dewatermark: !!st.dewatermark,
           quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
           subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
           danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
@@ -1928,8 +1926,6 @@ app.whenReady().then(async () => {
     saveAuthorState();
     broadcast('collect:author', { id, ...authorStateMap[id] });
   }
-  const watermarkOffKeys = () => new Set((config.get('watermarkOffAuthors', []) || []).map(String));
-  const isWatermarkOff = (sec) => !!sec && watermarkOffKeys().has(String(sec));
   function collectAuthorsList() {
     const rows = lib.db.prepare("SELECT id,name,alias,sec_uid,dir_rel,work_count,blocked,hidden,collect_removed,collect_dismissed,dy_nickname,dy_follower_count FROM author WHERE COALESCE(collect_dismissed,0)=0 ORDER BY name COLLATE NOCASE").all();
     return rows.map((r) => {
@@ -1939,7 +1935,7 @@ app.whenReady().then(async () => {
         dirRel: group ? '' : (r.dir_rel || ''), absDir: r.dir_rel || '', group: group ? r.dir_rel.split('/')[0] : '', workCount: r.work_count || 0,
         dyName: r.dy_nickname || '', followerCount: r.dy_follower_count || 0,
         blocked: !!r.blocked, hidden: !!(r.hidden || r.collect_removed), collectRemoved: !!r.collect_removed, libraryHidden: !!r.hidden,
-        noWatermark: isWatermarkOff(r.sec_uid || r.id), ...(authorStateMap[r.id] || {})
+        ...(authorStateMap[r.id] || {})
       };
     });
   }
@@ -2068,15 +2064,6 @@ app.whenReady().then(async () => {
     lib.ensureAvatar(a.id).catch(() => null);
     broadcast('library:reloaded', { at: Date.now(), reason: 'bindSec' });
     return { ok: true, secUid: sec, nickname: prof.nickname, warning };
-  });
-  rpc('collect:authorWatermark', (_e, id, off) => {
-    const a = lib.db.prepare('SELECT id,sec_uid FROM author WHERE id=?').get(String(id || ''));
-    if (!a) return { ok: false, error: 'UP主不存在' };
-    const key = String(a.sec_uid || a.id);
-    const set = watermarkOffKeys();
-    if (off) set.add(key); else set.delete(key);
-    config.set('watermarkOffAuthors', [...set]);
-    return { ok: true, noWatermark: !!off };
   });
   rpc('collect:authorBlock', (_e, id, on) => {
     const r = lib.setAuthorBlocked(String(id || ''), !!on);
@@ -2782,7 +2769,6 @@ app.whenReady().then(async () => {
           return await lib.downloadAweme(item, onProgress, downloadOptionsFromSettings(st, {
             group, dirRel: dir.dirRel, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
-            watermark: !!st.watermark && !isWatermarkOff(item.secUid || expectedSecUid),
             streamPick: pick,
           }));
         } catch (e) {
@@ -3243,42 +3229,6 @@ app.whenReady().then(async () => {
     return runCollect(targets, opt);
   });
 
-  // 找无水印源：按标题在B站搜索同款原版/搬运候选，并给出外站搜索入口（源片水印是UP上传时就烧好的，本程序无法擦除）
-  rpc('source:findClean', async (_e, opt = {}) => {
-    const bvid = String(opt.bvid || '').trim();
-    const title = String(opt.title || '').trim();
-    const author = String(opt.author || '').trim();
-    const kw = cleanSearchKeyword(title);
-    const q = encodeURIComponent(kw || title.slice(0, 30));
-    const links = [
-      { label: '抖音', url: 'https://www.douyin.com/search/' + q, hint: '找原站无水印版本' },
-      { label: '微博', url: 'https://s.weibo.com/weibo?q=' + q, hint: '找原站无水印版本' },
-      { label: '小红书', url: 'https://www.xiaohongshu.com/search_result?keyword=' + q + '&source=web_search_result_notes', hint: '找原站无水印版本' },
-      { label: 'YouTube', url: 'https://www.youtube.com/results?search_query=' + q, hint: '找原站无水印版本' },
-      { label: '百度', url: 'https://www.baidu.com/s?wd=' + encodeURIComponent((kw || title.slice(0, 30)) + ' 无水印'), hint: '网页搜索无水印源' },
-      { label: '必应', url: 'https://www.bing.com/search?q=' + encodeURIComponent((kw || title.slice(0, 30)) + ' 无水印'), hint: '网页搜索无水印源' },
-    ];
-    if (!kw) return { ok: false, error: '标题里没有可用的关键词，无法按标题搜无水印源', keyword: '', items: [], links };
-    let items = [], searchError = '';
-    const r = await dy.search(kw, 0, 20).catch((e) => ({ error: e.message }));
-    if (!r || r.needVerify || r.error || !Array.isArray(r.items)) {
-      searchError = 'B站站内搜索暂时不可用（风控或接口变化），可直接选下方外站入口继续找';
-    } else {
-      items = r.items
-        .filter((x) => x && x.awemeId && x.awemeId !== bvid)
-        .map((x) => ({
-          bvid: x.awemeId, title: x.title || x.desc || '', author: x.nickname || '',
-          durationMs: x.durationMs || 0, plays: x.plays || 0, cover: x.coverUrl || '',
-          sim: Math.round(titleSimilarity(title, x.title || x.desc || '') * 100),
-          sameAuthor: !!author && String(x.nickname || '').trim() === author,
-        }))
-        .filter((x) => x.sim >= 30)
-        .sort((a, b) => (b.sim - a.sim) || (b.plays - a.plays))
-        .slice(0, 8);
-    }
-    return { ok: true, keyword: kw, items, links, searchError };
-  });
-
   // 交互式探流：支持 BV / av / b23.tv / 视频链接；固定按最高档取全量流，不受设置里低画质限制
   rpc('dy:inspectStream', async (_e, raw) => {
     let t = parseTarget(String(raw || '').trim());
@@ -3525,37 +3475,3 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   try { if (tray) { tray.destroy(); tray = null; } } catch { }
 });
-
-
-// 标题清洗：去掉【】标签、话题、常见画质/搬运后缀与标点，用于按标题搜无水印源
-function cleanSearchKeyword(title) {
-  let s = String(title || '');
-  try {
-    s = s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ');
-  } catch { }
-  s = s
-    .replace(/[【\[（(][^】\]）)]{0,24}[】\]）)]/g, ' ')
-    .replace(/#[^\s#]+/g, ' ')
-    .replace(/\b(8K|4K|1080P60|1080P60帧|1080P|720P|60帧|高清|超清|原画|重制|完整版|无水印|搬运|官方|中字|双语|MV|Live|live)\b/gi, ' ')
-    .replace(/[|｜/\\，。！？、；：,.!?;:"“”'‘’「」『』《》<>~·…_+*=—\-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return s.slice(0, 36).trim();
-}
-
-// 标题二元组相似度（0~1）：中英文都适用，避免依赖分词
-function titleSimilarity(a, b) {
-  const grams = (x) => {
-    let t = String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-    if (!t) return { m: new Map(), n: 0 };
-    if (t.length === 1) return { m: new Map([[t, 1]]), n: 1 };
-    const m = new Map();
-    for (let i = 0; i < t.length - 1; i++) { const g = t.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); }
-    return { m, n: t.length - 1 };
-  };
-  const A = grams(a), B = grams(b);
-  if (!A.n || !B.n) return 0;
-  let inter = 0;
-  for (const [g, c] of A.m) inter += Math.min(c, B.m.get(g) || 0);
-  return (2 * inter) / (A.n + B.n);
-}
