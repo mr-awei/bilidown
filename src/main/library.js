@@ -406,31 +406,6 @@ class Library {
             }
           }
 
-          if (directImages.length) {
-            const first = directImages[0];
-            const workRel = path.join(rel, first);
-            const workId = idOf('album:' + relPrefix + authorName + '/' + workRel);
-            const st = await fsp.stat(path.join(dir, first)).catch(() => null);
-            const imgStats = await Promise.all(directImages.map((n) => fsp.stat(path.join(dir, n)).catch(() => null)));
-            const totalSize = imgStats.reduce((s, x) => s + (x ? x.size : 0), 0);
-            const title = cleanTitle(path.basename(dir));
-            const douyinId = (path.basename(dir).match(/^(\d{8,})/) || [])[1] || '';
-            const t = st ? st.mtimeMs : Date.now();
-            authorLastAt = Math.max(authorLastAt, t);
-            works.push({
-              id: workId, author_id: authorId, author_name: authorName, douyin_id: douyinId,
-              kind: 'album', title, filename: path.basename(dir), rel_path: relPrefix + workRel,
-              abs_path: path.join(dir, first), size: totalSize, mtime: t, duration_ms: 0,
-              width: 0, height: 0, cover_path: null, mix_id: ctx.mixId || null,
-              year: ctx.year || 0, quarter: ctx.quarter || 0, created_at: t, status: 'ok'
-            });
-            for (let i = 0; i < directImages.length; i++) {
-              images.push({ work_id: workId, idx: i, rel_path: relPrefix + path.join(rel, directImages[i]), abs_path: path.join(dir, directImages[i]) });
-            }
-            files += directImages.length;
-            return;
-          }
-
           for (const v of directVideos) {
             const vRel = path.join(rel, v);
             const vId = idOf('video:' + relPrefix + vRel);
@@ -1256,49 +1231,8 @@ class Library {
       '',
     ].filter((x) => x !== null).join('\n');
 
-    const isAlbum = Array.isArray(item.imageUrls) && item.imageUrls.length > 0;
     const ct = item.createTime || Date.now();
     const yq = [Number(opts.year) || 0, Number(opts.quarter) || 0];
-    if (isAlbum) {
-      const dirName = base;
-      const dir = path.join(outDir, dirName);
-      await fsp.mkdir(dir, { recursive: true });
-      const images = [];
-      for (let i = 0; i < item.imageUrls.length; i++) {
-        const name = String(i + 1).padStart(4, '0') + '.jpg';
-        const size = await get(item.imageUrls[i], path.join(dir, name)).catch(() => 0);
-        if (size) { images.push({ idx: i, name, size }); await fixTime(path.join(dir, name)); }
-        onProgress({ phase: 'image', done: i + 1, total: item.imageUrls.length });
-      }
-      if (!images.length) throw new Error('图片全部下载失败');
-      // 图集原声放同一目录，切歌、整理都能一起搬走
-      let musicSize = 0;
-      if (item.musicUrl) {
-        musicSize = await get(item.musicUrl, path.join(dir, '原声.mp3')).catch(() => 0);
-      }
-      if (needMd) await fsp.writeFile(path.join(dir, '文案.md'), mdText, 'utf8').catch(() => { });
-      const first = images[0].name;
-      // 年份/季度目录里的图集不是合集（与 scan 一致：只有作者根下的目录才算合集）
-      const mixId = relSub ? null : idOf('mix:' + relPrefix + authorName + '/' + dirName);
-      if (mixId) {
-        this.db.prepare(`INSERT INTO mix(id,author_id,title,dir_rel,item_count) VALUES(?,?,?,?,1)
-          ON CONFLICT(id) DO UPDATE SET title=excluded.title, dir_rel=excluded.dir_rel`)
-          .run(mixId, authorId, title, relPrefix ? relPrefix + authorName + '/' + dirName : dirName);
-      }
-      const workId = idOf('album:' + relPrefix + authorName + '/' + path.join(relSub, dirName, first));
-      const bytes = images.reduce((s, x) => s + x.size, 0);
-      this.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,mix_id,created_at,status,year,quarter,dy_create_time,duration_ms)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'ok',?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET size=excluded.size, mtime=excluded.mtime`)
-        .run(workId, authorId, authorName, awemeId, 'album', title, first, relPrefix + path.join(relSub, dirName, first),
-          path.join(dir, first), bytes, Date.now(), mixId, ct, yq[0], yq[1], ct, 0);
-      this.db.prepare('DELETE FROM work_image WHERE work_id=?').run(workId);
-      const insI = this.db.prepare('INSERT INTO work_image(work_id,idx,rel_path,abs_path) VALUES(?,?,?,?)');
-      for (const im of images) insI.run(workId, im.idx, relPrefix + path.join(relSub, dirName, im.name), path.join(dir, im.name));
-      this.refreshCounts();
-      return { ok: true, kind: 'album', workId, file: dir, images: images.length, music: !!musicSize, md: needMd };
-    }
-
     const fileName = base + '.mp4';
     const file = path.join(outDir, fileName);
     onProgress({ phase: 'download', percent: 0 });
@@ -1438,32 +1372,6 @@ class Library {
     return { ok: true, moved: moved.length, skipped, items: moved, cancelled: !!shouldStop() };
   }
 
-  // ---------- 影集 HTML ----------
-  buildCollectionHtml(collectionId, title = '影集') {
-    const rows = this.db.prepare(`SELECT w.* FROM collection_item i JOIN work w ON w.id=i.work_id
-      WHERE i.collection_id=? AND w.status='ok' ORDER BY i.added_at DESC`).all(collectionId);
-    const { pathToFileURL } = require('node:url');
-    const items = rows.map((w) => {
-      const src = pathToFileURL(w.abs_path).href;
-      const media = w.kind === 'video'
-        ? `<video src="${src}" controls preload="metadata" poster=""></video>`
-        : `<img src="${src}" loading="lazy" alt="">`;
-      return `<figure><div class="m">${media}</div><figcaption><b>${escapeHtml(w.title || w.author_name)}</b>
-        <span>${escapeHtml(w.author_name)} · ${new Date(w.dy_create_time || w.created_at).toLocaleDateString()}</span>
-        ${w.douyin_id ? `<a href="https://www.bilibili.com/video/${w.douyin_id}" target="_blank">原视频</a>` : ''}
-        ${w.dy_desc ? `<p>${escapeHtml(w.dy_desc)}</p>` : ''}</figcaption></figure>`;
-    }).join('');
-    return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>body{margin:0;background:#fff;color:#111;font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif}
-header{padding:32px 24px;border-bottom:1px solid #e5e7eb}h1{margin:0;font-size:22px}header p{margin:6px 0 0;color:#6b7280;font-size:13px}
-main{max-width:980px;margin:0 auto;padding:20px}figure{margin:0 0 28px;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}
-.m{background:#000}.m video,.m img{width:100%;max-height:76vh;object-fit:contain;display:block;background:#000}
-figcaption{padding:12px 16px;font-size:13px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-figcaption b{font-size:14px}figcaption span{color:#6b7280}figcaption a{color:#111;text-decoration:underline;margin-left:auto}
-figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}</style></head>
-<body><header><h1>${escapeHtml(title)}</h1><p>共 ${rows.length} 条 · 导出于 ${new Date().toLocaleString()}</p></header><main>${items || '<p>这个合集还是空的</p>'}</main></body></html>`;
-  }
-
   // 剪映可直接拖入的素材包：素材按序号命名 + 文案清单
   async buildCapCutPack(collectionId, destDir) {
     const rows = this.db.prepare(`SELECT w.* FROM collection_item i JOIN work w ON w.id=i.work_id
@@ -1508,7 +1416,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
         const ext = path.extname(e.name).toLowerCase();
         if (VIDEO_EXT.has(ext)) vids.push(e.name); else if (IMAGE_EXT.has(ext)) imgs.push(e.name);
       }
-      if (vids.length || imgs.length >= 2) {
+      if (vids.length) {
         const authorName = path.basename(dir) || '导入';
         const aid = idOf('author:' + authorName);
         const st = await fsp.stat(dir).catch(() => ({ mtimeMs: Date.now() }));
@@ -1519,16 +1427,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
           const w = await fsp.stat(path.join(dir, name)).catch(() => ({ size: 0, mtimeMs: Date.now() }));
           upsert.run(idOf('import:' + dir + '/' + name), aid, authorName, '', 'video', cleanTitle(path.basename(dir)), name, name,
             path.join(dir, name), w.size || 0, w.mtimeMs || Date.now(), 0, 0, 0, null, null, 0, 0, w.mtimeMs || Date.now(), 'ok');
-          out.works++;
-        }
-        if (imgs.length >= 2) {
-          const name = imgs[0];
-          const w = await fsp.stat(path.join(dir, name)).catch(() => ({ size: 0, mtimeMs: Date.now() }));
-          // 图集体积必须是整本图片之和，只记首图会让「图集体积」恒为 0
-          const all = await Promise.all(imgs.map((n) => fsp.stat(path.join(dir, n)).catch(() => null)));
-          const bytes = all.reduce((s, x) => s + (x ? x.size : 0), 0);
-          upsert.run(idOf('import:' + dir + '/' + name), aid, authorName, '', 'album', cleanTitle(path.basename(dir)), name, name,
-            path.join(dir, name), bytes, w.mtimeMs || Date.now(), 0, 0, 0, null, null, 0, 0, w.mtimeMs || Date.now(), 'ok');
           out.works++;
         }
       }
@@ -1871,98 +1769,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     if (row.douyin_id) return row.douyin_id;
     const m = String(path.basename(path.dirname(row.abs_path))).match(/\d{15,}/);
     return m ? m[0] : '';
-  }
-
-  // 音乐统一落在 data/music，素材根保持只读（任何时候都不往素材根写文件）
-  musicFile(row) {
-    const dir = path.join(this.dataDir, 'music');
-    const name = (this.dyIdOf(row) || row.id) + '.mp3';
-    const file = path.join(dir, name);
-    // 极端情况：数据目录被设到素材根里面，也别污染只读素材，退到独立子目录
-    if (this.sourceRoot && isInside(this.sourceRoot, file)) return path.join(this.dataDir, 'cache', 'music', name);
-    return file;
-  }
-
-  // 图集背景音乐：从图文页 SSR 里取 mp3，落到 data/music（不写素材根），之后离线也能响
-  async albumMusic(workId) {
-    const row = this.db.prepare('SELECT id,kind,abs_path,douyin_id,music_path,music_title,music_author,music_duration_ms FROM work WHERE id=?').get(workId);
-    if (!row || row.kind !== 'album') return null;
-    if (row.music_path && fs.existsSync(row.music_path)) {
-      return { file: row.music_path, title: row.music_title || '', author: row.music_author || '', durationMs: row.music_duration_ms || 0 };
-    }
-    if (!row.douyin_id) { row.douyin_id = this.dyIdOf(row); if (row.douyin_id) this.db.prepare('UPDATE work SET douyin_id=? WHERE id=?').run(row.douyin_id, row.id); }
-    if (!row.douyin_id) return null;
-    const res = await require('./bilibili').default.noteMusic(row.douyin_id).catch(() => null);
-    if (!res || !res.mu) {
-      this.markMusic(row.id, res && res.gone ? 'gone' : res && res.nopay ? 'nopay' : 'fail');
-      return null;
-    }
-    const out = this.musicFile(row);
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    if (!await this.download(res.mu, out)) { this.markMusic(row.id, 'fail'); return null; }
-    this.db.prepare(`UPDATE work SET music_path=?, music_title=?, music_author=?, music_duration_ms=?,
-      music_at=?, music_state='ok' WHERE id=?`)
-      .run(out, res.title || '', '', 0, Date.now(), row.id);
-    return { file: out, title: res.title || '', author: '', durationMs: 0 };
-  }
-
-  markMusic(rowId, state) {
-    this.db.prepare('UPDATE work SET music_state=?, music_at=? WHERE id=?').run(state, Date.now(), rowId);
-  }
-
-  // 手动给图集指定本地音频（复制进 data/music，避免原文件被移动后失效）
-  setMusicFile(workId, srcFile) {
-    const row = this.db.prepare('SELECT id,kind FROM work WHERE id=?').get(workId);
-    if (!row || !srcFile || !fs.existsSync(srcFile)) return { ok: false, msg: '文件不存在' };
-    const dir = path.join(this.dataDir, 'music');
-    fs.mkdirSync(dir, { recursive: true });
-    const out = path.join(dir, workId + path.extname(srcFile).toLowerCase());
-    fs.copyFileSync(srcFile, out);
-    this.db.prepare(`UPDATE work SET music_path=?, music_title=?, music_author='本地', music_at=?, music_state='ok' WHERE id=?`)
-      .run(out, path.basename(srcFile, path.extname(srcFile)), Date.now(), workId);
-    return { ok: true, file: out, title: path.basename(srcFile) };
-  }
-
-  // 图文背景音乐：aweme/detail 被签名校验拦了，改走图文页 HTML 里的 SSR 音乐路径，
-  // 单条约 0.8s，先把已有音乐状态为空的图集补齐
-  async collectAlbumMusic(onProgress, shouldStop = () => false) {
-    const dy = require('./bilibili').default;
-    const rows = this.db.prepare(`SELECT id, abs_path, douyin_id FROM work
-      WHERE kind='album' AND (music_state IS NULL OR music_state='fail')`).all();
-    const total = rows.length;
-    let done = 0, ok = 0, fail = 0, shells = 0, stopped = false;
-    for (const r of rows) {
-      if (shouldStop()) { stopped = true; break; }
-      if (!r.douyin_id) {
-        r.douyin_id = this.dyIdOf(r);
-        if (r.douyin_id) this.db.prepare('UPDATE work SET douyin_id=? WHERE id=?').run(r.douyin_id, r.id);
-      }
-      if (!r.douyin_id) { this.markMusic(r.id, 'noid'); continue; }
-      done++;
-      const res = await Promise.race([
-        dy.noteMusic(r.douyin_id).catch(() => null),
-        new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 25000))
-      ]);
-      if (!res || !res.mu) {
-        this.markMusic(r.id, res && res.gone ? 'gone' : res && res.nopay ? 'nopay' : 'fail');
-        fail++;
-        // 返回的只是几百 KB 的页面空壳，说明被限速了，歇一会儿再重建页面
-        if (res && res.len && res.len < 300000) {
-          if (++shells >= 3) { shells = 0; await dy.resetSession().catch(() => { }); }
-        }
-      } else {
-        shells = 0;
-        const out = this.musicFile(r);
-        fs.mkdirSync(path.dirname(out), { recursive: true });
-        if (await this.download(res.mu, out)) {
-          this.db.prepare(`UPDATE work SET music_path=?, music_title=?, music_duration_ms=?, music_at=?,
-            music_state='ok' WHERE id=?`).run(out, res.title || '', 0, Date.now(), r.id);
-          ok++;
-        } else { this.markMusic(r.id, 'fail'); fail++; }
-      }
-      if (onProgress && (done % 20 === 0 || done === total)) onProgress({ done, total, ok, fail });
-    }
-    return { total, ok, fail, stopped };
   }
 
   async ensureAvatar(authorId) {
@@ -2368,27 +2174,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
 
   subscribedUpdates() {
     return this.db.prepare(`SELECT id,name,dy_new_count FROM author WHERE subscribed=1 AND dy_new_count>0 ORDER BY dy_new_count DESC`).all();
-  }
-
-  // ---------- 统计 ----------
-  statsOverview(rangeDays = 14) {
-    const days14 = Math.max(1, Math.min(3650, Number(rangeDays) || 14));
-    const watch_rows = this.db.prepare('SELECT work_id, dur_ms, finished FROM watch').all();
-    const since = Date.now() - days14 * 86400000;
-    const days = this.db.prepare(`SELECT CAST(updated_at/86400000 AS INTEGER) d, COUNT(*) n,
-      COALESCE(SUM(dur_ms),0) ms FROM watch WHERE updated_at>? GROUP BY d ORDER BY d DESC`).all(since);
-    const top = this.db.prepare(`SELECT w.author_name a, COUNT(*) n, AVG(w.dy_likes) likes
-      FROM watch h JOIN work w ON w.id=h.work_id GROUP BY a ORDER BY n DESC LIMIT 10`).all();
-    const kinds = this.db.prepare(`SELECT w.kind k, COUNT(*) n FROM watch h JOIN work w ON w.id=h.work_id GROUP BY k`).all();
-    const tot = watch_rows.length;
-    return {
-      watched: tot,
-      finished: watch_rows.filter((r) => r.finished).length,
-      totalMs: watch_rows.reduce((s, r) => s + (r.dur_ms || 0), 0),
-      days: days.map((d) => ({ day: d.d * 86400000, n: d.n, ms: d.ms })),
-      topAuthors: top.map((t) => ({ name: t.a, n: t.n, likes: Math.round(t.likes || 0) })),
-      kinds: kinds.reduce((o, k) => { o[k.k] = k.n; return o; }, {})
-    };
   }
 
   // ---------- 导出 ----------
@@ -3153,21 +2938,19 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   }
 
   async cacheStats() {
-    const [thumbs, avatars, music, transcode] = await Promise.all([
+    const [thumbs, avatars, transcode] = await Promise.all([
       this.dirUsage(this.thumbDir),
       this.dirUsage(path.join(this.dataDir, 'cache', 'avatars')),
-      this.dirUsage(path.join(this.dataDir, 'music')),
       this.dirUsage(path.join(this.dataDir, 'transcode'))
     ]);
-    const total = Object.values({ thumbs, avatars, music, transcode }).reduce((s, x) => s + x.bytes, 0);
-    return { thumbs, avatars, music, transcode, total };
+    const total = Object.values({ thumbs, avatars, transcode }).reduce((s, x) => s + x.bytes, 0);
+    return { thumbs, avatars, transcode, total };
   }
 
   async cacheClear(kind) {
     const map = {
       thumbs: [this.thumbDir, () => this.db.prepare('UPDATE work SET cover_path=NULL').run()],
       avatars: [path.join(this.dataDir, 'cache', 'avatars'), () => this.db.prepare('UPDATE author SET avatar_path=NULL').run()],
-      music: [path.join(this.dataDir, 'music'), () => this.db.prepare('UPDATE work SET music_path=NULL,music_state=NULL WHERE music_path IS NOT NULL').run()],
       transcode: [path.join(this.dataDir, 'transcode'), null]
     };
     const target = map[kind];
@@ -3231,7 +3014,7 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
   // ---------- 数据体检 ----------
   async healthCheck() {
     const rows = this.db.prepare("SELECT id, abs_path, author_name, kind, size FROM work WHERE status='ok'").all();
-    let missing = 0, emptyAlbum = 0;
+    let missing = 0;
     const examples = [];
     // 分批并发 stat：几万条也不会把主进程同步卡死
     for (let i = 0; i < rows.length; i += 200) {
@@ -3243,7 +3026,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
           missing++;
           if (examples.length < 20) examples.push({ id: r.id, author: r.author_name, path: r.abs_path });
         }
-        if (r.kind === 'album' && !r.size) emptyAlbum++;
       }
       await new Promise((res) => setImmediate(res));
     }
@@ -3253,7 +3035,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
     try { walSize = fs.statSync(this.dbPath + '-wal').size; } catch { }
     let integrity = 'ok';
     try { integrity = this.db.prepare('PRAGMA quick_check').get().quick_check || 'ok'; } catch (e) { integrity = e.message; }
-    const orphanImages = this.db.prepare('SELECT COUNT(*) n FROM work_image WHERE work_id NOT IN (SELECT id FROM work)').get().n;
     const noThumb = this.db.prepare("SELECT COUNT(*) n FROM work WHERE kind='video' AND (cover_path IS NULL OR cover_path='')").get().n;
     const noSec = this.db.prepare("SELECT COUNT(*) n FROM author WHERE sec_uid IS NULL OR sec_uid=''").get().n;
     const lastScan = this.meta('last_scan') || '';
@@ -3261,8 +3042,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       total: rows.length,
       missing,
       examples,
-      emptyAlbum,
-      orphanImages,
       noThumb,
       noSec,
       dbSize,
@@ -3277,8 +3056,6 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
       needsRescan: this.meta('needs_rescan') === '1',
       tips: [
         missing ? `${missing} 个索引文件在磁盘上不存在，可在本页隐藏失效记录，或重建索引重新扫描` : '',
-        emptyAlbum ? `${emptyAlbum} 个图集体积被记成 0，建议重算图集体积` : '',
-        orphanImages ? `${orphanImages} 条图集图片记录没有对应作品，建议清理` : '',
         noThumb ? `${noThumb} 条视频还没有封面，可运行缩略图预热` : '',
         noSec ? `${noSec} 位作者缺 MID，B站数据无法同步` : '',
         cache.total > 2 * 1024 * 1024 * 1024 ? '缓存已超过 2GB，建议清理' : '',
@@ -3291,42 +3068,19 @@ figcaption p{flex-basis:100%;margin:6px 0 0;color:#374151;white-space:pre-wrap}<
 
   // 体检页的「一键修复」：只做低风险动作，删文件类的一律不动
   async healthFix(kind) {
-    if (kind === 'albumSizes') return this.repairAlbumSizes();
-    if (kind === 'orphans') {
-      const n = this.db.prepare('DELETE FROM work_image WHERE work_id NOT IN (SELECT id FROM work)').run().changes;
-      return { ok: true, kind, changed: n };
-    }
     if (kind === 'prune') {
       const r = this.pruneLogs();
       this.meta('prune_at', Date.now());
       return { ok: true, kind, ...r };
     }
     if (kind === 'thumbs') {
-      const n = this.db.prepare("UPDATE work SET cover_path=NULL, cover_from=NULL WHERE COALESCE(cover_from,'')<>'album'").run().changes;
+      const n = this.db.prepare("UPDATE work SET cover_path=NULL, cover_from=NULL ").run().changes;
       return { ok: true, kind, changed: n };
     }
     if (kind === 'maintenance') return { ok: true, kind, ...this.maintenance() };
     if (kind === 'trash') return { ok: true, kind, ...this.purgeTrash(0) };
     if (kind === 'rescan') { this.meta('needs_rescan', '0'); return { ok: true, kind }; }
     throw new Error('未知修复类型');
-  }
-
-  // 图集体积重算：按 work_image 里的真实文件大小回填，修掉恒为 0 的历史数据
-  async repairAlbumSizes() {
-    const rows = this.db.prepare("SELECT id FROM work WHERE kind='album'").all();
-    const imgs = this.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? ORDER BY idx');
-    const upd = this.db.prepare('UPDATE work SET size=? WHERE id=?');
-    let changed = 0;
-    for (const r of rows) {
-      const list = imgs.all(r.id);
-      let bytes = 0;
-      for (const im of list) {
-        try { bytes += (await fsp.stat(im.abs_path)).size; } catch { }
-      }
-      if (bytes > 0) { upd.run(bytes, r.id); changed++; }
-      await new Promise((res) => setImmediate(res));
-    }
-    return { ok: true, kind: 'albumSizes', changed };
   }
 
   maintenance() {

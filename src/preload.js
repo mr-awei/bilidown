@@ -169,8 +169,7 @@ contextBridge.exposeInMainWorld('idy', {
   // 分页
   favs: (offset, limit) => ipcRenderer.invoke('fav:list', offset, limit),
   history: (offset, limit) => ipcRenderer.invoke('history:list', offset, limit),
-  statsOverview: (days) => ipcRenderer.invoke('stats:overview', days),
-  // 回收站
+    // 回收站
   workTrash: (ids) => ipcRenderer.invoke('work:trash', ids),
   workRestore: (ids) => ipcRenderer.invoke('work:restore', ids),
   trashList: (opt) => ipcRenderer.invoke('work:trashList', opt),
@@ -215,13 +214,6 @@ contextBridge.exposeInMainWorld('idy', {
   projectsImportLegacy: (opt) => ipcRenderer.invoke('projects:importLegacy', opt),
   collectExportRecent: () => ipcRenderer.invoke('collect:exportRecent'),
   collectImportRecent: () => ipcRenderer.invoke('collect:importRecent'),
-  extraSearchUsers: (kw) => ipcRenderer.invoke('extra:searchUsers', kw),
-  extraSearchWorks: (kw) => ipcRenderer.invoke('extra:searchWorks', kw),
-  extraRelation: (opt) => ipcRenderer.invoke('extra:relation', opt),
-  extraComments: (opt) => ipcRenderer.invoke('extra:comments', opt),
-  extraSession: () => ipcRenderer.invoke('extra:session'),
-  extraCookieText: () => ipcRenderer.invoke('extra:cookieText'),
-  extraSaveText: (opt) => ipcRenderer.invoke('extra:saveText', opt),
   onCollectAuthor: sub('collect:author'),
   onCollectItem: sub('collect:item'),
   authorIds: (opt) => ipcRenderer.invoke('authors:ids', opt),
@@ -234,7 +226,6 @@ contextBridge.exposeInMainWorld('idy', {
   onProfilesDone: sub('profiles:done'),
   // 归档与导出
   archiveWorks: (ids) => ipcRenderer.invoke('work:archive', ids),
-  exportAlbumHtml: (colId, name) => ipcRenderer.invoke('export:albumHtml', colId, name),
   exportCapcut: (colId, name) => ipcRenderer.invoke('export:capcut', colId, name),
   // 数据目录与监听
   migrateDataDir: () => ipcRenderer.invoke('datadir:migrate'),

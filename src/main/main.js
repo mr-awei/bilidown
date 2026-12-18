@@ -35,7 +35,6 @@ let isQuitting = false;
 let lib = null;
 let components = null;
 let scanning = false;
-let musicCollecting = false;
 let syncing = false;
 let thumbWarming = false;
 let autoScanTimer = 0;
@@ -43,7 +42,6 @@ let autoBackupTimer = 0;
 let syncStop = false;
 let dupStop = false;
 let nearDupStop = false;
-let musicStop = false;
 let thumbStop = false;
 let pinsRunning = false;
 let downloading = false;
@@ -669,19 +667,6 @@ app.whenReady().then(async () => {
         if (!file || !fs.existsSync(file)) return new Response('not found', { status: 404 });
         return serveFile(file, request.headers.get('range'));
       }
-      if (u.host === 'image') {
-        const row = lib.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? AND idx=?').get(id, Number(u.searchParams.get('i') || 0));
-        if (!row || !fs.existsSync(row.abs_path)) return new Response('not found', { status: 404 });
-        if (!allowedPath(row.abs_path)) return new Response('forbidden', { status: 403 });
-        return serveFile(row.abs_path, request.headers.get('range'));
-      }
-      if (u.host === 'music') {
-        const row = lib.db.prepare('SELECT music_path FROM work WHERE id=?').get(id);
-        if (!row || !row.music_path || !fs.existsSync(row.music_path)) return new Response('not found', { status: 404 });
-        // 音乐落在 data/music，素材根是只读的，两者都要放行
-        if (!allowedPath(row.music_path)) return new Response('forbidden', { status: 403 });
-        return serveFile(row.music_path, request.headers.get('range'));
-      }
       if (u.host === 'avatar') {
         const file = await lib.ensureAvatar(id);
         if (!file || !fs.existsSync(file)) return new Response('not found', { status: 404 });
@@ -1029,48 +1014,6 @@ app.whenReady().then(async () => {
     }
     return r;
   });
-  rpc('music:get', async (_e, id) => {
-    const m = await lib.albumMusic(id).catch(() => null);
-    if (!m) return null;
-    return { url: 'idy://music/' + encodeURIComponent(id), title: m.title, author: m.author };
-  });
-  rpc('music:stats', () => ({
-    album: lib.db.prepare("SELECT count(*) n FROM work WHERE kind='album'").get().n,
-    withId: lib.db.prepare("SELECT count(*) n FROM work WHERE kind='album' AND length(douyin_id)>0").get().n,
-    ok: lib.db.prepare('SELECT count(*) n FROM work WHERE music_path IS NOT NULL').get().n,
-    nopay: lib.db.prepare("SELECT count(*) n FROM work WHERE music_state='nopay'").get().n,
-    gone: lib.db.prepare("SELECT count(*) n FROM work WHERE music_state='gone'").get().n,
-    nomusic: lib.db.prepare("SELECT count(*) n FROM work WHERE music_state='nomusic'").get().n
-  }));
-  rpc('music:collect', async (e) => {
-    if (musicCollecting) return { running: true };
-    musicCollecting = true;
-    musicStop = false;
-    const sender = e.sender;
-    const task = taskStart('music', '采集图集背景音乐', { cancelable: true });
-    try {
-      const r = await lib.collectAlbumMusic((p) => {
-        try { if (!sender.isDestroyed()) sender.send('music:progress', p); } catch { }
-        taskUpdate(task, { percent: p.total ? p.done / p.total * 100 : 0, note: `${p.done}/${p.total} · 成功 ${p.ok}` });
-      }, () => musicStop);
-      taskFinish(task, musicStop ? 'cancelled' : 'done', `${r.ok}/${r.total} 条`);
-      return r;
-    } catch (err) {
-      taskFinish(task, 'error', err.message);
-      throw err;
-    } finally { musicCollecting = false; }
-  });
-  rpc('music:stop', () => { musicStop = true; return true; });
-  rpc('music:pick', async (_e, id) => {
-    const { dialog } = require('electron');
-    const r = await dialog.showOpenDialog(win, {
-      title: '选择图集背景音乐', properties: ['openFile'],
-      filters: [{ name: '音频', extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg'] }]
-    });
-    if (r.canceled || !r.filePaths[0]) return null;
-    const out = lib.setMusicFile(id, r.filePaths[0]);
-    return out && out.ok ? { url: 'idy://music/' + encodeURIComponent(id), title: out.title, author: '本地' } : out;
-  });
   rpc('library:import', async (_e, paths) => lib.importPaths(Array.isArray(paths) ? paths : []));
   rpc('mini:open', (_e, id) => { createMini(id); return true; });
 
@@ -1089,7 +1032,7 @@ app.whenReady().then(async () => {
   rpc('author:timeline', (_e, id) => lib.timeline(id));
   rpc('author:updates', () => lib.subscribedUpdates());
   rpc('author:updatesClear', () => lib.clearUpdates());
-  rpc('stats:overview', (_e, days) => lib.statsOverview(days || 14));
+
 
   // ---------- 导出 ----------
   rpc('export:csv', async (_e, kind) => {
@@ -1112,24 +1055,6 @@ app.whenReady().then(async () => {
     return { path: r.filePath, n: rows.length };
   });
 
-  // ---------- 图集整本导出 ----------
-  rpc('album:export', async (_e, id) => {
-    const { dialog } = require('electron');
-    const row = lib.db.prepare('SELECT title,douyin_id FROM work WHERE id=?').get(id);
-    const imgs = lib.db.prepare('SELECT abs_path,idx FROM work_image WHERE work_id=? ORDER BY idx').all(id);
-    if (!imgs.length) return { error: 'no-images' };
-    const r = await dialog.showOpenDialog(win, { title: '选择导出目录', properties: ['openDirectory', 'createDirectory'] });
-    if (r.canceled || !r.filePaths[0]) return null;
-    const base = path.join(r.filePaths[0], `BIDY_${row.douyin_id || id}_${String(row.title || '').slice(0, 20).replace(/[\\/:*?"<>|]/g, '_')}`);
-    await require('node:fs/promises').mkdir(base, { recursive: true });
-    let n = 0;
-    for (const im of imgs) {
-      const ext = path.extname(im.abs_path) || '.jpg';
-      await require('node:fs/promises').copyFile(im.abs_path, path.join(base, String(im.idx + 1).padStart(3, '0') + ext)).then(() => n++).catch(() => { });
-    }
-    return { dir: base, n };
-  });
-
   // ---------- 截帧 / GIF ----------
   rpc('frame:save', async (_e, name, dataUrl) => {
     const { dialog } = require('electron');
@@ -1137,16 +1062,6 @@ app.whenReady().then(async () => {
     if (r.canceled || !r.filePath) return null;
     const buf = Buffer.from(String(dataUrl).split(',')[1] || '', 'base64');
     await require('node:fs/promises').writeFile(r.filePath, buf);
-    return { path: r.filePath };
-  });
-  rpc('frame:album', async (_e, id, idx) => {
-    const { dialog } = require('electron');
-    const row = lib.db.prepare('SELECT abs_path FROM work_image WHERE work_id=? AND idx=?').get(id, idx || 0);
-    if (!row) return null;
-    const ext = path.extname(row.abs_path) || '.jpg';
-    const r = await dialog.showSaveDialog(win, { title: '保存这张原图', defaultPath: `BIDY_${id}_${idx + 1}${ext}`, filters: [{ name: '图片', extensions: [ext.replace('.', '')] }] });
-    if (r.canceled || !r.filePath) return null;
-    await require('node:fs/promises').copyFile(row.abs_path, r.filePath);
     return { path: r.filePath };
   });
   // 时间条预览：按毫秒抽一帧，返回 dataURL（canvas 被污染时的兜底方案）
@@ -1358,7 +1273,6 @@ app.whenReady().then(async () => {
     if (t.type === 'scan') lib.cancelScan();
     else if (t.type === 'dySync') syncStop = true;
     else if (t.type === 'pins') pinsStop = true;
-    else if (t.type === 'music') musicStop = true;
     else if (t.type === 'thumbs') { thumbStop = true; coverStop = true; }
     else if (t.type === 'dedup') dupStop = true;
     else if (t.type === 'collect') collectState.stop = true;
@@ -1687,17 +1601,13 @@ app.whenReady().then(async () => {
     skipExisting: true, // 已下载的跳过
     forceAll: false,    // 日常也强制翻完作者全部作品（慢，风控风险更高）
     incrementalPages: 2, // 增量模式连续多少页全部已存在后追到历史位置
-    albums: true,       // 下载图集作品
     maxDur: 0,          // 视频最大时长（秒，0 不限）
-    videoKind: 0,       // 0 横竖均采 / 1 仅横屏 / 2 仅竖屏 / 3 只采图集
     byYear: true,       // 按年度建子目录
     byQuarter: true,    // 按季度建子目录（需先开分年）
     tpl: '%ID_%Desc',   // 文件名模板
     descLen: 88,        // 文案保留字数
-    strip: true,        // 文案去掉 # @ 符号
     setFileTime: true,  // 文件时间 = 作品发布时间
     cover: false,       // 额外保存封面到缓存目录
-    music: false,       // 额外保存原声 mp3
     gap: 1200,          // 请求间隔（毫秒，越大越慢越稳）
     maxPages: 0,        // 每位作者最多翻几页（0 = 不限）
     minLikes: 0,        // 最低点赞数（0 = 不限）
@@ -1718,13 +1628,12 @@ app.whenReady().then(async () => {
   o.concurrency = Math.max(1, Math.min(8, Math.round(Number(o.concurrency) || 3)));
     o.excludeWords = String(o.excludeWords || '').slice(0, 300);
     o.maxDur = Math.max(0, Math.min(36000, Number(o.maxDur) || 0));
-    o.videoKind = [0, 1, 2, 3].includes(Number(o.videoKind)) ? Number(o.videoKind) : 0;
     o.descLen = Math.max(0, Math.min(200, Math.round(Number(o.descLen) || 0)));
     o.gap = Math.max(300, Math.min(8000, Math.round(Number(o.gap) || 1200)));
     o.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(o.startDate || '')) ? String(o.startDate) : '';
     o.endDate = /^\d{4}-\d{2}-\d{2}$/.test(String(o.endDate || '')) ? String(o.endDate) : '';
     o.tpl = String(o.tpl || '%ID_%Desc').slice(0, 80) || '%ID_%Desc';
-    for (const k of ['skipExisting', 'forceAll', 'albums', 'byYear', 'byQuarter', 'strip', 'setFileTime', 'cover', 'music', 'skipTop']) o[k] = !!o[k];
+    for (const k of ['skipExisting', 'forceAll', 'byYear', 'byQuarter', 'setFileTime', 'cover', 'skipTop']) o[k] = !!o[k];
     if (o.byQuarter && !o.byYear) o.byQuarter = false;
     return o;
   }
@@ -1796,8 +1705,7 @@ app.whenReady().then(async () => {
         }
         if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
         const res = await lib.downloadAweme(item, () => { }, {
-          group: '', dirRel, tpl: st.tpl, descLen: st.descLen, strip: st.strip,
-          setFileTime: st.setFileTime, cover: st.cover, music: st.music,
+          group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
           requireAuthorMatch: !!expectedSecUid,
         });
@@ -2513,10 +2421,9 @@ app.whenReady().then(async () => {
       diskIdCache.set(authorDirName, set);
       return set;
     };
-    // —— 采集设置过滤（对标旧工具的「采集条件」：日期区间 / 图集 / 时长 / 横竖屏）——
+    // —— 采集设置过滤（对标旧工具的「采集条件」：日期区间 / 时长）——
     const startMs = st.startDate ? new Date(st.startDate + 'T00:00:00').getTime() : 0;
     const endMs = st.endDate ? new Date(st.endDate + 'T23:59:59').getTime() : 0;
-    const isAlbumItem = (it) => (Array.isArray(it.imageUrls) && it.imageUrls.length > 0) || (!it.videoUrl && Number(it.imageCount) > 0);
     const exWords = String(st.excludeWords || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
     const filterReason = (it) => {
       const t = Number(it.createTime) || 0;
@@ -2525,13 +2432,6 @@ app.whenReady().then(async () => {
       if (st.skipTop && it.isTop) return '设置跳过置顶作品';
       if (st.minLikes && Number(it.likes || 0) < st.minLikes) return `点赞低于 ${st.minLikes}`;
       if (exWords.length && exWords.some((w) => String(it.desc || '').includes(w))) return '命中排除关键词';
-      if (isAlbumItem(it)) return st.albums ? '' : '设置不下载图集';
-      if (st.videoKind === 3) return '设置只采图集';
-      const w = Number(it.width) || 0, h = Number(it.height) || 0;
-      if (w && h) {
-        if (st.videoKind === 1 && h > w) return '竖屏视频（设置仅横屏）';
-        if (st.videoKind === 2 && w > h) return '横屏视频（设置仅竖屏）';
-      }
       if (st.maxDur && Number(it.durationMs) > st.maxDur * 1000) return `时长超过 ${st.maxDur} 秒`;
       return '';
     };
@@ -2591,8 +2491,8 @@ app.whenReady().then(async () => {
       for (let attempt = 0; attempt < st.retries; attempt++) {
         try {
           return await lib.downloadAweme(item, () => { }, {
-            group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen, strip: st.strip,
-            setFileTime: st.setFileTime, cover: st.cover, music: st.music, year: dir.year, quarter: dir.quarter,
+            group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen,
+            setFileTime: st.setFileTime, cover: st.cover, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
           });
         } catch (e) {
@@ -2756,7 +2656,7 @@ app.whenReady().then(async () => {
             }
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
             const dir = dirFor(authorDirName, it);
-            const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: it.desc || '', durationMs: it.durationMs || 0, status: 'downloading', reason: '', kind: isAlbumItem(it) ? 'album' : 'video', dir: dir.dirRel });
+            const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: it.desc || '', durationMs: it.durationMs || 0, status: 'downloading', reason: '', kind: 'video', dir: dir.dirRel });
             try {
               const res = await downloadOne(full, dir, t.secUid, true);
               downloaded++; fresh++; pageFresh++;
@@ -2896,7 +2796,7 @@ app.whenReady().then(async () => {
           worksSeen++;
           if (skipExisting && hasLocal(item.awemeId)) { push({ target: t.raw, ok: true, skipped: true, title: item.desc }); skipped++; continue; }
           const singleDir = dirFor(existingAuthorDir(item.secUid, item.nickname) || Library.safeName(item.nickname || 'B站下载') || 'B站下载', item);
-          const sEntry = recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: item.desc || '', durationMs: item.durationMs || 0, status: 'downloading', reason: '', kind: isAlbumItem(item) ? 'album' : 'video', dir: singleDir.dirRel });
+          const sEntry = recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: item.desc || '', durationMs: item.durationMs || 0, status: 'downloading', reason: '', kind: 'video', dir: singleDir.dirRel });
           try {
             const res = await downloadOne(item, singleDir);
             downloaded++;
@@ -2964,86 +2864,6 @@ app.whenReady().then(async () => {
   rpc('dy:collectStop', () => { collectState.stop = true; return true; });
   rpc('authors:ids', (_e, opt) => lib.authorIds(opt || {}));
 
-  // ---------- 附加功能：搜索用户/作品、关注/粉丝列表、采集评论、Cookie 信息 ----------
-  rpc('extra:searchUsers', (_e, kw) => dy.searchUsers(String(kw || '').trim()).catch((e) => { logError('extra.searchUsers', e); return []; }));
-  rpc('extra:searchWorks', async (_e, kw) => {
-    const k = String(kw || '').trim();
-    if (!k) return { ok: false, error: '请输入关键词' };
-    const r = await dy.search(k, 0, 12).catch((e) => ({ error: e.message }));
-    if (!r || r.needVerify) return { ok: false, error: '搜索接口触发风控/验证，请稍后重试或先登录 B 站' };
-    if (r.error) return { ok: false, error: r.error };
-    return { ok: true, items: (r.items || []).map((it) => ({
-      awemeId: it.awemeId, desc: it.desc || '', author: it.nickname || '', secUid: it.secUid || '', likes: it.likes || 0,
-      durationMs: it.durationMs || 0, imageCount: it.imageCount || 0, createTime: it.createTime || 0
-    })) };
-  });
-  rpc('extra:relation', async (_e, opt = {}) => {
-    const kind = opt.kind === 'fans' ? 'fans' : 'following';
-    const sec = await secFromInput(opt.target);
-    if (!sec) return { ok: false, error: '没识别到 MID（请粘主页链接 / 分享链接 / MID）' };
-    const offset = Math.max(0, Number(opt.offset) || 0);
-    const r = kind === 'fans' ? await dy.followersOf(sec, offset, 20).catch((e) => ({ error: e.message })) : await dy.followingsOf(sec, offset, 20).catch((e) => ({ error: e.message }));
-    if (r && r.error) return { ok: false, error: r.error, items: [] };
-    return { ok: true, secUid: sec, kind, offset, items: (r.items || []).map((u) => ({
-      secUid: u.secUid, nickname: u.nickname || '', avatar: u.avatar || '', douyinId: u.douyinId || '',
-      followerCount: u.followerCount || 0, workCount: u.workCount || 0, signature: u.signature || ''
-    })), hasMore: !!r.hasMore, total: r.total || 0 };
-  });
-  rpc('extra:comments', async (_e, opt = {}) => {
-    let awemeId = String(opt.target || '').trim();
-    if (!/^(BV[0-9A-Za-z]+|av\d+|\d{5,12})$/.test(awemeId)) {
-      const t = parseTarget(awemeId);
-      if (t && t.type === 'video') awemeId = t.awemeId;
-      else { const m = awemeId.match(/BV[0-9A-Za-z]+|av\d+|\d{5,12}/); awemeId = m ? m[0] : ''; }
-    }
-    if (!awemeId) return { ok: false, error: '没识别到稿件 ID（请输入 BV 号或稿件链接）' };
-    const maxPages = Math.max(1, Math.min(10, Number(opt.pages) || 3));
-    const all = []; let total = 0, cursor = 0, hasMore = true, lastCursor = -1;
-    for (let i = 0; i < maxPages && hasMore; i++) {
-      const r = await dy.commentList(awemeId, cursor, 20).catch(() => null);
-      if (!r) { if (!all.length) return { ok: false, error: '拉取评论失败（可能需要登录或触发风控）' }; break; }
-      total = r.total || total;
-      all.push(...(r.items || []));
-      hasMore = !!r.hasMore && r.cursor !== lastCursor && (r.items || []).length > 0;
-      lastCursor = cursor; cursor = r.cursor || 0;
-      if (all.length >= 300) break;
-      await sleep(800);
-    }
-    let saved = 0, localWorkId = null;
-    const w = lib.db.prepare('SELECT id FROM work WHERE douyin_id=? LIMIT 1').get(awemeId);
-    if (w) {
-      localWorkId = w.id;
-      saved = lib.saveComments(w.id, all.map((c) => ({ id: c.id, user: c.user, text: c.text, likes: c.likes, createTime: c.at })));
-    }
-    return { ok: true, awemeId, total, items: all, saved, localWorkId };
-  });
-  rpc('extra:session', async () => {
-    const st = await dy.loginState().catch(() => ({ loggedIn: false, cookies: 0 }));
-    let self = null;
-    try { if (st.loggedIn) self = await Promise.race([dy.self(), new Promise((r) => setTimeout(() => r(null), 12000))]); } catch { self = null; }
-    let cookies = [];
-    try { cookies = await dy.ses.cookies.get({ domain: '.bilibili.com' }); } catch { cookies = []; }
-    return {
-      loggedIn: !!st.loggedIn, cookieCount: cookies.length,
-      cookies: cookies.map((c) => ({ name: c.name, domain: c.domain, expires: c.expirationDate ? Math.round(c.expirationDate * 1000) : 0, httpOnly: !!c.httpOnly, secure: !!c.secure })),
-      self: self ? { nickname: self.nickname || '', uid: self.uid || '', secUid: self.secUid || '', douyinId: self.douyinId || '', avatar: self.avatar || '', followerCount: self.followerCount || 0, followingCount: self.followingCount || 0, workCount: self.workCount || 0 } : null
-    };
-  });
-  rpc('extra:cookieText', async () => {
-    try {
-      const cookies = await dy.ses.cookies.get({ domain: '.bilibili.com' });
-      return { ok: true, text: cookies.map((c) => `${c.name}=${c.value}`).join('; '), count: cookies.length };
-    } catch (e) { return { ok: false, error: e.message }; }
-  });
-  rpc('extra:saveText', async (_e, opt = {}) => {
-    const { dialog } = require('electron');
-    const name = String(opt.name || `BIDY-导出-${stampName()}.txt`).replace(/[\\/:*?"<>|]/g, '_');
-    const r = await dialog.showSaveDialog(win, { title: opt.title || '导出文本', defaultPath: name, filters: [{ name: '文本', extensions: [String(opt.ext || 'txt').replace(/^\./, '')] }] });
-    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-    try { fs.writeFileSync(r.filePath, String(opt.text || ''), 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
-    return { ok: true, path: r.filePath };
-  });
-
   // ---------- 归档整理 ----------
   rpc('work:archive', async (_e, ids) => {
     const list = Array.isArray(ids) ? ids : [];
@@ -3063,18 +2883,6 @@ app.whenReady().then(async () => {
     }
   });
 
-  // ---------- 影集导出 ----------
-  rpc('export:albumHtml', async (_e, colId, name) => {
-    const { dialog } = require('electron');
-    const r = await dialog.showSaveDialog(win, {
-      title: '导出影集 HTML', defaultPath: `BIDY-${String(name || '影集').replace(/[\\/:*?"<>|]/g, '_')}.html`,
-      filters: [{ name: 'HTML', extensions: ['html'] }]
-    });
-    if (r.canceled || !r.filePath) return null;
-    const html = lib.buildCollectionHtml(colId, name || '影集');
-    await require('node:fs/promises').writeFile(r.filePath, html, 'utf8');
-    return { ok: true, path: r.filePath, n: (html.match(/<figure>/g) || []).length };
-  });
   rpc('export:capcut', async (_e, colId, name) => {
     const { dialog } = require('electron');
     const r = await dialog.showOpenDialog(win, { title: '选择素材包输出目录', properties: ['openDirectory', 'createDirectory'] });

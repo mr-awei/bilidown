@@ -562,7 +562,6 @@ class Bilibili {
   home() { return this.idle(); }
   resetSession() { return this.idle(); }
   secByName() { return Promise.resolve(null); }
-  noteMusic() { return Promise.resolve(null); }
 
   // 接口自检
   async probe() {

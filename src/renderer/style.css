@@ -389,7 +389,7 @@ body.mpv-ov .scan-bar{display:none}
 .pi-follow:hover{background:rgba(255,255,255,.22)}
 .pi-desc{margin-top:10px;font-size:13px;line-height:1.55;max-height:4.7em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .pi-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.pi-tag{font-size:12px;color:#fe2c55;background:rgba(var(--red-rgb),.14);border:1px solid rgba(var(--red-rgb),.35);border-radius:4px;padding:1px 7px;cursor:pointer}
+.pi-tag{font-size:12px;color:#fb7299;background:rgba(var(--red-rgb),.14);border:1px solid rgba(var(--red-rgb),.35);border-radius:4px;padding:1px 7px;cursor:pointer}
 .pi-tag:hover{background:rgba(var(--red-rgb),.26)}
 .p-title{font-size:14px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.9}
 .p-sp{flex:1}
@@ -478,7 +478,7 @@ input[type=range]{cursor:pointer}
 /* ---------- 分段控件 / 订阅条 / 标签 ---------- */
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:99px;overflow:hidden}
 .seg button{padding:3px 10px;font-size:11px;background:transparent;color:var(--txt2);cursor:pointer;border:0}
-.seg button.on{background:var(--red,#fe2c55);color:#fff}
+.seg button.on{background:var(--red,#fb7299);color:#fff}
 .sub-bar{display:flex;align-items:center;gap:10px;padding:8px 16px;margin:0 0 10px;border-radius:8px;
   background:rgba(var(--red-rgb),.10);border:1px solid rgba(var(--red-rgb),.28);font-size:12px}
 .sub-bar span{color:var(--txt3);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -501,8 +501,8 @@ mark.hl{background:#ffe58f;color:#111;border-radius:2px;padding:0 1px}
 .sel-bar b{color:var(--txt);font-size:13px;margin-right:4px;white-space:nowrap}
 .sel-bar button{border:1px solid var(--line);background:transparent;color:var(--txt);border-radius:6px;padding:5px 9px;cursor:pointer;font-size:12px}
 .sel-bar button:hover{background:var(--card)}
-.card.sel{outline:2px solid #fe2c55;outline-offset:2px;border-radius:10px}
-body.dropping::after{content:'松开即可导入视频 / 图集文件夹';position:fixed;inset:10px;z-index:99;border:2px dashed #fe2c55;border-radius:14px;
+.card.sel{outline:2px solid #fb7299;outline-offset:2px;border-radius:10px}
+body.dropping::after{content:'松开即可导入视频文件夹';position:fixed;inset:10px;z-index:99;border:2px dashed #fb7299;border-radius:14px;
   display:grid;place-items:center;background:rgba(0,0,0,.45);color:#fff;font-size:18px;pointer-events:none}
 .pin-sec{margin:16px 0 4px}
 .pin-title{font-size:12px;color:var(--txt3);margin:0 0 8px}
@@ -529,7 +529,7 @@ html[data-theme='light'] .a-timeline::before{background:linear-gradient(transpar
   background:transparent;transition:.18s;box-sizing:border-box}
 html[data-theme='light'] .atl-dot{border-color:rgba(0,0,0,.34)}
 .atl-item:hover .atl-dot{border-color:var(--txt);transform:scale(1.15)}
-.atl-item.on .atl-dot{background:var(--brand,#fe2c55);border-color:var(--brand,#fe2c55);
+.atl-item.on .atl-dot{background:var(--brand,#fb7299);border-color:var(--brand,#fb7299);
   box-shadow:0 0 0 2px rgba(var(--red-rgb),.22),0 0 10px rgba(var(--red-rgb),.55)}
 .atl-item.on .atl-date{color:var(--txt)}
 

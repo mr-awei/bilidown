@@ -70,45 +70,6 @@ async function openCollectionPicker(workId) {
   ]);
 }
 
-/* ---------- 统计 ---------- */
-let STATS_SEQ = 0;
-async function renderStats(rangeDays = 14) {
-  const epoch = ROUTE_EPOCH;
-  const seq = ++STATS_SEQ;
-  const s = await window.idy.statsOverview(rangeDays);
-  if (!routeAlive(epoch) || seq !== STATS_SEQ) return;   // 已切走或已点别的范围，丢弃旧结果
-  const days = (s.days || []).slice().reverse();
-  const maxN = Math.max(1, ...days.map((d) => d.n));
-  const kinds = s.kinds || {};
-  const kN = Math.max(1, ...Object.values(kinds));
-  $('#page').innerHTML = pageShell('观看统计', '本地累计 · 记录来自实际播放', `<div class="chips" style="margin:0">
-      ${[[7, '7 天'], [14, '14 天'], [30, '30 天'], [90, '90 天'], [3650, '全部']].map(([d, label]) => `<div class="chip ${Number(rangeDays) === d ? 'active' : ''}" data-range="${d}">${label}</div>`).join('')}
-    </div><button class="btn sm ghost" id="stCsv">导出 CSV</button>`) +
-    `<div class="pg">
-      <div class="stat-grid-lg">
-        <div class="cell"><b>${fmtCount(s.watched)}</b><span>看过作品（全部）</span></div>
-        <div class="cell"><b>${fmtCount(s.finished)}</b><span>完整看完</span></div>
-        <div class="cell"><b>${Math.round((s.totalMs || 0) / 60000)}</b><span>累计分钟（全部）</span></div>
-        <div class="cell"><b>${days.reduce((n, d) => n + d.n, 0)}</b><span>区间内观看</span></div>
-      </div>
-      <div class="panel"><div class="panel-hd"><span class="t">按天观看</span><span class="s">${days.length ? '最近 ' + days.length + ' 天有记录' : '暂无记录'}</span></div>
-        <div class="bars" style="padding:12px 18px 16px">
-          ${days.slice(-10).map((d) => `<div class="bar-row"><span>${new Date(d.day).toLocaleDateString()}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(d.n / maxN * 100)}%"></div></div><span>${d.n} 条</span></div>`).join('') || '<div class="muted">暂无记录</div>'}
-        </div>
-      </div>
-      <div class="grid-2">
-      <div class="panel"><div class="panel-hd"><span class="t">类型分布</span></div><div class="bars" style="padding:12px 18px 16px">
-        ${['video'].map((k) => `<div class="bar-row"><span>视频</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((kinds[k] || 0) / kN * 100)}%"></div></div><span>${kinds[k] || 0}</span></div>`).join('')}
-      </div></div>
-      <div class="panel"><div class="panel-hd"><span class="t">看得最多的作者</span></div><div class="bars" style="padding:12px 18px 16px">
-        ${(s.topAuthors || []).map((a) => `<div class="bar-row"><span data-author-link="${1}" class="muted" style="overflow:hidden;text-overflow:ellipsis">${esc(a.name)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(a.n / Math.max(1, s.topAuthors[0].n) * 100)}%"></div></div><span>${a.n}</span></div>`).join('') || '<div class="muted">暂无</div>'}
-      </div></div>
-      </div>
-    </div>`;
-  $('#stCsv').onclick = async () => { const r = await window.idy.exportCsv('watch'); toast(!r ? '已取消导出' : '已导出 ' + r.n + ' 条：' + r.path); };
-  $$('[data-range]').forEach((c) => c.onclick = () => renderStats(Number(c.dataset.range)));
-}
-
 /* ---------- 回收站 ---------- */
 async function renderTrash() {
   const epoch = ROUTE_EPOCH;

@@ -1005,7 +1005,7 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
   const sort = opt.sort || 'new';
   const only = opt.only || null;
   const page = $('#page');
-  const kind = tab === 'video' ? 'video' : tab === 'album' ? 'album' : null;
+  const kind = tab === 'video' ? 'video' : null;
   if (paged) { paged.destroy(); paged = null; }
   const res = await window.idy.search(query, { limit: 1, authorId: authorId || null, kind, sort, only })
     .catch((e) => ({ total: 0, items: [], authors: [], collections: [], error: e.message }));
@@ -1028,7 +1028,7 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
     ${tab !== 'author' ? `<div class="grid" id="searchGrid"></div>` : ''}
   </div>`;
   $$('[data-stab]', page).forEach((t) => t.onclick = () => {
-    // 只有「综合」页有筛选条；切到视频/图集时不能把看不见的筛选条件继续带着
+    // 只有「综合」页有筛选条；切到视频页时不能把看不见的筛选条件继续带着
     const nextTab = t.dataset.stab;
     renderSearch(query, nextTab, authorId, authorName, { sort, only: nextTab === 'all' ? only : null });
   });
