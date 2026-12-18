@@ -1362,6 +1362,15 @@ class Library {
     let cid = Number(item.cid || 0);
     let detail = null;
     let pickedQuality = 0, pickedWidth = Number(item.width) || 0, pickedHeight = Number(item.height) || 0;
+    let pickedAudio = '', pickedAudioCodec = '';
+    // 音质档位标签：按实际选中音轨编码判定，区分无损/杜比/兼容 AAC
+    const audioLabelOf = (codecs) => {
+      const c = String(codecs || '').toLowerCase();
+      if (/flac|alac|lpcm/.test(c)) return 'Hi-Res';
+      if (/ec-3|eac3|ac-3/.test(c)) return '杜比全景声';
+      if (/mp4a|aac/.test(c)) return 'AAC';
+      return '';
+    };
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
         let n = 0; try { n = await dl(u, file, { timeoutMs: 180000, attempts: 2, onProgress: timed('download', 0, 95) }); } catch { n = 0; }
@@ -1469,7 +1478,7 @@ class Library {
             onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70 });
             try {
               const n = await dl(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: timed('audio', mediaMode === 'audio' ? 0 : 70, mediaMode === 'audio' ? 92 : 20) });
-              if (n > 0) { aFile = candFile; aSize = n; break; }
+              if (n > 0) { aFile = candFile; aSize = n; pickedAudio = cand; pickedAudioCodec = cand.codecs || ''; break; }
             } catch (e) { aErr = e; }
           }
           if (mediaMode === 'audio' && !aSize) throw new Error('音频流下载失败（已重试全部备用线路）：' + (aErr && aErr.message || '空文件'));
@@ -1576,8 +1585,9 @@ class Library {
     }
     this.refreshCounts();
     const qualityLabel = Library.qualityLabel(pickedQuality, pickedWidth, pickedHeight);
-    onProgress({ phase: 'done', percent: 100, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight });
-    return { ok: true, kind: item.kind === 'audio' || mediaMode === 'audio' ? 'audio' : 'video', workId, file, size, md: needMd, extras, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight };
+    const audioLabel = audioLabelOf(pickedAudioCodec);
+    onProgress({ phase: 'done', percent: 100, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight, audioLabel, audioCodec: pickedAudioCodec });
+    return { ok: true, kind: item.kind === 'audio' || mediaMode === 'audio' ? 'audio' : 'video', workId, file, size, md: needMd, extras, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight, audioLabel, audioCodec: pickedAudioCodec };
   }
 
   // ---------- 归档整理：把视频移进 UP主/年份 目录 ----------

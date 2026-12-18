@@ -1901,7 +1901,7 @@ app.whenReady().then(async () => {
           danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
           chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
         });
-        recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '' });
+        recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '', qualityLabel: (res && res.qualityLabel) || '', audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
         success++;
       } catch (err) {
         const msg = (err && err.message) || '重试失败';
@@ -2962,8 +2962,7 @@ app.whenReady().then(async () => {
               const res = await downloadOne(full, dir, t.secUid, true, onProg);
               downloaded++; fresh++; pageFresh++;
               if (diskIds) diskIds.add(String(it.awemeId));
-              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
-              push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
+              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
             } catch (err) {
               failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message;
               recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
@@ -3109,7 +3108,8 @@ app.whenReady().then(async () => {
             try {
               const res = await downloadOne(full, dir, '', false, onProg);
               downloaded++;
-              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
+              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+              push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
               push({ target: full.awemeId, ok: true, title: full.desc || full.title, author: full.nickname });
             } catch (err) {
               failed++; downloadFailed++; lastErrMsg = err.message;
@@ -3186,7 +3186,7 @@ app.whenReady().then(async () => {
               try {
                 const res = await downloadOne(full, singleDir, '', false, pProg, pick);
                 downloaded++;
-                recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
+                recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
                 push({ target: item.awemeId + (parts.length > 1 ? ' P' + pg.page : ''), ok: true, title: full.desc, author: item.nickname });
               } catch (err) {
                 failed++; downloadFailed++;
@@ -3199,7 +3199,7 @@ app.whenReady().then(async () => {
             try {
               const res = await downloadOne(item, singleDir, '', false, sProg, pick);
               downloaded++;
-              recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
+              recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
               recentSave();
               push({ target: t.raw, ok: true, title: item.desc || item.title, author: item.nickname });
             } catch (err) {

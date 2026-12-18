@@ -29,7 +29,7 @@ async function renderCollect() {
         <select class="ipt" id="colAudio" title="本次下载音质，改动立即保存">
           <option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option>
         </select>
-        <label title="下载后烧录右上角 B站 logo + bilibili 水印；UP主右键可单独设不加水印"><input type="checkbox" id="colWatermark"> B站水印</label>
+        <label title="勾选后程序会在视频右上角再叠加一层 B站 logo 水印（默认不勾）；注意：视频左上角/右上角UP主自带的水印是源片烧录，程序无法去除，需要去水印请先在源站找无水印版本"><input type="checkbox" id="colWatermark"> 叠加 B站水印</label>
         <span style="flex:1"></span>
         <button class="btn sm ghost" id="dlImportBtn">导入下载列表</button>
         <button class="btn sm ghost" id="dlExportBtn">导出下载列表</button>
@@ -185,7 +185,7 @@ async function renderCollect() {
       meta.push(`本地 ${a.workCount || 0} 条`);
       if (a.blocked && !a.hidden) meta.push('已屏蔽');
       if (a.hidden) meta.push('已移除');
-      if (a.noWatermark) meta.push('不加水印');
+      if (a.noWatermark) meta.push('不叠加水印');
       nmS.textContent = meta.join(' · ');
       nmS.title = a.secUid || '';
       nm.appendChild(nmT); nm.appendChild(nmS);
@@ -292,10 +292,10 @@ async function renderCollect() {
       if (picked.has(a.id) && selIds.length > 1) items.push({ label: `采集选中UP主（${selIds.length} 位）`, run: () => startCollect({ onlyPending: false, authorIds: selIds }, (r) => `已开始采集 ${r.started} 位UP主`) });
     }
     if (!a.hidden && !a.group) {
-      items.push({ label: a.noWatermark ? '恢复添加B站水印' : '该UP主不添加B站水印', run: async () => {
+      items.push({ label: a.noWatermark ? '恢复叠加B站水印' : '该UP主不叠加B站水印', run: async () => {
         const r = await window.idy.collectAuthorWatermark(a.id, !a.noWatermark).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('设置失败：' + ((r && r.error) || '未知错误'));
-        toast(r.noWatermark ? `已设置「${dispName(a)}」不添加 B站水印` : `已恢复「${dispName(a)}」添加 B站水印`);
+        toast(r.noWatermark ? `已设置「${dispName(a)}」不叠加 B站水印` : `已恢复「${dispName(a)}」叠加 B站水印`);
         await refreshAuthors();
       } });
     }
@@ -426,7 +426,11 @@ async function renderCollect() {
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
       const st = document.createElement('div');
       let txt = '准备下载…', cls = 'cl-st-run';
-      if (r.status === 'done') { txt = '下载成功' + (r.qualityLabel ? ` · ${r.qualityLabel}` : ''); cls = 'cl-st-ok'; }
+      if (r.status === 'done') {
+        const tags = [r.qualityLabel, r.audioLabel].filter(Boolean);
+        txt = '下载成功' + (tags.length ? ` · ${tags.join(' / ')}` : '');
+        cls = 'cl-st-ok';
+      }
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
@@ -794,7 +798,7 @@ async function renderCollect() {
     }
     quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', watermark: !!cs.watermark };
     applyQuick(quickSaved);
-    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${quickSaved.watermark ? ' · 加水印' : ' · 无水印'}`);
+    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${quickSaved.watermark ? ' · 叠加水印' : ' · 不叠加水印'}`);
   };
   $('#colQuality').onchange = saveQuickMedia;
   $('#colAudio').onchange = saveQuickMedia;
