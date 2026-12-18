@@ -498,7 +498,7 @@ class Bilibili {
     } else if (Object.keys(merged).length) {
       query = new URLSearchParams(merged).toString();
     }
-    const url = API + pathName + (query ? '?' + query : '');
+    const url = /^https?:\/\//.test(pathName) ? pathName + (query ? '?' + query : '') : API + pathName + (query ? '?' + query : '');
     const headers = {
       'User-Agent': this.userAgent || UA, Referer: REFERER, Origin: 'https://www.bilibili.com',
       Accept: 'application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9',
@@ -748,7 +748,7 @@ class Bilibili {
       }
       if (api === 'intl') {
         try {
-          data = await this.http('/x/intl/player/playurl', { bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, platform: 'pc', ...extras });
+          data = await this.http('https://api.bilibili.tv/intl/gateway/web/playurl', { bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, platform: 'pc', ...extras });
         } catch { data = await web(); }
       } else if (api === 'tv' || api === 'app') {
         const isTv = api === 'tv';
