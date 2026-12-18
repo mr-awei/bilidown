@@ -2037,7 +2037,6 @@ app.whenReady().then(async () => {
     if (patch.secUid !== undefined) {
       const input = String(patch.secUid || '').trim();
       if (input) {
-        // 改绑 MID 必须通过联网核验 + 本地视频反查，防止把别的UP主挂到这个目录
         const r = await bindAuthorSec(a.id, input, 'author-edit');
         if (!r.ok) return r;
         sec = input;
@@ -2049,6 +2048,26 @@ app.whenReady().then(async () => {
     lib.db.prepare('UPDATE author SET alias=? WHERE id=?').run(alias || null, a.id);
     broadcast('library:reloaded', { at: Date.now(), reason: 'authorEdit' });
     return { ok: true, alias, secUid: sec };
+  });
+  // 仅写 MID：修复中心/采集页缺绑定时用，先联网核验昵称一致；本地无视频可反查时允许人工确认
+  rpc('collect:bindSec', async (_e, id, raw) => {
+    const a = lib.db.prepare('SELECT id,name,alias,sec_uid,dy_nickname FROM author WHERE id=?').get(String(id || ''));
+    if (!a) return { ok: false, error: 'UP主不存在' };
+    const sec = await secFromInput(raw);
+    if (!sec) return { ok: false, error: '没识别到 MID（请粘 UP 主主页链接或 5–12 位数字）' };
+    const dup = lib.db.prepare('SELECT id,name FROM author WHERE sec_uid=? AND id<>? LIMIT 1').get(sec, a.id);
+    if (dup) return { ok: false, error: `该 MID 已绑定给「${dup.name}」，拒绝重复绑定` };
+    const prof = await Promise.race([dy.profile(sec).catch(() => null), new Promise((r) => setTimeout(() => r(null), 15000))]);
+    if (!prof || !prof.nickname || (prof.secUid && prof.secUid !== sec)) return { ok: false, error: '拉取 UP 主主页失败或返回异常，未保存（检查链接/风控后重试）' };
+    const pn = normKey(prof.nickname);
+    const match = pn && [a.name, a.alias, a.dy_nickname].filter(Boolean).map(normKey).some((n) => n && (n === pn || (n.length >= 2 && (pn.includes(n) || n.includes(pn)))));
+    const warning = match ? '' : `UP 主昵称「${prof.nickname}」与本地名称「${a.name}」不同，已按你提供的 MID 绑定；采集时仍会用稿件数据校验，若串号请解除绑定`;
+    const r = lib.setAuthorSec(a.id, sec, { source: 'manual-bind', detail: `采集页补绑；昵称匹配=${match ? '是' : '否'}${warning ? '；' + warning : ''}` });
+    if (!r.ok) return r;
+    lib.applyAuthorProfile(a.id, prof, 'manual-bind');
+    lib.ensureAvatar(a.id).catch(() => null);
+    broadcast('library:reloaded', { at: Date.now(), reason: 'bindSec' });
+    return { ok: true, secUid: sec, nickname: prof.nickname, warning };
   });
   rpc('collect:authorWatermark', (_e, id, off) => {
     const a = lib.db.prepare('SELECT id,sec_uid FROM author WHERE id=?').get(String(id || ''));

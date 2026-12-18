@@ -74,11 +74,12 @@ async function renderCollect() {
   const picked = new Set();
   const dispName = (a) => a.alias || a.name;
   const selectable = (a) => !!(a.secUid && a.dirRel && !a.blocked && !a.hidden);
+  const missingSec = (a) => !a.group && !a.hidden && !a.blocked && !a.secUid;
   const caDetail = (a) => {
     if (a.hidden) return ['bad', '已移除（不参与采集，可右键恢复）'];
     if (a.blocked) return ['', '已屏蔽（不参与采集）'];
     if (a.group && !a.dirRel) return ['', '虚拟分组，跳过'];
-    if (!a.secUid) return ['', '缺 MID，跳过'];
+    if (!a.secUid) return ['bad', '缺 MID，无法采集（右键 → 补 MID）'];
     if (a.status === 'running') return ['run', `读取第 ${a.page || 1} 页视频列表${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
     if (a.status === 'wait') return ['', '等待采集'];
     if (a.status === 'done') {
@@ -95,12 +96,68 @@ async function renderCollect() {
     const live = caItems.filter((a) => !a.hidden);
     const blockedN = live.filter((a) => a.blocked).length;
     const deletedN = caItems.length - live.length;
+    const noSecN = live.filter(missingSec).length;
     const sum = $('#caSum');
     if (sum) {
       const visible = caItems.filter((a) => !a.hidden);
       const runPos = visible.findIndex((a) => a.status === 'running');
       const runText = runPos >= 0 ? ` · 当前第 ${runPos + 1}/${visible.length} 位` : '';
-      sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done').length} · 失败 ${avail.filter((a) => a.status === 'fail').length}${runText}`;
+      sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${noSecN ? ` · 缺 MID ${noSecN}` : ''}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done').length} · 失败 ${avail.filter((a) => a.status === 'fail').length}${runText}`;
+    }
+    // 全列表都缺 MID 时，在列表顶部给一条可操作的修复提示，而不是只丢一句"缺 MID"
+    let hint = $('#caNoSecHint');
+    if (noSecN && !hint) {
+      hint = document.createElement('div');
+      hint.id = 'caNoSecHint';
+      hint.className = 'nosec-hint';
+      hint.innerHTML = '';
+      const panel = box.closest('.cl-panel');
+      if (panel) panel.insertBefore(hint, box);
+    }
+    if (hint) {
+      if (noSecN) {
+        hint.classList.remove('hidden');
+        hint.innerHTML = `有 <b>${noSecN}</b> 位 UP 主缺少 MID（B站账号 ID），无法拉取视频。修复方式：<span class="link" id="noSecPaste">逐位粘贴主页链接补 MID</span> · <span class="link" id="noSecSearch">按昵称搜账号绑定</span> · <span class="link" id="noSecRepair">打开修复中心</span>`;
+        const bind = async (a) => {
+          const link = await askText(`补「${dispName(a)}」的 MID`, { placeholder: 'https://space.bilibili.com/123456789 或纯数字 MID', hint: '在B站 UP 主主页地址栏复制链接；补好后才能采集置顶与新视频' });
+          if (!link) return;
+          const m = String(link).match(/space\.bilibili\.com\/(\d{5,12})/) || String(link).match(/\b(\d{5,12})\b/);
+          if (!m) return toast('没有识别到 MID（应为主页链接或 5–12 位数字）');
+          const r = await window.idy.collectBindSec(a.id, link).catch((e) => ({ ok: false, error: e.message }));
+          if (!r || !r.ok) return toast('补 MID 失败：' + ((r && r.error) || '未知错误'));
+          toast((r.warning ? r.warning + '；' : '') + `已绑定 MID ${m[1]}`);
+          await refreshAuthors();
+        };
+        const search = async (a) => {
+          toast('正在搜索候选账号…');
+          const list = await window.idy.authorCandidates(a.name).catch(() => []);
+          if (!list || !list.length) return toast('没搜到候选，建议直接粘贴主页链接');
+          const i = await pickModal(`为「${a.name}」选择B站账号`, list.map((c) => ({
+            title: c.nickname || '(无昵称)', sub: `${fmtCount(c.followerCount)} 粉 · ${fmtCount(c.workCount)} 视频 · ${String(c.secUid || '').slice(0, 22)}…`, avatar: c.avatar,
+          })));
+          if (!(i >= 0 && i < list.length)) return;
+          const r = await window.idy.collectBindSec(a.id, list[i].secUid).catch((e) => ({ ok: false, error: e.message }));
+          if (!r || !r.ok) return toast('绑定失败：' + ((r && r.error) || '未知错误'));
+          toast(`已绑定：${list[i].nickname || list[i].secUid}`);
+          await refreshAuthors();
+        };
+        const noSecItems = caItems.filter(missingSec);
+        const bindEl = $('#noSecPaste'), searchEl = $('#noSecSearch'), repEl = $('#noSecRepair');
+        if (bindEl) bindEl.onclick = () => {
+          const target = noSecItems[0];
+          if (!target) return;
+          bind(target);
+        };
+        if (searchEl) searchEl.onclick = () => {
+          const target = noSecItems[0];
+          if (!target) return;
+          search(target);
+        };
+        if (repEl) repEl.onclick = () => { location.hash = '#/repair'; };
+      } else {
+        hint.classList.add('hidden');
+        hint.innerHTML = '';
+      }
     }
     const ps = $('#clPickSum');
     if (ps) ps.textContent = `选中 ${avail.filter((a) => picked.has(a.id)).length} / ${avail.length}`;
@@ -253,6 +310,7 @@ async function renderCollect() {
         toast('已保存自定义名称');
         await refreshAuthors();
       } });
+    if (a.secUid) {
       items.push({ label: '修改 MID', run: async () => {
         const v = await askText(`修改 MID（「${a.name}」）`, { value: a.secUid || '', placeholder: '123456…', hint: '留空表示清空；格式不对或与其他UP主冲突会保存失败' });
         if (v === null) return;
@@ -261,6 +319,32 @@ async function renderCollect() {
         toast(r.warning || '已保存 MID');
         await refreshAuthors();
       } });
+    } else if (!a.group) {
+      // 缺 MID：菜单直接给出可执行的两种补绑方式，并说明原因
+      items.push({ label: '补 MID（粘贴主页链接）', run: async () => {
+        const link = await askText(`补「${dispName(a)}」的 MID`, { placeholder: 'https://space.bilibili.com/123456789 或纯数字 MID', hint: '在B站 UP 主主页地址栏复制链接；补好后才能采集置顶与新视频' });
+        if (!link) return;
+        const m = String(link).match(/space\.bilibili\.com\/(\d{5,12})/) || String(link).match(/\b(\d{5,12})\b/);
+        if (!m) return toast('没有识别到 MID（应为主页链接或 5–12 位数字）');
+        const r = await window.idy.collectBindSec(a.id, link).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || !r.ok) return toast('补 MID 失败：' + ((r && r.error) || ''));
+        toast((r.warning ? r.warning + '；' : '') + `已绑定 MID ${m[1]}`);
+        await refreshAuthors();
+      } });
+      items.push({ label: '按昵称搜账号绑定', run: async () => {
+        toast('正在搜索候选账号…');
+        const list = await window.idy.authorCandidates(a.name).catch(() => []);
+        if (!list || !list.length) return toast('没搜到候选，建议直接粘贴主页链接');
+        const i = await pickModal(`为「${a.name}」选择B站账号`, list.map((c) => ({
+          title: c.nickname || '(无昵称)', sub: `${fmtCount(c.followerCount)} 粉 · ${fmtCount(c.workCount)} 视频 · ${String(c.secUid || '').slice(0, 22)}…`, avatar: c.avatar,
+        })));
+        if (!(i >= 0 && i < list.length)) return;
+        const r = await window.idy.collectBindSec(a.id, list[i].secUid).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || !r.ok) return toast('绑定失败：' + ((r && r.error) || ''));
+        toast(`已绑定：${list[i].nickname || list[i].secUid}`);
+        await refreshAuthors();
+      } });
+    }
       items.push({ label: a.blocked ? '取消屏蔽（恢复参与采集）' : '暂时屏蔽（暂停采集，保留视频）', run: async () => {
         const r = await window.idy.collectAuthorBlock(a.id, !a.blocked).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('操作失败：' + ((r && r.error) || ''));
@@ -1067,7 +1151,7 @@ async function renderAuthor(id) {
   const group = a.group || '';
   const subHTML = group
     ? `<div class="author-sub">本地分组 · 视频只保存在本机</div>`
-    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}MID：${esc(a.secUid || a.uid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}</div>`;
+    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}${a.secUid ? `MID：${esc(a.secUid || a.uid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}` : '未绑定 B 站账号（缺 MID），无法采集'}</div>`;
   const statsHTML = group
     ? `<div class="author-stats">
         <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
@@ -1082,7 +1166,7 @@ async function renderAuthor(id) {
   const actionsHTML = group ? '' : `<div class="author-actions">${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
     <button class="btn sm ghost" id="dySyncOne">${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
     <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="authorSubBtn">${a.subscribed ? '已关注' : '关注'}</button>
-    ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘主页链接补置顶</button>'}</div>`;
+    ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘贴主页链接补 MID</button>'}</div>`;
   const monLabel = (t) => `${t.year}-${String(t.month).padStart(2, '0')}`;
   page.innerHTML = `
     <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}<button class="btn sm ghost back-float" onclick="goBack()">← 返回</button></div>
@@ -1110,15 +1194,21 @@ async function renderAuthor(id) {
       toast(v ? '已订阅，首页会提示该UP主新视频' : '已取消订阅');
       renderAuthor(id);
     };
-    if ($('#secBtn')) $('#secBtn').onclick = async () => {
-      const url = await askText('粘贴B站主页链接', { placeholder: 'https://space.bilibili.com/123456789', hint: '用来补 MID，补齐后才能拉取置顶与新视频' });
-      if (!url) return;
-      const r = await window.idy.dySetSec(a.id, url).catch((e) => ({ error: e.message }));
-      if (!r || r.error) return toast(r && r.error ? r.error : '没识别到 MID');
-      if (!routeAlive(epoch)) return;
-      toast(`已定位账号，补到 ${r.tops || 0} 条置顶`);
-      renderAuthor(id);
-    };
+    if (!a.secUid) {
+      if (!a.group) {
+        $('#secBtn').textContent = '粘贴主页链接补 MID';
+        $('#secBtn').onclick = async () => {
+          const link = await askText(`补「${a.name}」的 MID`, { placeholder: 'https://space.bilibili.com/123456789', hint: '在B站 UP 主主页地址栏复制链接；补好后才能拉取置顶与新视频' });
+          if (!link) return;
+          const m = String(link).match(/space\.bilibili\.com\/(\d{5,12})/) || String(link).match(/\b(\d{5,12})\b/);
+          if (!m) return toast('没有识别到 MID（应为主页链接或 5–12 位数字）');
+          const r = await window.idy.collectBindSec(a.id, link).catch((e) => ({ ok: false, error: e.message }));
+          if (!r || r.error) return toast(r && r.error ? r.error : '补 MID 失败');
+          toast((r.warning ? r.warning + '；' : '') + `已绑定 MID ${m[1]}`);
+          if (routeAlive(epoch)) renderAuthor(id);
+        };
+      }
+    }
     $('#dySyncOne').onclick = async () => {
       const btn = $('#dySyncOne');
       const idleText = btn.textContent;
