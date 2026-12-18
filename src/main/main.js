@@ -1088,6 +1088,7 @@ app.whenReady().then(async () => {
   rpc('col:add', (_e, colId, workId) => lib.collectionAdd(colId, workId));
   rpc('col:remove', (_e, colId, workId) => lib.collectionRemove(colId, workId));
   rpc('col:works', (_e, id, offset, limit) => lib.collectionWorks(id, offset || 0, limit || 60));
+  rpc('mix:count', (_e, id) => lib.mixItemCount(id));
   rpc('col:ofWork', (_e, workId) => lib.collectionsOfWork(workId));
 
   // ---------- 订阅 / 统计 ----------
@@ -2513,12 +2514,6 @@ app.whenReady().then(async () => {
     if (cheese) return { type: 'cheese', id: cheese[1], raw: line, alias };
     const md = url.match(/\/bangumi\/media\/md(\d+)/i);
     if (md) return { type: 'bangumi', id: '', mdId: md[1], raw: line, alias };
-    // 音乐专辑（am id）
-    const am = url.match(/\/audio\/am(\d+)/i) || url.match(/music\/album\/(\d+)/i) || url.match(/[?&]album_id=(\d+)/i);
-    if (am) return { type: 'audioAlbum', id: am[1], raw: line, alias };
-    // 音频 / 歌单 / 音乐专辑（au sid 单曲）
-    const au = url.match(/\/audio\/au(\d+)/i) || url.match(/[?&]sid=(\d+)/i);
-    if (au && /audio|music/i.test(url)) return { type: 'audio', id: au[1], raw: line, alias };
     // 稿件：/video/BV1xxx 或 /video/av170001（?p=N 指定分P，?p=all / 无 p 下载全部分P）
     const bv = url.match(/(BV[0-9A-Za-z]{10})/);
     if (bv) {
@@ -3060,8 +3055,8 @@ app.whenReady().then(async () => {
         }
         if (t.type === 'unknown') { push({ target: t.raw, ok: false, reason: '无法识别为UP主或视频链接' }); failed++; continue; }
         if (t.type === 'author') { authorTargets.push(t); continue; }
-        // 资源列表型：收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 音频 / 番剧 / 课程
-        if (['favlist', 'favAll', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'audioAlbum', 'bangumi', 'cheese', 'following', 'bangumiFollow', 'dynamic', 'opus', 'collection'].includes(t.type)) {
+        // 资源列表型：收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 合集 / 关注 / 追番 / 动态
+        if (['favlist', 'favAll', 'watchlater', 'history', 'popular', 'weekly', 'bangumi', 'cheese', 'following', 'bangumiFollow', 'dynamic', 'opus', 'collection'].includes(t.type)) {
           let list = [];
           try {
             if ((t.type === 'bangumi' || t.type === 'cheese') && t.epId) list = await dy.resource(t.type, t.id || '', 'ep' + t.epId);
@@ -3289,15 +3284,6 @@ app.whenReady().then(async () => {
       taskFinish(task, 'error', e.message);
       return { ok: false, error: e.message };
     }
-  });
-
-  rpc('export:capcut', async (_e, colId, name) => {
-    const { dialog } = require('electron');
-    const r = await dialog.showOpenDialog(win, { title: '选择素材包输出目录', properties: ['openDirectory', 'createDirectory'] });
-    if (r.canceled || !r.filePaths[0]) return null;
-    const dest = path.join(r.filePaths[0], String(name || '剪映素材包').replace(/[\\/:*?"<>|]/g, '_'));
-    const out = await lib.buildCapCutPack(colId, dest);
-    return { ...out, path: dest };
   });
 
   // ---------- 素材根文件监听：改完几秒就增量 ----------

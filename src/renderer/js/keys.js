@@ -5,8 +5,8 @@
 const KEY_DEFS = [
   { id: 'help', label: '快捷键面板', def: '?' },
   { id: 'play', label: '播放 / 暂停', def: ' ' },
-  { id: 'seekBack', label: '后退 5 秒 / 上一张', def: 'ArrowLeft' },
-  { id: 'seekFwd', label: '前进 5 秒 / 下一张', def: 'ArrowRight' },
+  { id: 'seekBack', label: '后退 5 秒', def: 'ArrowLeft' },
+  { id: 'seekFwd', label: '前进 5 秒', def: 'ArrowRight' },
   { id: 'frameBack', label: '逐帧后退', def: ',' },
   { id: 'frameFwd', label: '逐帧前进', def: '.' },
   { id: 'volUp', label: '音量 +5%', def: 'ArrowUp' },
@@ -73,14 +73,24 @@ function closeTopLayer() {
   }
   return false;
 }
+function modalOpen() {
+  // 弹窗/抽屉打开时快捷键不能穿透到后面的播放器；采集总结必须手动确认
+  for (const sel of ['#collectDoneModal', '#inputModal', '#tlModal', '#commentModal', '#pickModal', '#helpModal']) {
+    const el = $(sel);
+    if (el && !el.classList.contains('hidden')) return true;
+  }
+  return false;
+}
 document.addEventListener('keydown', (e) => {
   const t = e.target;
-  if (t && t.matches && t.matches('input,textarea,select,[contenteditable]')) return;
+  const typing = !!(t && t.matches && t.matches('input,textarea,select,[contenteditable]'));
   if (e.key === 'Escape') {
     if (closeTopLayer()) { e.preventDefault(); return; }
+    if (typing) { if (t.blur) t.blur(); return; }
     if (playerWork) { e.preventDefault(); closePlayer(); }
     return;
   }
+  if (typing || modalOpen()) return;
   const hit = KEY_DEFS.find((d) => keyBind(d.id) === e.key);
   if (!hit) return;
   if (hit.id !== 'help' && hit.id !== 'focusSearch' && !playerWork) return;

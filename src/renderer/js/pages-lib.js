@@ -9,7 +9,7 @@ async function renderFavs() {
   const page = $('#page');
   const head = await window.idy.favs(0, 1).catch(() => ({ total: 0 }));
   if (!routeAlive(epoch)) return;
-  page.innerHTML = pageShell('收藏', '本地收藏 · 云端收藏待登录', `<span class="muted">${fmtCount(head.total || 0)} 条</span>`) +
+  page.innerHTML = pageShell('收藏', '本地收藏 · 播放页点收藏即可加入', `<span class="muted">${fmtCount(head.total || 0)} 条</span>`) +
     `<div class="vwrap"><div class="grid" id="favGrid"></div></div>`;
   paged = new PagedList(page, $('#favGrid'), (o, l) => window.idy.favs(o, l),
     (arr) => (arr.length ? arr.map(cardHTML).join('')
@@ -201,7 +201,7 @@ async function renderSettings() {
         <div class="set-group-t">账号与同步</div>
         <div class="panel">
           <div class="panel-row"><span class="k">账号登录<small>登录窗内支持扫码 / 密码登录；也可用 Cookie 快速切换账号</small></span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取关注 / 收藏 / 稍后再看 / 历史</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步UP主公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setCookieExport">导出 Cookie</button><button class="btn sm ghost" id="setCookieImport">从剪贴板导入</button><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
-          <div class="panel-row"><span class="k">多账号切换<small>登录不同账号后自动保存 Cookie 快照，点击账号即可切换</small></span><span class="v">${(accInfo.accounts && accInfo.accounts.length) ? accInfo.accounts.slice(0, 6).map((a) => `<span style="display:inline-flex;gap:4px;align-items:center;margin:2px"><button class="btn sm ${a.uid === accInfo.current ? '' : 'ghost'}" data-acc-switch="${esc(a.uid)}" title="UID ${esc(a.uid)}">${esc(a.nickname || a.uid)}${a.uid === accInfo.current ? '（当前）' : ''}</button><button class="btn sm ghost" data-acc-del="${esc(a.uid)}" title="删除快照">×</button></span>`).join('') : '<span class="muted">暂无快照：登录后自动保存</span>'}</span></div>
+          <div class="panel-row"><span class="k">多账号切换<small>登录不同账号后自动保存 Cookie 快照，点击账号即可切换</small></span><span class="v" style="flex-wrap:wrap">${(accInfo.accounts && accInfo.accounts.length) ? accInfo.accounts.map((a) => `<span style="display:inline-flex;gap:4px;align-items:center;margin:2px"><button class="btn sm ${a.uid === accInfo.current ? '' : 'ghost'}" data-acc-switch="${esc(a.uid)}" title="UID ${esc(a.uid)}">${esc(a.nickname || a.uid)}${a.uid === accInfo.current ? '（当前）' : ''}</button><button class="btn sm ghost" data-acc-del="${esc(a.uid)}" title="删除快照">×</button></span>`).join('') : '<span class="muted">暂无快照：登录后自动保存</span>'}</span></div>
           <div class="panel-row"><span class="k">UP主资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
           <div class="panel-row"><span class="k">自动追更下载<small>检查关注UP主更新时自动下新视频（最多 5 条/UP主）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
         </div>
@@ -323,8 +323,9 @@ async function renderSettings() {
       }
     }
     const r = await window.idy.collectSettings(csPatch()).catch(() => null);
-    if (r) lastCs = r;
-    if (r && $('#csByQuarter')) {
+    if (!r) { toast('保存失败，请检查磁盘/权限后重试'); return; }
+    lastCs = r;
+    if ($('#csByQuarter')) {
       $('#csByQuarter').checked = !!r.byQuarter;   // 不分年时季度会被强制关掉
       $('#csByQuarter').disabled = !r.byYear;
       if ($('#csGap') && document.activeElement !== $('#csGap')) $('#csGap').value = r.gap;
@@ -471,9 +472,11 @@ async function renderSettings() {
     const prev = b.previousElementSibling;
     const nick = prev ? String(prev.textContent || '').replace('（当前）', '').trim() : '';
     if (!confirm(`删除账号${nick ? '「' + nick + '」' : ''}的本地 Cookie 快照？（不会退出当前登录）`)) return;
-    await window.idy.dyAccountRemove(b.dataset.accDel).catch(() => null);
+    const r = await window.idy.dyAccountRemove(b.dataset.accDel).catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch)) return;
+    if (!r || !r.ok) return toast('删除失败：' + ((r && r.error) || '未知错误'));
     toast('快照已删除');
-    if (routeAlive(epoch)) renderRoute();
+    renderRoute();
   });
   const ckExp = $('#setCookieExport');
   if (ckExp) ckExp.onclick = async () => {
@@ -487,6 +490,7 @@ async function renderSettings() {
     try { text = await navigator.clipboard.readText(); } catch { return toast('读取剪贴板失败'); }
     if (!text || !text.trim()) return toast('剪贴板里没有 Cookie JSON');
     const r = await window.idy.dyCookieImport(text).catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch)) return;
     if (!r || !r.ok) return toast('导入失败：' + ((r && r.error) || '未知错误'));
     toast(r.loggedIn ? '已导入 ' + r.count + ' 条 Cookie，登录态有效' : '已导入 ' + r.count + ' 条 Cookie，但登录态可能已过期');
     renderRoute();
@@ -586,6 +590,7 @@ async function renderSettings() {
     if (!txt) return;
     $('#pinsVal').textContent = '正在按昵称对号入座…';
     const r = await window.idy.dySetSecBulk(txt).catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch)) return;
     if (!r || !r.ok) return toast((r && r.error) || '没识别到链接');
     const un = (r.unmatched || []).map((x) => x.nick).join('、');
     if ($('#pinsVal')) $('#pinsVal').textContent = `已认领 ${r.matched.length} 位UP主${un ? '，对不上名字：' + un : ''}。点了「补齐置顶」才会写入。`;
@@ -672,17 +677,19 @@ async function renderSettings() {
     $('#backupVal').textContent = list.length ? `已有 ${list.length} 份，最新 ${new Date(list[0].at).toLocaleString()}` : '暂无备份';
   };
   showBackups();
-  // 备份时间线：每份备份的体积/UP主数/视频数 + 单表回滚
+  // 备份时间线：列出全部备份的体积/UP主数/视频数 + 单表回滚
   $('#backupTimeline').onclick = async () => {
     const box = $('#backupList');
     box.innerHTML = '<div class="muted" style="padding:6px 0">正在读取备份内容…</div>';
     const list = await window.idy.backupList().catch(() => []);
+    if (!routeAlive(epoch) || !$('#backupList')) return;
     if (!list.length) { box.innerHTML = '<div class="muted" style="padding:6px 0">还没有备份</div>'; return; }
-    const rows = await Promise.all(list.slice(0, 6).map(async (b) => {
+    const rows = await Promise.all(list.map(async (b) => {
       const info = await window.idy.backupInspect(b.path).catch(() => null);
       return { b, info };
     }));
-    box.innerHTML = rows.map(({ b, info }) => `<div class="bkp-row">
+    if (!routeAlive(epoch) || !$('#backupList')) return;
+    box.innerHTML = `<div class="muted" style="padding:4px 0">共 ${rows.length} 份备份（最新在前）</div>` + rows.map(({ b, info }) => `<div class="bkp-row">
         <div class="bkp-main">
           <b>${esc(b.name)}</b>
           <span class="muted">${fmtBytes(b.size)} · ${new Date(b.at).toLocaleString()} · ${b.kind === 'auto' ? '自动' : b.kind === 'pre-restore' ? '恢复前快照' : '手动'}</span>
@@ -706,8 +713,9 @@ async function renderSettings() {
     $$('[data-bkp-restore]').forEach((btn) => btn.onclick = async () => {
       if (!confirm('整库恢复会覆盖当前数据库（会先自动存一份快照）。继续？')) return;
       const r = await window.idy.backupRestore(btn.dataset.bkpRestore).catch(() => null);
+      if (!routeAlive(epoch)) { if (r && r.ok) refreshState(); return; }
       toast(r && r.ok ? '已恢复，正在重新加载' : '恢复失败：' + ((r && r.error) || ''));
-      if (r && r.ok) { await refreshState(); renderRoute(); }
+      if (r && r.ok) { await refreshState(); if (routeAlive(epoch)) renderRoute(); }
     });
     $$('[data-bkp-table]').forEach((sel) => sel.onchange = async () => {
       const table = sel.value;
@@ -715,8 +723,9 @@ async function renderSettings() {
       sel.value = '';
       if (!confirm(`只把这一个表换回备份里的内容？其余表保持现状。`)) return;
       const r = await window.idy.backupRestoreTable(sel.dataset.bkpTable, table).catch((e) => ({ ok: false, error: e.message }));
+      if (!routeAlive(epoch)) { if (r && r.ok) refreshState(); return; }
       toast(r && r.ok ? `已回滚 ${table}（${r.n} 行）` : '回滚失败：' + ((r && r.error) || ''));
-      if (r && r.ok) { await refreshState(); renderRoute(); }
+      if (r && r.ok) { await refreshState(); if (routeAlive(epoch)) renderRoute(); }
     });
   };
   // 文件监听
@@ -777,15 +786,16 @@ async function renderSettings() {
   $('#restoreBtn').onclick = async () => {
     const list = await window.idy.backupList().catch(() => []);
     if (!list.length) return toast('还没有备份');
-    const i = await pickModal('选择要恢复的备份（最新在前）', list.slice(0, 8).map((b) => ({
+    const i = await pickModal('选择要恢复的备份（最新在前）', list.map((b) => ({
       title: b.name,
       sub: `${fmtBytes(b.size)} · ${new Date(b.at).toLocaleString()}`,
     })));
-    if (!(i >= 0 && i < list.length)) return;
+    if (!(i >= 0 && i < list.length) || !routeAlive(epoch)) return;
     if (!confirm('恢复会覆盖当前数据库，确定继续？')) return;
     const r = await window.idy.backupRestore(list[i].path).catch(() => null);
+    if (!routeAlive(epoch)) { if (r && r.ok) refreshState(); return; }
     toast(r && r.ok ? '已恢复，正在重新加载' : '恢复失败：' + ((r && r.error) || ''));
-    if (r && r.ok) { await refreshState(); renderRoute(); }
+    if (r && r.ok) { await refreshState(); if (routeAlive(epoch)) renderRoute(); }
   };
   $('#rootBtn').onclick = async () => {
     const r = await window.idy.chooseSourceRoot().catch(() => null);

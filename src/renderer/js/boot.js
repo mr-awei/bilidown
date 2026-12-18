@@ -52,9 +52,10 @@ function showCollectDone(s) {
     if (s.riskReason) parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b)">${esc(s.riskReason)}</div>`);
     parts.push(`<div class="muted" style="margin-bottom:8px">建议等待 10～30 分钟、降低并发/增大请求间隔，或重新登录后再用「续采未完成」；不要立刻反复全量重试。</div>`);
   }
-  parts.push(`<div style="font-weight:600;margin-bottom:4px">本次采集${s.riskAbort ? '因风控保护中止' : (s.stopped ? '（已手动停止）' : '')}${s.mode === 'full' ? ' · 全量补漏' : ' · 增量采集'}</div>`);
-  parts.push(`<div>共采集 <b>${total}</b> 位UP主：成功 <b style="color:var(--ok,#3ecf8e)">${ok}</b> 位，异常 <b style="color:var(--bad,#ef5b5b)">${fail}</b> 位${stopped ? `，未完成 <b>${stopped}</b> 位` : ''}</div>`);
-  parts.push(`<div>共采集视频 <b>${Number(s.works || 0)}</b> 条：成功下载 <b style="color:var(--ok,#3ecf8e)">${Number(s.downloaded || 0)}</b> 条，跳过 <b>${Number(s.skipped || 0)}</b> 条，下载失败 <b style="color:var(--bad,#ef5b5b)">${Number(s.downloadFailed || 0)}</b> 条</div>`);
+  const isLinkOnly = total === 0;
+  parts.push(`<div style="font-weight:600;margin-bottom:4px">本次${isLinkOnly ? '链接下载' : '采集'}${s.riskAbort ? '因风控保护中止' : (s.stopped ? '（已手动停止）' : '')}${isLinkOnly ? '' : (s.mode === 'full' ? ' · 全量补漏' : ' · 增量采集')}</div>`);
+  if (!isLinkOnly) parts.push(`<div>共采集 <b>${total}</b> 位UP主：成功 <b style="color:var(--ok,#3ecf8e)">${ok}</b> 位，异常 <b style="color:var(--bad,#ef5b5b)">${fail}</b> 位${stopped ? `，未完成 <b>${stopped}</b> 位` : ''}</div>`);
+  parts.push(`<div>共${isLinkOnly ? '处理' : '采集'}视频 <b>${Number(s.works || 0)}</b> 条：成功下载 <b style="color:var(--ok,#3ecf8e)">${Number(s.downloaded || 0)}</b> 条，跳过 <b>${Number(s.skipped || 0)}</b> 条，下载失败 <b style="color:var(--bad,#ef5b5b)">${Number(s.downloadFailed || 0)}</b> 条</div>`);
   if (s.error) parts.push(`<div style="margin-top:8px;color:var(--bad,#ef5b5b)">任务异常：${esc(s.error)}</div>`);
   if (Array.isArray(s.errors) && s.errors.length) {
     parts.push(`<div style="margin-top:10px;font-weight:600">异常明细（${s.errors.length}）</div>`);
@@ -108,7 +109,7 @@ window.idy.onDyProgress((p) => {
     const st = $('#dyStop');
     if (st) st.classList.add('hidden');
     const lc = $('.login-card .lc-d');
-    if (lc) lc.textContent = '点赞/收藏/关注已可直接打开，数据实时取自B站';
+    if (lc) lc.textContent = '关注列表与UP主资料实时取自B站';
   }
 });
 

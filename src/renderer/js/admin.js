@@ -16,15 +16,21 @@ async function renderCollections() {
     <div class="set-group-t">标签 ${tags.length}</div><div class="tag-row">${tags.map((c) => `<span class="tag-pill" data-col="${c.id}">${esc(c.name)} ${c.count}</span>`).join('') || '<div class="muted">还没有标签</div>'}</div></div>`;
   $('#colNew').onclick = async () => {
     const name = await askText('新建合集', { placeholder: '例如：骑行合集', hint: '合集给整本，标签给单条视频' });
-    if (!name) return;
-    await window.idy.colSave(name, null, 'collection');
-    renderCollections();
+    if (!name || !routeAlive(epoch)) return;
+    try {
+      const r = await window.idy.colSave(name, null, 'collection');
+      if (!r) return toast('创建失败：名称为空');
+      if (routeAlive(epoch)) renderCollections();
+    } catch (e) { toast('创建失败：' + ((e && e.message) || '未知错误')); }
   };
   $('#tagNew').onclick = async () => {
     const name = await askText('新建标签', { placeholder: '例如：雨天', hint: '标签可以打在单条视频上' });
-    if (!name) return;
-    await window.idy.colSave(name, null, 'tag');
-    renderCollections();
+    if (!name || !routeAlive(epoch)) return;
+    try {
+      const r = await window.idy.colSave(name, null, 'tag');
+      if (!r) return toast('创建失败：名称为空');
+      if (routeAlive(epoch)) renderCollections();
+    } catch (e) { toast('创建失败：' + ((e && e.message) || '未知错误')); }
   };
   $$('[data-col]').forEach((el) => el.onclick = () => location.hash = '#/col/' + el.dataset.col);
 }
@@ -39,24 +45,28 @@ async function renderCol(id) {
   const isTag = c.kind === 'tag';
   const ctype = isTag ? '标签' : '合集';
   const total = Number(c.count || 0);
-  $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
+  $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button>`, true) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空${ctype}</div>`);
-  $('#colRename').onclick = async () => { const name = await askText('重命名', { value: c.name }); if (name) { await window.idy.colSave(name, id); renderRoute(); } };
-  $('#colDel').onclick = async () => { if (!confirm(`删除${ctype}「${c.name}」？（视频文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
+  $('#colRename').onclick = async () => {
+    const name = await askText('重命名', { value: c.name });
+    if (!name) return;
+    try {
+      const r = await window.idy.colSave(name, id);
+      if (!r) return toast('重命名失败：名称为空');
+      if (routeAlive(epoch)) renderRoute();
+    } catch (e) { toast('重命名失败：' + ((e && e.message) || '未知错误')); }
+  };
+  $('#colDel').onclick = async () => {
+    if (!confirm(`删除${ctype}「${c.name}」？（视频文件不受影响）`)) return;
+    try { await window.idy.colDel(id); location.hash = '#/collections'; }
+    catch (e) { toast('删除失败：' + ((e && e.message) || '未知错误')); }
+  };
   const ex = $('#colExport');
   if (ex) ex.onclick = async () => {
     const r = await window.idy.exportDesc({ type: 'collection', id }).catch(() => null);
     toast(r ? `已导出 ${r.n} 条标题` : '已取消导出');
   };
-    const cc = $('#colCapcut');
-  if (cc) cc.onclick = async () => {
-    toast('正在复制素材…');
-    const r = await window.idy.exportCapcut(id, c.name).catch((e) => ({ ok: false, error: e.message }));
-    if (!r) toast('已取消导出');
-    else if (r.ok) toast(`已导出 ${r.n} 组素材：${r.path}`);
-    else toast('导出失败：' + (r.error || '未知错误'));
-  };
-  // 大合集不再一次性渲染，复用信息流的窗口化滚动
+    // 大合集不再一次性渲染，复用信息流的窗口化滚动
   if (total) feed = new VirtualFeed($('#page'), { mode: 'collection', fetcher: (offset, limit) => window.idy.colWorks(id, offset, limit) });
 }
 
@@ -68,13 +78,15 @@ async function openCollectionPicker(workId) {
     ...list.map((c) => ({
       label: (has.includes(c.id) ? '✓ ' : '') + c.name, hint: c.kind === 'tag' ? '标签' : `${c.count} 条`,
       run: async () => {
-        if (has.includes(c.id)) { await window.idy.colRemove(c.id, workId); toast(`已从${c.kind === 'tag' ? '标签' : '合集'}移出`); }
-        else { await window.idy.colAdd(c.id, workId); toast(`已加入${c.kind === 'tag' ? '标签' : '合集'}`); }
+        try {
+          if (has.includes(c.id)) { await window.idy.colRemove(c.id, workId); toast(`已从${c.kind === 'tag' ? '标签' : '合集'}移出`); }
+          else { const n = await window.idy.colAdd(c.id, workId); if (n === 0) return toast('加入失败'); toast(`已加入${c.kind === 'tag' ? '标签' : '合集'}`); }
+        } catch (e) { toast('操作失败：' + ((e && e.message) || '未知错误')); }
       }
     })),
     { sep: true },
-    { label: '＋ 新建合集', run: async () => { const name = await askText('新建合集', { placeholder: '合集名称' }); if (name) { const r = await window.idy.colSave(name, null, 'collection'); if (r) await window.idy.colAdd(r.id, workId); toast('已加入新合集'); } } },
-    { label: '＋ 新建标签', run: async () => { const name = await askText('新建标签', { placeholder: '标签名称' }); if (name) { const r = await window.idy.colSave(name, null, 'tag'); if (r) await window.idy.colAdd(r.id, workId); toast('已加入新标签'); } } }
+    { label: '＋ 新建合集', run: async () => { const name = await askText('新建合集', { placeholder: '合集名称' }); if (!name) return; try { const r = await window.idy.colSave(name, null, 'collection'); if (!r) return toast('创建失败：名称为空'); await window.idy.colAdd(r.id, workId); toast('已加入新合集'); } catch (e) { toast('创建失败：' + ((e && e.message) || '未知错误')); } } },
+    { label: '＋ 新建标签', run: async () => { const name = await askText('新建标签', { placeholder: '标签名称' }); if (!name) return; try { const r = await window.idy.colSave(name, null, 'tag'); if (!r) return toast('创建失败：名称为空'); await window.idy.colAdd(r.id, workId); toast('已加入新标签'); } catch (e) { toast('创建失败：' + ((e && e.message) || '未知错误')); } } }
   ]);
 }
 
@@ -89,7 +101,8 @@ async function renderTrash() {
      <button class="btn sm ghost" id="trashPurge">清空回收站</button>`, true) +
     `<div class="pg"><div class="panel" id="trashList"></div></div>`;
   const box = $('#trashList');
-  box.innerHTML = r.items.length ? r.items.map((w) => `<div class="panel-row">
+  const truncNote = r.total > r.items.length ? `<div class="muted" style="padding:8px 14px">仅显示前 ${r.items.length} 条（共 ${fmtCount(r.total)} 条），可逐条恢复或清空</div>` : '';
+  box.innerHTML = r.items.length ? truncNote + r.items.map((w) => `<div class="panel-row">
       <img src="idy://thumb/${w.id}" style="width:56px;height:74px;border-radius:5px;object-fit:cover;flex:0 0 56px" onerror="this.style.visibility='hidden'">
       <div style="flex:1;min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.title || w.filename)}</div>
         <div class="muted" style="font-size:12px">${esc(w.author)} · ${fmtDate(w.trashedAt || w.createdAt)} 删除</div></div>
@@ -186,14 +199,23 @@ async function renderLogs() {
   if (!routeAlive(epoch)) return;
   $('#logRefresh').onclick = load;
   $('#logQ').oninput = paint;
+  const filteredLines = () => {
+    const q = ($('#logQ') && $('#logQ').value || '').trim().toLowerCase();
+    return q ? raw.filter((l) => l.toLowerCase().includes(q)) : raw;
+  };
   $('#logCopy').onclick = async () => {
-    try { await navigator.clipboard.writeText($('#logBox').textContent); toast('日志已复制'); } catch { toast('复制失败'); }
+    const lines = filteredLines();
+    if (!lines.length) return toast('没有可复制的日志');
+    try { await navigator.clipboard.writeText(lines.join('\n')); toast('日志已复制'); } catch { toast('复制失败'); }
   };
   $('#logClear').onclick = async () => {
     if (!confirm('清空全部运行日志？清空后无法恢复。')) return;
     const r = await window.idy.errorsClear().catch(() => null);
+    if (!routeAlive(epoch)) return;
     if (!r) return toast('清空失败');
-    await load(); toast('日志已清空');
+    await load();
+    if (!routeAlive(epoch)) return;
+    toast('日志已清空');
   };
 }
 
@@ -204,6 +226,14 @@ async function renderRepair() {
   if (!routeAlive(epoch)) return;
   const authors = data.authors || [];
   const missing = data.missingPinned || [];
+  const missingBox = missing.length ? `<div class="panel-bd" style="padding-top:2px;${missing.length > 50 ? 'max-height:420px;overflow:auto' : ''}">${missing.map((m) => `
+          <div class="hc-row">
+            <span class="k">${esc(m.authorName)}</span>
+            <span class="v muted">${esc(m.awemeId)}</span>
+            <span class="acts"><button class="btn sm" data-open-video="${esc(m.awemeId)}">打开原片</button>
+            <button class="btn sm ghost" data-copy-video="${esc(m.url)}">复制链接</button></span>
+          </div>`).join('')}${missing.length > 50 ? `<div class="muted" style="padding:6px 0">共 ${missing.length} 条，可在本列表内滚动查看</div>` : ''}</div>`
+      : '<div class="panel-bd muted" style="padding-top:8px">没有缺失的置顶视频</div>';
   $('#page').innerHTML = pageShell('UP主资料修复', '缺 MID / 缺头像 / 置顶未同步，集中处理', '', true) +
     `<div class="pg">
       <div class="panel"><div class="panel-hd"><span class="t">待修复UP主</span><span class="s">${authors.length} 位</span>
@@ -218,13 +248,7 @@ async function renderRepair() {
       </div>
       <div class="panel"><div class="panel-hd"><span class="t">本地缺失的置顶视频</span><span class="s">${missing.length} 条</span>
         <div class="acts"><button class="btn sm ghost" id="repairAvatars">补全部头像</button></div></div>
-        ${missing.length ? `<div class="panel-bd" style="padding-top:2px">${missing.slice(0, 50).map((m) => `
-          <div class="hc-row">
-            <span class="k">${esc(m.authorName)}</span>
-            <span class="v muted">${esc(m.awemeId)}</span>
-            <span class="acts"><button class="btn sm" data-open-video="${esc(m.awemeId)}">打开原片</button>
-            <button class="btn sm ghost" data-copy-video="${esc(m.url)}">复制链接</button></span>
-          </div>`).join('')}</div>` : '<div class="panel-bd muted" style="padding-top:8px">没有缺失的置顶视频</div>'}
+        ${missingBox}
       </div>
     </div>`;
   // 每个动作都要有明确反馈：之前异常被吞掉，看起来就是「点了没反应」
@@ -357,7 +381,8 @@ async function renderStorage() {
   $('#dupBytes').textContent = fmtBytes(dupBytes);
   $('#dupState').textContent = dups.length ? `${dups.length} 组，可释放 ${fmtBytes(dupBytes)}` : '未发现重复';
   box.innerHTML = dups.length
-    ? dups.slice(0, 30).map((g) => `<div style="padding:6px 0"><div class="muted" style="font-size:12px">${fmtBytes(g.size)} · ${g.items.length} 份</div>${markKeep(g.items)}</div>`).join('')
+    ? (dups.length > 30 ? `<div class="muted" style="padding:4px 0">仅显示前 30 组（共 ${dups.length} 组）</div>` : '')
+      + dups.slice(0, 30).map((g) => `<div style="padding:6px 0"><div class="muted" style="font-size:12px">${fmtBytes(g.size)} · ${g.items.length} 份</div>${markKeep(g.items)}</div>`).join('')
     : '<div class="muted">没有发现整文件完全一致的重复文件</div>';
   $$('[data-reveal]', box).forEach((b) => b.onclick = () => window.idy.reveal(b.dataset.reveal));
 
@@ -369,7 +394,8 @@ async function renderStorage() {
   const paintNear = (groups) => {
     if (!$('#nearBox')) return;
     if (!groups.length) { nearBox.innerHTML = '<div class="muted">没有发现内容指纹相近的视频</div>'; return; }
-    nearBox.innerHTML = groups.slice(0, 30).map((g) => `<div style="padding:6px 0"><div class="muted" style="font-size:12px">疑似同内容 · ${g.items.length} 份 · 录像时长≥${Math.max(1, Math.round((g.frames || 1) * 2))}秒</div>${markKeep(g.items)}</div>`).join('');
+    nearBox.innerHTML = (groups.length > 30 ? `<div class="muted" style="padding:4px 0">仅显示前 30 组（共 ${groups.length} 组）</div>` : '')
+      + groups.slice(0, 30).map((g) => `<div style="padding:6px 0"><div class="muted" style="font-size:12px">疑似同内容 · ${g.items.length} 份 · 录像时长≥${Math.max(1, Math.round((g.frames || 1) * 2))}秒</div>${markKeep(g.items)}</div>`).join('');
     $$('[data-reveal]', nearBox).forEach((b) => b.onclick = () => window.idy.reveal(b.dataset.reveal));
   };
   const st = await window.idy.nearDupStats().catch(() => null);

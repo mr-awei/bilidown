@@ -22,6 +22,7 @@ class PagedList {
     if (this.loading) return;
     this.done = false;
     this.failed = false;
+    this.box.querySelectorAll('.pl-error').forEach((el) => el.remove());
     if (this.offset === 0) this.box.innerHTML = '';
     this.load();
   }
@@ -44,10 +45,12 @@ class PagedList {
       if (this.destroyed || !this.box.isConnected) return;
       this.failed = true;
       const msg = esc(e && e.message ? e.message : '网络或数据库异常');
-      const html = `<div class="empty" style="grid-column:1/-1"><div class="big">!</div>${first ? '加载失败' : '加载下一页失败'}：${msg}<div style="margin-top:10px"><button class="btn sm" data-pl-retry>重试</button></div></div>`;
+      const html = `<div class="empty pl-error" style="grid-column:1/-1"><div class="big">!</div>${first ? '加载失败' : '加载下一页失败'}：${msg}<div style="margin-top:10px"><button class="btn sm" data-pl-retry>重试</button></div></div>`;
       if (first) this.box.innerHTML = html;
       else this.box.insertAdjacentHTML('beforeend', html);
-      const btn = this.box.querySelector('[data-pl-retry]:last-of-type') || this.box.querySelector('[data-pl-retry]');
+      const errs = this.box.querySelectorAll('.pl-error');
+      const lastErr = errs[errs.length - 1];
+      const btn = lastErr && lastErr.querySelector('[data-pl-retry]');
       if (btn) btn.onclick = () => this.retry();
     } finally { this.loading = false; }
   }

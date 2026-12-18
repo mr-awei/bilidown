@@ -1614,24 +1614,6 @@ class Library {
     return { ok: true, moved: moved.length, skipped, items: moved, cancelled: !!shouldStop() };
   }
 
-  // 剪映可直接拖入的素材包：视频按序号命名 + 标题清单
-  async buildCapCutPack(collectionId, destDir) {
-    const rows = this.db.prepare(`SELECT w.* FROM collection_item i JOIN work w ON w.id=i.work_id
-      WHERE i.collection_id=? AND w.status='ok' ORDER BY i.added_at DESC`).all(collectionId);
-    await fsp.mkdir(destDir, { recursive: true });
-    const lines = [];
-    let n = 0;
-    for (const w of rows) {
-      if (w.kind !== 'video') continue;
-      n++;
-      const dest = path.join(destDir, String(n).padStart(3, '0') + path.extname(w.abs_path || '.mp4'));
-      try { await fsp.copyFile(w.abs_path, dest); } catch { n--; continue; }
-      lines.push(`${String(n).padStart(3, '0')}\t${w.title || ''}\t${w.author_name}\t${w.douyin_id ? 'https://www.bilibili.com/video/' + w.douyin_id : ''}`);
-    }
-    await fsp.writeFile(path.join(destDir, '标题清单.txt'), '\ufeff' + lines.join('\n'), 'utf8');
-    return { ok: true, n, dir: destDir };
-  }
-
   // 把外部文件 / 文件夹（拖入）里的视频按「所在文件夹=UP主」入库；不再限制每个文件夹只收第一条
   async importPaths(paths) {
     const out = { authors: 0, works: 0, skipped: 0 };

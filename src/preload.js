@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('idy', {
   colAdd: (colId, workId) => ipcRenderer.invoke('col:add', colId, workId),
   colRemove: (colId, workId) => ipcRenderer.invoke('col:remove', colId, workId),
   colWorks: (id, offset, limit) => ipcRenderer.invoke('col:works', id, offset, limit),
+  mixCount: (id) => ipcRenderer.invoke('mix:count', id),
   colOfWork: (workId) => ipcRenderer.invoke('col:ofWork', workId),
   subAuthor: (id) => ipcRenderer.invoke('author:sub', id),
   pinWork: (authorId, workId, on) => ipcRenderer.invoke('author:pin', authorId, workId, on),
@@ -237,8 +238,7 @@ contextBridge.exposeInMainWorld('idy', {
   onProfilesDone: sub('profiles:done'),
   // 归档与导出
   archiveWorks: (ids) => ipcRenderer.invoke('work:archive', ids),
-  exportCapcut: (colId, name) => ipcRenderer.invoke('export:capcut', colId, name),
-  // 数据目录与监听
+    // 数据目录与监听
   migrateDataDir: () => ipcRenderer.invoke('datadir:migrate'),
   watchFiles: (on) => ipcRenderer.invoke('files:watchSet', on),
   watchFilesGet: () => ipcRenderer.invoke('files:watchGet'),

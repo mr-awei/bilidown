@@ -60,19 +60,13 @@ async function renderCollect() {
         </div>
       </div>
       <details class="panel cl-more">
-        <summary>按链接采集（UP主 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 音频 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
+        <summary>按链接采集（UP主 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 合集 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
         <div style="padding:4px 16px 14px">
           <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← UP主主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文本"></textarea>
           <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><button class="btn sm ghost" id="probeStreamBtn" type="button">探流选择</button><button class="btn sm ghost" id="taskImportBtn" type="button">导入任务</button><button class="btn sm ghost" id="taskExportBtn" type="button">导出任务</button><span class="muted" id="collectSum"></span></div>
         </div>
       </details>
     </div>`;
-
-  const fmtDur = (ms) => {
-    const sec = Math.round((Number(ms) || 0) / 1000);
-    if (!sec) return '—';
-    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
-  };
 
   // —— 左：采集列表（UP主）——
   let caItems = [];
@@ -162,6 +156,7 @@ async function renderCollect() {
     $('#caFull').disabled = caRunning;
     $('#caPending').disabled = caRunning;
     $('#caPick').disabled = caRunning;
+    if ($('#caReset')) $('#caReset').disabled = caRunning;
     if ($('#caStop')) {
       $('#caStop').disabled = !caRunning || caStopping;
       $('#caStop').textContent = caStopping ? '正在停止…' : '停止';
@@ -331,7 +326,7 @@ async function renderCollect() {
     if (!recentRows.length) { rows.innerHTML = '<div class="muted cl-empty">还没有下载记录</div>'; updateDlTools(); return; }
     const top = box.scrollTop;
     rows.innerHTML = '';
-    const shown = recentRows.slice(0, 200);
+    const shown = recentRows;
     shown.forEach((r, offset) => {
       const idxNo = recentRows.indexOf(r) + 1;
       const row = document.createElement('div'); row.className = 'cl-row'; row.dataset.rid = r.rid || '';
@@ -499,8 +494,11 @@ async function renderCollect() {
   onLeave(() => { if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; } });
   const ensurePoll = () => {
     clearInterval(pollTimer);
+    let idleTick = 0;
     pollTimer = setInterval(() => {
       if (!$('#caList')) { clearInterval(pollTimer); return; }
+      // 采集中 1.2 秒刷新；空闲时每 5 次（约 6 秒）查一次，仍能发现后台定时追更
+      if (!caRunning && (++idleTick % 5 !== 0)) return;
       refreshAuthors();
     }, 1200);
   };
@@ -555,13 +553,17 @@ async function renderCollect() {
     refreshAuthors();
   };
   $('#caPause').onclick = async () => {
+    const epoch = ROUTE_EPOCH;
     const r = await window.idy.dyCollectPause(!caPaused).catch(() => null);
+    if (!routeAlive(epoch)) return;
     if (!r || !r.ok) return toast('当前没有运行中的采集任务');
     caPaused = !!r.paused;
-    $('#caPause').textContent = caPaused ? '继续' : '暂停';
+    const btn = $('#caPause');
+    if (btn) btn.textContent = caPaused ? '继续' : '暂停';
     toast(caPaused ? '已暂停：当前条目完成后停在检查点' : '已继续采集');
   };
   $('#caReset').onclick = async () => {
+    if (caRunning) return toast('采集中，请先停止采集再重置状态');
     if (!confirm('重置所有UP主的采集状态？（不会删除已下载视频）')) return;
     await window.idy.collectStateReset().catch(() => { });
     await refreshAuthors();
@@ -613,31 +615,37 @@ async function renderCollect() {
     if ($('#collectSum')) $('#collectSum').textContent = '链接内容已修改，请重新点「探流选择」';
   });
   $('#probeStreamBtn').onclick = async () => {
-    const text = $('#collectInput').value.trim();
+    const epoch = ROUTE_EPOCH;
+    const input = $('#collectInput');
+    const text = input ? input.value.trim() : '';
     const m = text.match(/BV[0-9A-Za-z]{10}/);
     if (!m) return toast('输入框里先放一个 BV 号');
-    const btn = $('#probeStreamBtn'); if (btn.disabled) return;
+    const btn = $('#probeStreamBtn'); if (!btn || btn.disabled) return;
     btn.disabled = true; btn.textContent = '探流中…';
     const r = await window.idy.inspectStream(m[0]).catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch) || !btn.isConnected) return;   // 已离开采集页，别再弹窗/改旧按钮
     btn.disabled = false; btn.textContent = '探流选择';
     if (!r || !r.ok) return toast('探流失败：' + ((r && r.error) || '未知错误'));
     const bw = (b) => b ? (b / 1e6).toFixed(1) + ' Mbps' : '';
     const vs = r.videos || [];
     if (!vs.length) return toast('没有可用视频流');
     const vi = await pickModal('选择视频流（清晰度 / 编码）', vs.map((v) => ({ title: `${v.height ? v.height + 'P' : '未知清晰度'} · ${v.codecs || '?'} · 编号 ${v.id}`, sub: bw(v.bandwidth) })));
-    if (vi < 0) return;
+    if (vi < 0 || !routeAlive(epoch)) return;
     let aKey = '';
     const as = r.audios || [];
     if (as.length) {
       const ai = await pickModal('选择音频流（可关掉弹窗用默认）', as.map((a) => ({ title: `${a.codecs || '音频'} · 编号 ${a.id}`, sub: bw(a.bandwidth) })));
+      if (!routeAlive(epoch)) return;
       if (ai >= 0) aKey = as[ai].key;
     }
     let partNo = 0;
     const pgs = r.pages || [];
     if (pgs.length > 1) {
       const pi = await pickModal('选择分 P（关闭弹窗 = 全部下载）', pgs.map((p) => ({ title: 'P' + p.page + ' ' + (p.part || ''), sub: p.duration ? Math.round(p.duration) + ' 秒' : '' })));
+      if (!routeAlive(epoch)) return;
       if (pi >= 0) partNo = Number(pgs[pi].page) || 0;
     }
+    if (!routeAlive(epoch) || !$('#collectSum')) return;
     streamPick = { bvid: r.bvid, videoKey: vs[vi].key, audioKey: aKey, part: partNo };
     $('#collectSum').textContent = `已选流：${vs[vi].height}P ${vs[vi].codecs}${partNo ? ' · P' + partNo : (pgs.length > 1 ? ' · 全部分P' : '')}，点「采集链接」生效`;
     toast('已选择流');
@@ -677,19 +685,32 @@ async function renderCollect() {
     }
   };
 
+  let quickSaved = { quality: '127', audioPrefer: 'aac', watermark: false };
+  let quickTouchSeq = 0;
+  const applyQuick = (v) => {
+    if ($('#colQuality')) $('#colQuality').value = String(v.quality || 127);
+    if ($('#colAudio')) $('#colAudio').value = v.audioPrefer || 'aac';
+    if ($('#colWatermark')) $('#colWatermark').checked = !!v.watermark;
+  };
   window.idy.collectSettings().then((cs) => {
-    if (!cs) return;
-    if ($('#colQuality')) $('#colQuality').value = String(cs.quality || 127);
-    if ($('#colAudio')) $('#colAudio').value = cs.audioPrefer || 'aac';
-    if ($('#colWatermark')) $('#colWatermark').checked = !!cs.watermark;
+    if (!cs || quickTouchSeq) return;   // 用户已经改过设置，别再用旧读取结果覆盖
+    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', watermark: !!cs.watermark };
+    applyQuick(quickSaved);
   }).catch(() => {});
   const saveQuickMedia = async () => {
-    const quality = Number($('#colQuality').value) || 127;
-    const audioPrefer = $('#colAudio').value;
-    const watermark = !!$('#colWatermark').checked;
-    const cs = await window.idy.collectSettings({ quality, audioPrefer, watermark }).catch(() => null);
-    if (!cs) return toast('保存失败');
-    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${watermark ? ' · 加水印' : ' · 无水印'}`);
+    const q = $('#colQuality'), a = $('#colAudio'), wm = $('#colWatermark');
+    if (!q || !a || !wm) return;
+    const seq = ++quickTouchSeq;
+    const next = { quality: q.value, audioPrefer: a.value, watermark: !!wm.checked };
+    const cs = await window.idy.collectSettings({ quality: Number(next.quality) || 127, audioPrefer: next.audioPrefer, watermark: next.watermark }).catch(() => null);
+    if (seq !== quickTouchSeq || !$('#colQuality')) return;
+    if (!cs) {
+      applyQuick(quickSaved);   // 保存失败回滚控件，避免界面显示的其实没保存
+      return toast('保存失败，已恢复上次设置');
+    }
+    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', watermark: !!cs.watermark };
+    applyQuick(quickSaved);
+    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${quickSaved.watermark ? ' · 加水印' : ' · 无水印'}`);
   };
   $('#colQuality').onchange = saveQuickMedia;
   $('#colAudio').onchange = saveQuickMedia;
@@ -752,6 +773,8 @@ async function renderAuthors() {
     profileOffs.forEach((off) => { try { off(); } catch { } });
     profileOffs = [];
     if (pickCollectOff) { pickCollectOff(); pickCollectOff = null; }
+    // 多选只在当前页保留；离开页面就清掉，避免下次进来还带着旧勾选
+    if (!authorCollecting) { authorPickOn = false; authorPick.clear(); }
   });
   $('#authorQ').oninput = (e) => {
     clearTimeout(timer);
@@ -858,8 +881,8 @@ async function renderAuthors() {
           ${a.group ? `<div class="muted author-meta-line" style="font-size:11px">${fmtCount(a.workCount)} 本地视频 · 本地分组${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>` : `<div class="muted author-meta-line" style="font-size:11px">本地视频 <b>${fmtCount(a.workCount)}</b> · B站视频 <b>${dyWorkStat(a)}</b>${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>
           <div class="muted author-meta-line" style="font-size:11px">粉丝 ${profileStat(a, 'dyFollowerCount', 'followerCount')} · 关注 ${profileStat(a, 'dyFollowingCount', 'followingCount')} · 获赞 ${profileStat(a, 'dyLikeCount', 'likeCount')}</div>`}
         </div>
-        ${a.group ? '' : `<button class="btn sm ${a.subscribed ? '' : 'ghost'}" data-sub="${a.id}">${a.subscribed ? '已关注' : '关注'}</button>`}
-        <button class="btn sm ghost" data-ahide="${a.id}" title="从库中移除该UP主">移除</button>
+        ${a.group ? '' : `<button class="btn sm ${a.subscribed ? '' : 'ghost'}" data-sub="${a.id}">${a.subscribed ? '已关注' : '关注'}</button>
+        <button class="btn sm ghost" data-ahide="${a.id}" title="${a.group ? '本地分组不能从关注列表移除' : '从关注列表移除（不删视频）'}" ${a.group ? 'disabled' : ''}>移除</button>`}
       </div>`;
   }).join('') : '<div class="empty"><div class="big">◎</div>没有匹配的UP主</div>');
 
@@ -965,6 +988,8 @@ async function renderAuthors() {
     authorCollecting = false;
     if (pickCollectOff) { pickCollectOff(); pickCollectOff = null; }
     if (!$('#pickBar')) {                                   // 采集期间已经离开UP主页，只给一句结论
+      authorPickOn = false;
+      authorPick.clear();
       toast(`采集结束：下载 ${sum.downloaded} 条`);
       return;
     }
@@ -1017,6 +1042,7 @@ async function renderAuthors() {
     const h = e.target.closest('[data-ahide]');
     if (h) {
       e.preventDefault(); e.stopPropagation();
+      if (h.disabled) return;
       if (!confirm('从关注UP主列表移除这位UP主？\n\n· 已有视频不会删除或移入回收站，仍可搜索和打开\n· 本地扫描暂时跳过该UP主目录\n· 之后可在「UP主项目管理 → 显示已删除」里恢复')) return;
       const r = await window.idy.authorHide(h.dataset.ahide, true).catch((err) => ({ ok: false, error: err.message }));
       if (!r || !r.ok) return toast('移除失败：' + ((r && r.error) || ''));
@@ -1041,7 +1067,7 @@ async function renderAuthor(id) {
   const group = a.group || '';
   const subHTML = group
     ? `<div class="author-sub">本地分组 · 视频只保存在本机</div>`
-    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}UID：${esc(a.uid || a.secUid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}</div>`;
+    : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}MID：${esc(a.secUid || a.uid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}</div>`;
   const statsHTML = group
     ? `<div class="author-stats">
         <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
@@ -1051,7 +1077,7 @@ async function renderAuthor(id) {
         <span><b>${fmtCount(a.dyFollowingCount || a.followingCount)}</b><small>关注数</small></span>
         <span><b>${fmtCount(a.dyFollowerCount || a.followerCount)}</b><small>粉丝数</small></span>
         <span><b>${fmtCount(a.dyLikeCount || a.likeCount)}</b><small>获赞数</small></span>
-        <span><b>${fmtCount(a.workCount)}</b><small>本地稿件</small></span>
+        <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
       </div>`;
   const actionsHTML = group ? '' : `<div class="author-actions">${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
     <button class="btn sm ghost" id="dySyncOne">${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
@@ -1095,6 +1121,7 @@ async function renderAuthor(id) {
     };
     $('#dySyncOne').onclick = async () => {
       const btn = $('#dySyncOne');
+      const idleText = btn.textContent;
       btn.textContent = '同步中…'; btn.disabled = true;
       try {
         const r = await window.idy.dySyncAuthor(a.id).catch((e) => ({ error: e.message }));
@@ -1102,7 +1129,7 @@ async function renderAuthor(id) {
         toast('B站数据已同步（含置顶）');
         if (routeAlive(epoch)) renderAuthor(id);
       } finally {
-        if (btn.isConnected) { btn.disabled = false; btn.textContent = '刷新B站数据'; }
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = idleText; }
       }
     };
   }
@@ -1174,11 +1201,16 @@ async function renderAuthor(id) {
 
 async function renderMix(id) {
   const epoch = ROUTE_EPOCH;
-  const works = await window.idy.works({ mixId: id, limit: 200 }).catch(() => []);
+  const total = await window.idy.mixCount(id).catch(() => 0);
   if (!routeAlive(epoch)) return;
-  pageQueue = works.slice();
-  $('#page').innerHTML = pageShell('合集', `${works.length} 条`, '', true) +
-    `<div class="vwrap"><div class="grid">${works.map(cardHTML).join('')}</div></div>`;
+  if (feed) { feed.destroy(); feed = null; }
+  $('#page').innerHTML = pageShell('合集', `${fmtCount(total || 0)} 条`, '', true) +
+    (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`
+      : `<div class="empty"><div class="big">⊞</div>合集里还没有视频</div>`);
+  if (total) feed = new VirtualFeed($('#page'), {
+    mode: 'mix',
+    fetcher: (offset, limit) => window.idy.works({ mixId: id, limit, offset }),
+  });
 }
 
 let searchSeq = 0;
@@ -1265,6 +1297,7 @@ async function renderMe() {
     <div class="panel-row"><span class="k">继续观看</span><span class="v">${his.length ? esc(his[0].title) : '暂无记录'}</span>${his.length ? `<button class="btn sm" data-work="${his[0].id}">继续</button>` : ''}</div>
     <div class="panel-row"><span class="k">最近收藏</span><span class="v">${favs.length ? esc(favs[0].title) : '暂无收藏'}</span>${favs.length ? `<button class="btn sm ghost" data-work="${favs[0].id}">查看</button>` : ''}</div></div>
   </div>`;
+  const wasLoggedIn = !!dy.loggedIn;
   $('#meLogin').onclick = async () => {
     const btn = $('#meLogin');
     btn.disabled = true; btn.textContent = '等待扫码…';
@@ -1274,7 +1307,7 @@ async function renderMe() {
       if (r.error) toast('登录失败：' + r.error);
       else toast(r.loggedIn ? `登录成功：${(r.user && r.user.nickname) || ''}` : (r.cancelled ? '已取消登录' : '未完成登录'));
     } finally {
-      if (btn.isConnected) { btn.disabled = false; btn.textContent = '登录'; }
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = wasLoggedIn ? '重新登录' : '登录'; }
     }
     if (!routeAlive(epoch)) return;   // 登录期间已切走，不要重绘当前页面
     if ($('#page')) renderRoute();
@@ -1555,8 +1588,10 @@ async function renderProjects() {
     const cell = td.dataset.cell;
     if (cell === 'seq') {
       if (a.group) return toast('虚拟分组不能更新原始昵称');
-      $('#pjState').textContent = `正在更新「${a.name}」原始昵称…`;
+      const st = $('#pjState');
+      if (st) st.textContent = `正在更新「${a.name}」原始昵称…`;
       const r = await window.idy.projectsRefreshOriginal([a.id]).catch((err) => ({ ok: false, error: err.message }));
+      if (!routeAlive(epoch) || !$('#pjState')) return;
       $('#pjState').textContent = '';
       toast(r && r.ok ? (r.updated ? `已更新原始昵称：${a.name}` : `更新失败：${r.error || (r.errors && r.errors[0]) || '未知原因'}`) : '更新失败');
       await refreshProjects();
@@ -1565,8 +1600,9 @@ async function renderProjects() {
       location.hash = '#/author/' + encodeURIComponent(a.id);
     } else if (cell === 'alias') {
       const v = await askText(`修改自定义名称（原名称：${a.name}）`, { value: a.alias || '', placeholder: '留空则显示原名称', hint: '只影响显示，不改磁盘目录和原名称' });
-      if (v === null) return;
+      if (v === null || !routeAlive(epoch)) return;
       const r = await window.idy.collectAuthorEdit(a.id, { alias: String(v).trim() }).catch((err) => ({ ok: false, error: err.message }));
+      if (!routeAlive(epoch)) return;
       if (!r || !r.ok) return toast('修改失败：' + ((r && r.error) || ''));
       toast('已保存自定义名称');
       await refreshProjects();
@@ -1578,8 +1614,9 @@ async function renderProjects() {
       if (a.hidden) return toast('已删除项目不能修改保存位置');
       const cur = a.dirRel || a.name;
       const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新UP主/视频索引，目录名不能含 \\ / : * ? " < > |' });
-      if (v === null || String(v).trim() === cur) return;
+      if (v === null || String(v).trim() === cur || !routeAlive(epoch)) return;
       const r = await window.idy.projectsRenameDir(a.id, String(v).trim()).catch((err) => ({ ok: false, error: err.message }));
+      if (!routeAlive(epoch)) return;
       if (!r || !r.ok) return toast('修改保存位置失败：' + ((r && r.error) || ''));
       toast(`已迁移目录 → ${r.dirRel}`);
       await refreshProjects();
@@ -1608,7 +1645,8 @@ async function renderProjects() {
     const btn = $('#pjAddBtn');
     const old = btn.textContent; btn.disabled = true; btn.textContent = '新增中…';
     const r = await window.idy.projectsAdd({ text, cats }).catch((e) => ({ ok: false, error: e.message }));
-    btn.disabled = false; btn.textContent = old;
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = old; }
+    if (!routeAlive(epoch) || !$('#pjAddSum')) return;
     if (!r || !r.ok) { toast('新增失败：' + ((r && r.error) || '未知错误')); return; }
     const parts = [];
     if (r.added) parts.push(`新增 ${r.added}`);
@@ -1625,7 +1663,8 @@ async function renderProjects() {
     const btn = $('#pjImportDbBtn');
     const old = btn.textContent; btn.disabled = true; btn.textContent = '导入中…';
     const r = await window.idy.projectsImportDatabase().catch((e) => ({ ok: false, error: e.message }));
-    btn.disabled = false; btn.textContent = old;
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = old; }
+    if (!routeAlive(epoch)) return;
     if (!r || !r.ok) { if (r && r.canceled) return; toast('导入失败：' + ((r && r.error) || '未知错误')); return; }
     toast(`导入数据库完成：新增 ${r.added} · 已存在 ${r.existing} · 恢复 ${r.restored} · 失败 ${r.failed}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`);
     await refreshProjects();
@@ -1638,6 +1677,7 @@ async function renderProjects() {
     const ids = items.map((a) => a.id);
     if (op === 'dup') {
       const r = await window.idy.projectsFindDuplicates().catch((e) => ({ ok: false, error: e.message }));
+      if (!routeAlive(epoch) || !$('#pjDupBox')) return;
       if (!r || !r.ok) return toast('查重失败：' + ((r && r.error) || ''));
       pjDupIds = new Set(); const box = $('#pjDupBox');
       if (!r.groups.length) { box.classList.add('hidden'); box.innerHTML = ''; paint(); return toast('没有发现名称 / 位置 / MID 重复的项目'); }
@@ -1676,9 +1716,10 @@ async function renderProjects() {
     } else if (op === 'refresh') {
       const good = items.filter((a) => !a.group);
       if (!good.length) return toast('先勾选要更新原始名称的项目');
-      $('#pjState').textContent = `正在更新 ${good.length} 个项目的原始昵称…`;
+      if ($('#pjState')) $('#pjState').textContent = `正在更新 ${good.length} 个项目的原始昵称…`;
       const r = await window.idy.projectsRefreshOriginal(good.map((a) => a.id)).catch((e) => ({ ok: false, error: e.message }));
-      $('#pjState').textContent = '';
+      if (!routeAlive(epoch)) return;
+      if ($('#pjState')) $('#pjState').textContent = '';
       if (!r || !r.ok) return toast('更新失败：' + ((r && r.error) || ''));
       toast(`更新原始名称完成：成功 ${r.updated} · 失败 ${r.failed}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`);
       await refreshProjects();

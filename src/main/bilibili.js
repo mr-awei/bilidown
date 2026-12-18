@@ -922,14 +922,6 @@ class Bilibili {
       }
       return out;
     }
-    if (kind === 'audio') {
-      const sid = String(id || '').replace(/\D/g, '');
-      try { await this.http('/x/audio/music-service-c/web/song/info', { sid }); } catch (e) { throw new Error('B站旧音频接口已下线，请改用视频 BV 链接并选「仅音频」模式'); }
-      const info = await this.http('/x/audio/music-service-c/web/song/info', { sid });
-      const urls = await this.http('/x/audio/music-service-c/web/url', { sid, quality: 2 }).catch(() => null);
-      const url = urls && (urls.cdns || []).find(Boolean);
-      return [{ awemeId: 'au' + sid, aid: 0, cid: 0, desc: (info && info.title) || '音频', title: (info && info.title) || '音频', author: (info && info.author) || '', nickname: (info && info.author) || 'B站音频', secUid: '', coverUrl: (info && info.cover) || '', durationMs: Number((info && info.duration) || 0), videoUrl: url || '', kind: 'audio', audioOnly: true }];
-    }
     if (kind === 'bangumi') {
       let seasonId = String(id || '').replace(/\D/g, '');
       let epId = '';
@@ -1013,29 +1005,6 @@ class Bilibili {
       for (const b of list.slice(0, 15)) {
         try { const eps = await this.resource('bangumi', String(b.season_id || ''), ''); for (const e of eps) out.push({ ...e, nickname: b.title || e.nickname }); } catch { }
         if (out.length > 150) break;
-      }
-      return out;
-    }
-    if (kind === 'audioAlbum') {
-      const aid = String(id || '').replace(/\D/g, '');
-      let songs = [];
-      // 旧音频专辑接口若全部 404，给出可操作的提示
-      for (const pth of ['/x/audio/music-service-c/web/album/songs', '/x/audio/music-service-c/web/album/list']) {
-        try {
-          const d = await this.http(pth, { album_id: aid, albumId: aid, page: 1, pageSize: 50 });
-          const arr = Array.isArray(d) ? d : ((d && (d.songs || d.data || d.list)) || []);
-          if (arr.length) { songs = arr; break; }
-        } catch { }
-      }
-      if (!songs.length) throw new Error('B站旧音频专辑接口已下线，请改用视频 BV / 合集链接并选「仅音频」模式');
-      const out = [];
-      for (const sg of songs.slice(0, 50)) {
-        try {
-          const sid = String(sg.id || sg.sid || sg.song_id || '');
-          if (!sid) continue;
-          const one = await this.resource('audio', sid, '');
-          out.push(...one);
-        } catch { }
       }
       return out;
     }

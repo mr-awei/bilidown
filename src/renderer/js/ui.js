@@ -196,6 +196,7 @@ async function selAction(act) {
   if (act === 'clear') { SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar(); paintSel(); return; }
   if (!ids.length) return toast('先选视频');
   if (act === 'pin' || act === 'unpin') {
+    const epoch = ROUTE_EPOCH;
     let ok = 0, fail = 0;
     for (const id of ids) {
       const w = await window.idy.work(id).catch(() => null);
@@ -204,14 +205,21 @@ async function selAction(act) {
       r && r.ok ? ok++ : fail++;
     }
     toast(`置顶成功 ${ok}${fail ? ` · 失败 ${fail}（每UP主上限 10）` : ''}`);
+    SEL.ids.clear(); lastSelId = null; selBar();
+    await refreshState();
+    if (routeAlive(epoch)) renderRoute();   // 卡片置顶角标立即更新，别让用户以为没生效
   } else if (act === 'seen') {
     for (const id of ids) await window.idy.saveWatch(id, 1000, 1000, true).catch(() => { });
     toast(`已标记 ${ids.length} 条看过，首页会降权`);
   } else if (act === 'col') {
     const name = await askText('新建合集（选中视频都会加入）', { value: '批量合集' });
     if (!name) return;
-    const c = await window.idy.colSave(name, null, 'collection');
-    if (c) { for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { }); toast(`已加入合集「${name}」`); }
+    try {
+      const c = await window.idy.colSave(name, null, 'collection');
+      if (!c) return toast('创建失败：名称为空');
+      for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { });
+      toast(`已加入合集「${name}」`);
+    } catch (e) { toast('创建失败：' + ((e && e.message) || '未知错误')); }
   } else if (act === 'trans') {
     let ok = 0;
     for (let i = 0; i < ids.length; i++) {
@@ -481,7 +489,7 @@ $('#shareBtn').onclick = () => {
   const p = playerWork.absPath || playerWork.relPath || '';
   if (playerWork.dyId) { copyText('https://www.bilibili.com/video/' + playerWork.dyId, '已复制B站视频链接'); return; }
   if (!p) return toast('这条没有本地文件路径');
-  copyText(p, '已复制素材路径');
+  copyText(p, '已复制本地文件路径');
 };
 $('#miniBtn').onclick = async () => {
   if (!playerWork) return;
