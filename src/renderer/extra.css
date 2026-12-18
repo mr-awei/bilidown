@@ -271,6 +271,7 @@ html[data-theme="light"] .set-foot{background:rgba(0,0,0,.025)}
 .cl-wrap{max-width:1680px;padding:6px 32px 48px}
 .cl-bar{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;gap:10px;margin-top:4px}
 .cl-bar label{font-size:12.5px;color:var(--txt2)}
+.cl-bar .ipt{height:28px;min-height:28px;font-size:12px;padding:0 8px;width:auto}
 .cl-grid{gap:16px;margin-top:14px}
 .cl-panel{border-radius:var(--radius)}
 .cl-head{height:36px;background:var(--panel2);color:var(--txt3);font-size:11.5px;letter-spacing:.3px;position:sticky;top:0;z-index:2}

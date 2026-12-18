@@ -1788,8 +1788,19 @@ app.whenReady().then(async () => {
     recentDirty = false;
     try { fs.writeFileSync(RECENT_FILE, JSON.stringify(collectRecent)); } catch { }
   }
+  function recentClearAll() {
+    collectRecent = [];
+    recentSeq = 0;
+    recentDirty = true;
+    recentSave();
+    try { broadcast('collect:item', { clear: true }); } catch { }
+  }
   rpc('collect:recent', () => collectRecent.slice(0, 400));
-  rpc('collect:recentClear', () => { collectRecent = []; recentDirty = true; recentSave(); return true; });
+  rpc('collect:recentClear', () => {
+    if (collectState.running) return false;
+    recentClearAll();
+    return true;
+  });
 
   // 失败下载记录重试：按作品 ID 重新拉详情并落回原目录；最多一次 100 条，避免误点后长时间占满请求
   rpc('collect:retryRecent', async (_e, opt = {}) => {
@@ -2567,6 +2578,7 @@ app.whenReady().then(async () => {
     collectState.stop = false;
     collectState.riskAbort = false;
     collectState.riskReason = '';
+    recentClearAll();
     // 采集节奏系数：设置里的「请求间隔」越大越慢（1200ms = 原来的默认节奏）
     const gapK = Math.max(0.35, Math.min(6, st.gap / 1200));
     const pace = { pageMin: PACE.pageMin * gapK, pageSpan: PACE.pageSpan * gapK, itemMin: PACE.itemMin * gapK, itemSpan: PACE.itemSpan * gapK, authorMin: PACE.authorMin * gapK, authorSpan: PACE.authorSpan * gapK };

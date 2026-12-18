@@ -21,6 +21,14 @@ async function renderCollect() {
         <button class="btn sm ghost" id="caPause" disabled>暂停</button>
         <button class="btn sm ghost" id="caStop" disabled>停止</button>
         <button class="btn sm ghost" id="caReset">重置状态</button>
+        <span class="muted">画质</span>
+        <select class="ipt" id="colQuality" title="本次下载画质，改动立即保存">
+          <option value="127">最高（8K/自动降级）</option><option value="126">杜比视界</option><option value="125">HDR 真彩</option><option value="120">4K 超清</option><option value="116">1080P 60帧</option><option value="112">1080P+ 高码率</option><option value="80">1080P 高清</option><option value="64">720P</option><option value="32">480P</option>
+        </select>
+        <span class="muted">音质</span>
+        <select class="ipt" id="colAudio" title="本次下载音质，改动立即保存">
+          <option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option>
+        </select>
         <span style="flex:1"></span>
         <button class="btn sm ghost" id="dlImportBtn">导入下载列表</button>
         <button class="btn sm ghost" id="dlExportBtn">导出下载列表</button>
@@ -37,6 +45,7 @@ async function renderCollect() {
           <div class="cl-tools">
             <button class="btn sm ghost" id="dlSelectFail" type="button">一键选中失败</button>
             <button class="btn sm ghost" id="dlClearSel" type="button">清空选择</button>
+            <button class="btn sm ghost" id="dlClearAll" type="button" title="清空右侧下载记录，不删除本地视频">清空列表</button>
             <span class="muted" id="dlPickSum">选中 0</span>
             <span style="flex:1"></span>
             <span class="muted" id="dlCount">共 0 条</span>
@@ -154,6 +163,11 @@ async function renderCollect() {
     if ($('#caPause')) { $('#caPause').disabled = !caRunning; $('#caPause').textContent = caPaused ? '继续' : '暂停'; }
     const cs = $('#colState');
     if (cs) cs.textContent = caRunning ? (caPaused ? '已暂停' : '采集中…') : '空闲';
+    for (const id of ['colQuality', 'colAudio']) {
+      const el = $('#' + id);
+      if (el) el.disabled = caRunning;
+    }
+    if ($('#collectList')) updateDlTools();
     paintAuthors();
   };
   $('#caList').onclick = (e) => {
@@ -284,6 +298,8 @@ async function renderCollect() {
     }
     const clearBtn = $('#dlClearSel');
     if (clearBtn) clearBtn.disabled = dlRunning || !dlPicked.size;
+    const clearAllBtn = $('#dlClearAll');
+    if (clearAllBtn) clearAllBtn.disabled = dlRunning || caRunning || !recentRows.length;
     const selBtn = $('#dlRetrySel');
     if (selBtn) { selBtn.disabled = dlRunning || !dlPicked.size; selBtn.textContent = dlRunning ? '重试中…' : `重试选中${dlPicked.size ? `（${dlPicked.size}）` : ''}`; }
     const allBtn = $('#dlRetryFail');
@@ -369,6 +385,17 @@ async function renderCollect() {
     dlPicked.clear();
     paintRecent();
   };
+  $('#dlClearAll').onclick = async () => {
+    if (dlRunning || caRunning) return toast('采集中，请先停止再清空');
+    if (!recentRows.length) return;
+    if (!confirm('清空右侧下载记录？不会删除已下载的本地视频文件')) return;
+    const ok = await window.idy.collectRecentClear().catch(() => false);
+    if (!ok) return toast('采集中，请先停止再清空');
+    dlPicked.clear();
+    recentRows = [];
+    paintRecent();
+    toast('已清空下载记录');
+  };
   $('#clRows').addEventListener('click', (e) => {
     const cb = e.target.closest('.dl-chk');
     if (!cb) return;
@@ -423,6 +450,12 @@ async function renderCollect() {
   });
   onLeave(window.idy.onCollectItem((e) => {
     if (!$('#collectList') || !e) return;
+    if (e.clear) {
+      recentRows = [];
+      dlPicked.clear();
+      paintRecent();
+      return;
+    }
     const i = recentRows.findIndex((x) => x.rid && x.rid === e.rid);
     if (i >= 0) recentRows[i] = e; else recentRows.unshift(e);
     if (recentRows.length > 400) recentRows.length = 400;
@@ -596,6 +629,21 @@ async function renderCollect() {
       if (btn.isConnected) { btn.disabled = false; btn.textContent = '采集链接'; }
     }
   };
+
+  window.idy.collectSettings().then((cs) => {
+    if (!cs) return;
+    if ($('#colQuality')) $('#colQuality').value = String(cs.quality || 127);
+    if ($('#colAudio')) $('#colAudio').value = cs.audioPrefer || 'aac';
+  }).catch(() => {});
+  const saveQuickMedia = async () => {
+    const quality = Number($('#colQuality').value) || 127;
+    const audioPrefer = $('#colAudio').value;
+    const cs = await window.idy.collectSettings({ quality, audioPrefer }).catch(() => null);
+    if (!cs) return toast('保存失败');
+    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}`);
+  };
+  $('#colQuality').onchange = saveQuickMedia;
+  $('#colAudio').onchange = saveQuickMedia;
 
   refreshAuthors();
   refreshRecent();
