@@ -72,6 +72,25 @@ document.addEventListener('pointerdown', (e) => {
 });
 $('#themeBtn').onclick = toggleTheme;
 const loginBtnEl = $('#loginBtn');
+// 左下角账号按钮：已登录显示B站头像（加载失败退回昵称首字），未登录显示「登录」
+function paintLoginBtn(user, loggedIn) {
+  const b = $('#loginBtn');
+  if (!b) return;
+  const nick = String((user && (user.nickname || user.name)) || '').trim();
+  b.title = loggedIn ? ((nick || '已登录') + ' · 点击进入我的') : '登录 / 账号';
+  b.textContent = '';
+  if (loggedIn && user && user.avatar) {
+    const img = document.createElement('img');
+    img.alt = nick || '头像';
+    img.src = user.avatar;
+    img.onerror = () => { if (b.isConnected) b.textContent = nick.slice(0, 1) || '我'; };
+    b.appendChild(img);
+  } else if (loggedIn) {
+    b.textContent = nick ? nick.slice(0, 1) : '我';
+  } else {
+    b.textContent = '登录';
+  }
+}
 loginBtnEl.onclick = async () => {
   const btn = loginBtnEl;
   const st = await window.idy.dyStatus().catch(() => null);
@@ -80,14 +99,13 @@ loginBtnEl.onclick = async () => {
     location.hash = '#/me';
     return;
   }
-  const old = btn.textContent;
-  btn.disabled = true; btn.textContent = '等待扫码…';
+  btn.disabled = true; btn.textContent = '…'; btn.title = '等待扫码登录…';
   try {
     const r = await window.idy.dyLogin().catch((e) => ({ loggedIn: false, error: e.message }));
-    btn.textContent = r.loggedIn ? ((r.user && r.user.nickname) || '已登录') : old;
+    paintLoginBtn(r.loggedIn ? r.user : null, !!r.loggedIn);
     if (r.error) toast('登录失败：' + r.error);
     else toast(r.loggedIn ? `登录成功：${(r.user && r.user.nickname) || ''}` : (r.cancelled ? '已取消登录' : '未完成登录'));
-  } finally { btn.disabled = false; if (!btn.textContent || btn.textContent === '等待扫码…') btn.textContent = old; }
+  } finally { btn.disabled = false; if (btn.textContent === '…') paintLoginBtn(null, false); }
   if (location.hash === '#/me' || location.hash === '#/settings') renderRoute();
 };
 $('#winMin').onclick = () => window.idy.winMin();

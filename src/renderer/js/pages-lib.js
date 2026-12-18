@@ -464,6 +464,7 @@ async function renderSettings() {
     const r = await window.idy.dyAccountSwitch(uid).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) return toast('切换失败：' + ((r && r.error) || '未知错误'));
     toast('已切换到账号 ' + ((r.user && r.user.nickname) || nick));
+    paintLoginBtn(r.user || { nickname: nick }, true);
     if (routeAlive(epoch)) renderRoute();
   });
   $$('[data-acc-del]').forEach((b) => b.onclick = async () => {
@@ -494,6 +495,7 @@ async function renderSettings() {
     if (dy.loggedIn) {
       if (!confirm('退出B站账号？本地视频、收藏和观看记录不受影响。')) return;
       await window.idy.dyLogout();
+      paintLoginBtn(null, false);
       toast('已退出B站账号');
       if (routeAlive(epoch)) renderRoute();
       return;

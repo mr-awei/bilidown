@@ -381,10 +381,10 @@ html[data-theme="light"] .set-foot{background:rgba(0,0,0,.025)}
 /* ================= B 站 PC 客户端风格（浅色默认） ================= */
 html[data-theme="light"]{--bg:#ffffff;--nav:#ffffff;--panel:#f6f7f8;--panel2:#f1f2f3;--card:#e3e5e7;--line:#e3e5e7;--txt:#18191c;--txt2:#61666d;--txt3:#9499a0;--hover:#f1f2f3}
 
-/* 顶栏：粉色 bilibili 标 + 横排频道 + 搜索框 + 窗口按钮 */
+/* 顶栏：bilidown 标 + 横排频道 + 搜索框 + 窗口按钮 */
 .titlebar{height:56px;padding:0 6px 0 22px;gap:16px;background:#ffffff;border-bottom:1px solid #f1f2f3}
 .logo{width:auto;flex:0 0 auto;margin-right:14px;gap:0}
-.logo .mark{width:auto;height:auto;border:0;border-radius:0;background:transparent;color:#fb7299;font:italic 900 27px/1 "Arial Black","Microsoft YaHei",sans-serif;letter-spacing:-1.5px;padding-bottom:4px}
+.logo .mark{width:auto;height:auto;border:0;border-radius:0;background:transparent;color:#fb7299;font:italic 900 24px/1 "Arial Black","Microsoft YaHei",sans-serif;letter-spacing:-1px;padding-bottom:4px}
 .top-tabs{display:flex;height:100%;align-items:center;gap:34px;font-size:16px;color:#61666d}
 .top-tab{position:relative;height:100%;display:flex;align-items:center;cursor:pointer;font-weight:500;white-space:nowrap}
 .top-tab:hover{color:#18191c}
@@ -412,7 +412,8 @@ html[data-theme="light"]{--bg:#ffffff;--nav:#ffffff;--panel:#f6f7f8;--panel2:#f1
 .rail-item:hover{background:rgba(0,0,0,.04);color:#18191c}
 .rail-item.active{color:#fb7299;background:transparent;font-weight:600}
 .rail-item.active::before{display:none}
-.rail-login{width:40px;height:40px;flex:0 0 40px;border-radius:50%;background:#fff;border:1px solid #e3e5e7;color:#61666d;font-size:12px;margin:8px 0;cursor:pointer;font-weight:500}
+.rail-login{width:40px;height:40px;flex:0 0 40px;border-radius:50%;background:#fff;border:1px solid #e3e5e7;color:#61666d;font-size:14px;margin:8px 0;cursor:pointer;font-weight:500;padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center;line-height:1}
+.rail-login img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
 .rail-login:hover{border-color:#fb7299;color:#fb7299}
 .main{background:#fff}
 

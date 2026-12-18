@@ -1283,6 +1283,7 @@ async function renderMe() {
   if (lo) lo.onclick = async () => {
     if (!confirm('退出B站账号？本地素材、收藏和观看记录不受影响。')) return;
     await window.idy.dyLogout();
+    paintLoginBtn(null, false);
     toast('已退出B站账号，本地数据不受影响');
     if (routeAlive(epoch)) renderRoute();
   };

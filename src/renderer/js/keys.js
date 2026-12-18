@@ -161,13 +161,13 @@ window.addEventListener('hashchange', () => {
 });
 window.addEventListener('resize', () => { if (feed) feed.layout(); });
 window.idy.onDyLogin((p) => {
-  if ($('#loginBtn')) $('#loginBtn').textContent = p.loggedIn ? '已登录' : '登录';
+  paintLoginBtn(p && p.user, !!(p && p.loggedIn));
   if (location.hash === '#/me' || location.hash.startsWith('#/dy/') || location.hash === '#/settings') renderRoute();
 });
-// 启动就把顶栏登录按钮刷成真实状态
+// 启动就把左下角账号头像刷成真实登录态
 window.idy.dyMine().then((m) => {
-  const b = $('#loginBtn');
-  if (b && m && m.loggedIn) b.textContent = (m.user && m.user.nickname) ? m.user.nickname.slice(0, 6) : '已登录';
+  if (m && m.loggedIn) paintLoginBtn(m.user, true);
+  else paintLoginBtn(null, false);
 }).catch(() => { });
 
 // 扫描进度条：一直浮在底部，带百分比和取消，扫描不再是「无感黑盒」
