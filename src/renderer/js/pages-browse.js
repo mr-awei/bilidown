@@ -222,7 +222,7 @@ async function renderCollect() {
         toast(`可用 ${fmtGB(r.free)} / 共 ${fmtGB(r.total)} · ${r.dir}`);
       } });
       if (!a.hidden && !a.group) items.push({ label: '修改保存位置（迁移目录）', run: async () => {
-        const cur = a.absDir || a.dirRel || a.name;
+        const cur = a.dirRel || a.name;
         const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新UP主/视频索引，目录名不能含 \\ / : * ? " < > |' });
         if (v === null || String(v).trim() === cur) return;
         const r = await window.idy.projectsRenameDir(a.id, String(v).trim()).catch((err) => ({ ok: false, error: err.message }));
@@ -759,7 +759,7 @@ async function renderAuthors() {
     timer = setTimeout(async () => {
       authorFilter.q = v;
       const h = await window.idy.authors({ ...authorFilter, limit: 1 }).catch(() => ({ total: 0 }));
-      if (!$('#authorList')) return;
+      if (!$('#authorList') || authorFilter.q !== v) return;
       const n = $('#authorTotal');
       if (n) n.textContent = `${fmtCount(h.total || 0)} 位UP主`;
       mountList();
@@ -906,8 +906,9 @@ async function renderAuthors() {
     const d = document.createElement('div');
     d.className = 'collect-line ' + (cls || '');
     d.textContent = txt;
-    box.prepend(d);
-    while (box.children.length > 200) box.lastElementChild.remove();
+    box.appendChild(d);
+    while (box.children.length > 200) box.firstElementChild.remove();
+    box.scrollTop = box.scrollHeight;
   };
 
   $('#authorPickMode').onclick = () => setPickMode(!authorPickOn);
@@ -1056,6 +1057,7 @@ async function renderAuthor(id) {
     <button class="btn sm ghost" id="dySyncOne">${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
     <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="authorSubBtn">${a.subscribed ? '已关注' : '关注'}</button>
     ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘主页链接补置顶</button>'}</div>`;
+  const monLabel = (t) => `${t.year}-${String(t.month).padStart(2, '0')}`;
   page.innerHTML = `
     <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}<button class="btn sm ghost back-float" onclick="goBack()">← 返回</button></div>
     <div class="author-head">
@@ -1067,7 +1069,7 @@ async function renderAuthor(id) {
       ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">B站数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
     </div>
     <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>
-    <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${fmtYmd(t.ts)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
+    <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${monLabel(t)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
     <div id="authorBody"></div>`;
 
   if (!group) {
@@ -1144,7 +1146,7 @@ async function renderAuthor(id) {
   };
   const tlByScroll = () => {
     const d = tlVisibleDate();
-    const m = d.match(/^(\d{4})-(\d{2})/);
+    const m = d.match(/^\D*(\d{4})-(\d{2})/);
     if (!m) return;
     const i = tl.findIndex((t) => t.year === Number(m[1]) && t.month === Number(m[2]));
     if (i >= 0) markTl(i);
@@ -1154,7 +1156,7 @@ async function renderAuthor(id) {
   onLeave(() => { page.removeEventListener('scroll', tlByScroll); if (window._tlScroll === tlByScroll) window._tlScroll = null; });
   const markTop = () => {
     const d = tlVisibleDate();
-    const m = d.match(/^(\d{4})-(\d{2})/);
+    const m = d.match(/^\D*(\d{4})-(\d{2})/);
     if (!m) return;
     const i = tl.findIndex((t) => t.year === Number(m[1]) && t.month === Number(m[2]));
     if (i >= 0) markTl(i);
@@ -1163,7 +1165,7 @@ async function renderAuthor(id) {
     const t = tl[Number(el.dataset.tl)];
     if (!curFeed || !t) return;
     markTl(Number(el.dataset.tl));
-    toast(`跳到 ${fmtYmd(t.ts)} 起的视频`);
+    toast(`跳到 ${monLabel(t)} 起的视频`);
     await curFeed.jumpToDate(t.year, t.month);
     markTop();
   });
@@ -1338,6 +1340,14 @@ async function renderDyList(kind) {
     const load = async (reset) => {
       const r = await window.idy.dyFollowing(offset, 40).catch(() => null);
       if (!routeAlive(epoch) || !$('#dyListBody')) return;
+      if (!r) {
+        if (reset) {
+          $('#dyListCount').textContent = '加载失败';
+          $('#dyListBody').innerHTML = `<div class="empty"><div class="big">!</div>关注列表加载失败<div style="margin-top:12px"><button class="btn" id="dyListRetry">重试</button></div></div>`;
+          $('#dyListRetry').onclick = () => renderRoute();
+        } else toast('加载更多失败，请重试');
+        return;
+      }
       const items = (r && r.items) || [];
       offset += items.length;
       total = (r && r.total) || total || offset;
@@ -1372,7 +1382,7 @@ async function renderDyList(kind) {
 
 }
 
-/* ---------- UP主项目管理（对应旧工具“项目管理”独立窗口） ---------- */
+/* ---------- UP主项目管理 ---------- */
 async function renderProjects() {
   const epoch = ROUTE_EPOCH;
   const page = $('#page');
@@ -1381,15 +1391,13 @@ async function renderProjects() {
     <div class="panel pj-card">
       <div class="pj-add-hd">
         <span>粘贴UP主主页链接 / MID（每行一个，可用「链接|自定义名称」），再点击“新增项目”：</span>
-        <span class="pj-cats"><b>主链接添加项目：</b>
-          <label><input id="pjCatAuthor" type="checkbox" checked> UP主视频</label>
-        </span>
+        <span class="pj-cats"><b>新增类型：</b> UP主视频</span>
       </div>
       <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：UP主主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称"></textarea>
       <div class="pj-actions">
         <button class="btn sm" id="pjAddBtn">新增项目</button>
         <button class="btn sm ghost" id="pjBackBtn">返回采集列表</button>
-        <button class="btn sm ghost" id="pjImportDbBtn">导入其他数据库</button>
+        <button class="btn sm ghost" id="pjImportDbBtn">导入项目数据库/列表</button>
         <span class="muted" id="pjAddSum"></span>
       </div>
     </div>
@@ -1401,7 +1409,7 @@ async function renderProjects() {
       <button class="btn sm ghost" data-pjop="refresh">更新原始名称</button>
       <button class="btn sm ghost" data-pjop="purge">彻底删除项目</button>
       <button class="btn sm ghost" data-pjop="dup">查找名称/位置重复</button>
-      <button class="btn sm ghost" data-pjop="clear">清除标记</button>
+      <button class="btn sm ghost" data-pjop="clear">恢复已删除项目</button>
     </div>
     <div class="pj-bar">
       <span id="pjSummary">项目列表（共 0 个，选中 0 个）：</span>
@@ -1536,7 +1544,7 @@ async function renderProjects() {
   $('#pjRev').onchange = (e) => { pjRev = e.target.checked; paint(); };
   $('#pjReload').onclick = () => refreshProjects();
 
-  // —— 双击单元格操作（对应旧工具底部提示） ——
+  // —— 双击单元格操作 ——
   $('#pjBody').addEventListener('dblclick', async (e) => {
     const td = e.target.closest('td[data-cell]');
     if (!td) return;
@@ -1545,10 +1553,11 @@ async function renderProjects() {
     if (!a) return;
     const cell = td.dataset.cell;
     if (cell === 'seq') {
+      if (a.group) return toast('虚拟分组不能更新原始昵称');
       $('#pjState').textContent = `正在更新「${a.name}」原始昵称…`;
       const r = await window.idy.projectsRefreshOriginal([a.id]).catch((err) => ({ ok: false, error: err.message }));
       $('#pjState').textContent = '';
-      toast(r && r.ok ? (r.updated ? `已更新原始昵称：${a.name}` : `更新失败：${(r.errors && r.errors[0]) || '未知原因'}`) : '更新失败');
+      toast(r && r.ok ? (r.updated ? `已更新原始昵称：${a.name}` : `更新失败：${r.error || (r.errors && r.errors[0]) || '未知原因'}`) : '更新失败');
       await refreshProjects();
     } else if (cell === 'cat') {
       if (a.group) return toast(`${catOf(a)}（${a.name}）· 虚拟分组 · 本地 ${a.workCount || 0} 条`);
@@ -1566,7 +1575,7 @@ async function renderProjects() {
     } else if (cell === 'dir') {
       if (a.group) return toast('虚拟分组项目不能修改保存位置');
       if (a.hidden) return toast('已删除项目不能修改保存位置');
-      const cur = a.absDir || a.dirRel || a.name;
+      const cur = a.dirRel || a.name;
       const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新UP主/视频索引，目录名不能含 \\ / : * ? " < > |' });
       if (v === null || String(v).trim() === cur) return;
       const r = await window.idy.projectsRenameDir(a.id, String(v).trim()).catch((err) => ({ ok: false, error: err.message }));

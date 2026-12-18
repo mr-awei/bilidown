@@ -349,7 +349,7 @@ $('#player').addEventListener('contextmenu', (e) => {
       { label: '用浏览器打开B站原视频', run: () => window.idy.openExternal(dyUrl) },
     ] : []),
     { sep: true },
-    {
+    ...(w.remote ? [] : [{
       label: '重新抓取B站数据', run: async () => {
         toast('抓取中…');
         const res = await window.idy.dyRefreshWork(w.id).catch(() => null);
@@ -364,7 +364,7 @@ $('#player').addEventListener('contextmenu', (e) => {
           toast('刷新失败：' + ((res && res.reason) || '该视频无B站数据（私密或已删）'));
         }
       }
-    },
+    }]),
     ...(!w.remote ? [{ label: '切到小窗播放', run: () => $('#miniBtn').click() }] : []),
     ...(w.authorId ? [{ label: '去UP主主页', run: () => { closePlayer(); location.hash = '#/author/' + w.authorId; } }] : [])
   ]);

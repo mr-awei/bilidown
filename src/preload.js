@@ -223,7 +223,6 @@ contextBridge.exposeInMainWorld('idy', {
   projectsPurge: (ids, deleteFiles) => ipcRenderer.invoke('projects:purge', ids, deleteFiles),
   projectsFindDuplicates: () => ipcRenderer.invoke('projects:findDuplicates'),
   projectsImportDatabase: () => ipcRenderer.invoke('projects:importDatabase'),
-  projectsImportLegacy: (opt) => ipcRenderer.invoke('projects:importLegacy', opt),
   collectExportRecent: () => ipcRenderer.invoke('collect:exportRecent'),
   collectImportRecent: () => ipcRenderer.invoke('collect:importRecent'),
   onCollectAuthor: sub('collect:author'),

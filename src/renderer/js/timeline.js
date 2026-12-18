@@ -13,7 +13,8 @@ function fmtMs(ms) {
 }
 function seekTo(v, ms) {
   return new Promise((res) => {
-    const t = Math.max(0, Math.min((v.duration || 0) - 0.05, ms / 1000));
+    const dur = Number.isFinite(v.duration) ? Math.max(0, v.duration) : 0;
+    const t = Math.max(0, Math.min(Math.max(0, dur - 0.05), ms / 1000));
     if (Math.abs(v.currentTime - t) < 0.01) return res();
     let done = false;
     const fin = () => { if (done) return; done = true; v.removeEventListener('seeked', fin); res(); };
@@ -128,15 +129,16 @@ $('#tlStart').oninput = () => {
   if (!tl) return;
   // 与结束点一致：最短 200ms、最长 30s，不能只限制结束滑块
   const min = Math.max(0, tl.end - 30000);
-  tl.start = Math.max(min, Math.min(Number($('#tlStart').value), tl.end - 200));
+  const maxStart = Math.max(0, tl.end - 200);
+  tl.start = Math.max(min, Math.min(Number($('#tlStart').value) || 0, maxStart));
   $('#tlStart').value = String(tl.start);
   paintTimeline();
   queuePreview();
 };
 $('#tlEnd').oninput = () => {
   if (!tl) return;
-  tl.end = Math.max(Number($('#tlEnd').value), tl.start + 200);
-  tl.end = Math.min(tl.end, tl.start + 30000);
+  tl.end = Math.max(Number($('#tlEnd').value) || 0, tl.start + 200);
+  tl.end = Math.min(tl.end, tl.start + 30000, tl.dur);
   $('#tlEnd').value = String(tl.end);
   paintTimeline();
 };
@@ -284,8 +286,8 @@ function openPlayer(w, keepPos = false, refetched = false) {
   if ($('#seek')) $('#seek').value = '0';
   if ($('#curTime')) $('#curTime').textContent = '00:00';
   if ($('#durTime')) $('#durTime').textContent = '00:00';
-  setVolume(savedVolume());
   const startMuted = savedMuted();
+  setVolume(savedVolume(), true);
   $('#vid').muted = startMuted;
   $('#muteBtn').textContent = startMuted ? '🔇' : '🔊';
   if (!w.remote) window.idy.watch(w.id).then((st) => {

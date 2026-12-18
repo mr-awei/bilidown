@@ -1,6 +1,6 @@
 'use strict';
 
-// 播放器核心：打开 / 切换、队列、背景音乐
+// 播放器核心：打开 / 切换、队列、在线播放
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
 /* ---------- player ---------- */
 const VOL_KEY = 'idy-volume';
@@ -15,13 +15,13 @@ function savedVolume() {
 function savedMuted() {
   try { return localStorage.getItem(MUTE_KEY) === '1'; } catch { return false; }
 }
-function setVolume(v) {
+function setVolume(v, keepMute = false) {
   const n = Math.min(1, Math.max(0, Number(v) || 0));
   localStorage.setItem(VOL_KEY, String(n));
   const vid = $('#vid');
   if (vid) {
     vid.volume = n;
-    if (n > 0 && vid.muted) {
+    if (n > 0 && vid.muted && !keepMute) {
       vid.muted = false;
       try { localStorage.removeItem(MUTE_KEY); } catch { }
     }
@@ -29,7 +29,7 @@ function setVolume(v) {
   const slider = $('#vol');
   if (slider) slider.value = n;
   const mb = $('#muteBtn');
-  if (mb) mb.textContent = n === 0 ? '🔇' : '🔊';
+  if (mb) mb.textContent = (vid && vid.muted) || n === 0 ? '🔇' : '🔊';
 }
 
 function openWork(id) {

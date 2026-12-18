@@ -80,7 +80,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // ---------- 任务中心 ----------
-// 所有长任务（扫描/同步/置顶/音乐/预热/查重/备份）统一登记，前端只认这一份状态
+// 所有长任务（扫描/同步/置顶/下载/预热/查重/备份）统一登记，前端只认这一份状态
 const tasks = new Map();
 let taskSeq = 0;
 
@@ -438,7 +438,7 @@ function mimeOf(file) {
   })[ext] || 'application/octet-stream';
 }
 
-// 允许读取的本地目录：素材根（只读）与数据目录（缩略图/音乐/转码产物）
+// 允许读取的本地目录：素材根（只读）与数据目录（缩略图/音频/转码产物）
 function allowedPath(p) {
   if (!p) return false;
   return isInside(lib.sourceRoot, p) || isInside(DATA_DIR, p) || (lib.dataDir && isInside(lib.dataDir, p));
@@ -593,7 +593,7 @@ app.on('web-contents-created', (_e, wc) => {
   wc.on('will-navigate', (e, url) => { if (deny(url, 'will-navigate')) e.preventDefault(); });
   wc.on('will-redirect', (e, url) => { if (deny(url, 'will-redirect')) e.preventDefault(); });
   wc.on('will-frame-navigate', (e) => { if (deny(e.url, 'will-frame-navigate')) e.preventDefault(); });
-  // B站页面会主动跳自家 App 的自定义协议（bytedance:// / snssdk:// …），
+  // B站页面会主动跳自家 App 的自定义协议（bilibili:// …），
   // 只要有一条漏网，Windows 就会弹「获取打开此链接的应用」。这里兜底全拦。
   wc.setWindowOpenHandler(({ url }) => (deny(url, 'window-open') ? { action: 'deny' } : { action: 'allow' }));
 });
@@ -656,7 +656,7 @@ app.whenReady().then(async () => {
 
   // 把页面可能触发的自定义协议直接接管成空响应，避免漏网跳转交给 Windows 弹应用选择框
   for (const s of [session.defaultSession, session.fromPartition('persist:bili')]) {
-    for (const sch of ['bilibili', 'snssdk', 'bytedance']) {
+    for (const sch of ['bilibili']) {
       try { s.protocol.handle(sch, () => new Response('', { status: 204 })); } catch (e) { }
     }
   }
@@ -1458,6 +1458,7 @@ app.whenReady().then(async () => {
     downloading = true;
     downloadStop = false;
     const task = taskStart('dyDownload', `下载 ${list.length} 条B 站稿件`, { total: list.length });
+    const cs = collectSettings();
     let ok = 0, fail = 0;
     const failures = [];
     try {
@@ -1471,7 +1472,11 @@ app.whenReady().then(async () => {
             const pct = Math.round(Number(p && p.percent) || 0);
             if (pct === lastPct) return; lastPct = pct;
             taskUpdate(task, { percent: ((i + pct / 100) / list.length) * 100, note: `${it.nickname || it.authorName || it.title || ''} · ${i + 1}/${list.length} · ${pct}%` });
-          }, { group: typeof group === 'string' ? group : '' });
+          }, downloadOptionsFromSettings(cs, {
+            group: typeof group === 'string' ? group : '',
+            expectedSecUid: String(it.secUid || ''),
+            watermark: !!cs.watermark && !isWatermarkOff(String(it.secUid || '')),
+          }));
           ok++;
         } catch (err) {
           fail++;
@@ -1517,6 +1522,7 @@ app.whenReady().then(async () => {
       return { ok: true, authors: 0, requested: requestedIds.length, found: 0, downloaded: 0, failed: 0, noEligible: true };
     }
     const auto = config.get('autoDownload', false);
+    const catchSettings = collectSettings();
     catchUpStop = false;
     const task = taskStart('dyCatchUp', requestedIds.length ? '关注页检查更新' : '关注UP主追更', { total: authors.length });
     let found = 0, downloaded = 0, failed = 0;
@@ -1554,7 +1560,24 @@ app.whenReady().then(async () => {
             for (const w of fresh.slice(0, 5)) {
               if (catchUpStop) break;
               const full = { ...w, nickname: a.name, authorName: a.name };
-              try { await lib.downloadAweme(full, () => { }, { expectedSecUid: a.sec_uid, requireAuthorMatch: true, watermark: !!collectSettings().watermark && !isWatermarkOff(a.sec_uid) }); downloaded++; }
+              try {
+                const baseDir = (a.dir_rel && !/[\\/]/.test(a.dir_rel)) ? a.dir_rel : (existingAuthorDir(a.sec_uid, a.name) || Library.safeName(a.name || 'B站下载') || 'B站下载');
+                const parts = [baseDir];
+                let year = 0, quarter = 0;
+                const wt = Number(w.createTime) || 0;
+                if (wt && catchSettings.byYear) {
+                  const d = new Date(wt);
+                  year = d.getFullYear();
+                  parts.push(year + '年');
+                  if (catchSettings.byQuarter) { quarter = Math.floor(d.getMonth() / 3) + 1; parts.push('第' + quarter + '季度'); }
+                }
+                await lib.downloadAweme(full, () => { }, downloadOptionsFromSettings(catchSettings, {
+                  expectedSecUid: a.sec_uid, requireAuthorMatch: true,
+                  dirRel: parts.join('/'), year, quarter,
+                  watermark: !!catchSettings.watermark && !isWatermarkOff(a.sec_uid),
+                }));
+                downloaded++;
+              }
               catch (err) { failed++; if (errors.length < 8) errors.push(`${a.name}：${err.message || '下载失败'}`); }
             }
           }
@@ -1744,6 +1767,19 @@ app.whenReady().then(async () => {
     for (const k of ['skipExisting', 'forceAll', 'byYear', 'byQuarter', 'setFileTime', 'cover', 'skipTop', 'subtitles', 'danmaku', 'chapters', 'nfo']) o[k] = !!o[k];
     if (o.byQuarter && !o.byYear) o.byQuarter = false;
     return o;
+  }
+  // 统一下载参数：采集/追更/直接下载共用一份设置，避免某条路径偷偷用默认画质或漏掉水印/字幕
+  function downloadOptionsFromSettings(st, extra = {}) {
+    return {
+      tpl: st.tpl, descLen: st.descLen, setFileTime: st.setFileTime, cover: st.cover,
+      watermark: !!st.watermark,
+      quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
+      subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
+      danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
+      danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
+      chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
+      ...extra,
+    };
   }
   function applyNetSettings(st) {
     try { dy.setNetOptions({ speedLimitKB: st.speedLimitKB, proxy: st.proxy, playApi: st.apiMode, playExtra: st.playExtra, ua: st.userAgent }); } catch { }
@@ -2161,7 +2197,7 @@ app.whenReady().then(async () => {
     return { ok: true, text, count: text.split(/\r?\n/).filter((x) => x.trim()).length };
   });
 
-  // ---------- 项目管理页：旧工具「项目管理」对应功能 ----------
+  // ---------- 项目管理页：UP主项目管理功能 ----------
   const projectStateMigrated = (oldId, newId) => {
     if (!oldId || !newId || oldId === newId) return;
     if (authorStateMap[oldId]) {
@@ -2170,7 +2206,7 @@ app.whenReady().then(async () => {
       saveAuthorState();
     }
   };
-  // 喜欢视频 / 收藏视频：对应旧工具的虚拟分组项目（我的点赞 / 我的收藏）
+  // 喜欢视频 / 收藏视频：本地分组项目（我的点赞 / 我的收藏）
   function ensureGroupProject(kind) {
     const name = kind === 'fav' ? '我的收藏' : '我的点赞';
     const label = kind === 'fav' ? '收藏视频' : '喜欢视频';
@@ -2320,7 +2356,7 @@ app.whenReady().then(async () => {
         const { DatabaseSync } = require('node:sqlite');
         db = new DatabaseSync(file, { readOnly: true });
         const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((x) => x.name);
-        if (!tables.includes('author')) return { ok: false, error: '该数据库没有 author 表：旧版工具的 dy.db 为加密格式，无法直接导入；请先在旧工具导出项目列表（Excel/TXT）后导入' };
+        if (!tables.includes('author')) return { ok: false, error: '该数据库没有 author 表，不是 bilidown 的 library.db；请导出项目列表（JSON/CSV/TXT）后再导入' };
         const cols = db.prepare('PRAGMA table_info(author)').all().map((c) => c.name);
         const has = (c) => cols.includes(c);
         const rows = db.prepare(`SELECT * FROM author`).all();
@@ -2336,25 +2372,6 @@ app.whenReady().then(async () => {
     }
     let raw = '';
     try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
-    const parsed = parseAuthorEntries(raw);
-    if (parsed.error) return { ok: false, error: parsed.error };
-    return importAuthorEntries(parsed.entries);
-  });
-  rpc('projects:importLegacy', async (_e, opt = {}) => {
-    const { dialog } = require('electron');
-    if (collectState.running) return { ok: false, error: '采集中，稍后再导入' };
-    if (opt.kind === 'live') {
-      const r = await dialog.showOpenDialog(win, { title: '选择旧版「直播录制」目录', properties: ['openDirectory'] });
-      if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
-      let dirs = [];
-      try { dirs = fs.readdirSync(r.filePaths[0], { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { }
-      if (!dirs.length) return { ok: false, error: '所选目录里没有录制主播文件夹' };
-      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 bilidown 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到UP主目录后用扫描索引）` };
-    }
-    const r = await dialog.showOpenDialog(win, { title: '导入旧版本采集项目（JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '采集项目列表', extensions: ['json', 'csv', 'txt'] }] });
-    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
-    let raw = '';
-    try { raw = fs.readFileSync(r.filePaths[0], 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
     const parsed = parseAuthorEntries(raw);
     if (parsed.error) return { ok: false, error: parsed.error };
     return importAuthorEntries(parsed.entries);
@@ -2427,7 +2444,7 @@ app.whenReady().then(async () => {
     const list = collectAuthorsList().filter((a) => a.secUid && a.dirRel && !a.blocked && !a.hidden);
     const wanted = allow ? list.filter((a) => allow.has(a.id)) : list;
     const picked = onlyPending ? wanted.filter((a) => a.status !== 'done') : wanted;
-    if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的UP主（可点「全部重采」）' : '采集列表里没有带 MID 的UP主' };
+    if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的UP主（可点「全量补漏」）' : '采集列表里没有带 MID 的UP主' };
     for (const a of picked) authorStateSet(a.id, { status: 'wait', fresh: 0, skipped: 0, failed: 0, reason: '', page: 0 });
     const targets = picked.map((a) => ({ type: 'author', id: a.id, secUid: a.secUid, name: a.name, dirHint: a.dirRel, raw: a.name }));
     // 日常默认增量追到连续已采集页；手动「全量补漏」或设置里的强制全量才深翻全部历史。
@@ -2524,7 +2541,7 @@ app.whenReady().then(async () => {
       return (res && res.url) || '';
     } catch { return ''; }
   }
-  // UP主在库里已有目录（比如旧工具建的「49」）就沿用它，采集不会另起一个同名目录
+  // UP主在库里已有目录（比如历史遗留的「49」）就沿用它，采集不会另起一个同名目录
   function existingAuthorDir(secUid, nickname) {
     try {
       const row = (secUid && lib.db.prepare("SELECT dir_rel FROM author WHERE sec_uid=? AND COALESCE(dir_rel,'')<>'' LIMIT 1").get(secUid))
@@ -2676,7 +2693,7 @@ app.whenReady().then(async () => {
       diskIdCache.set(authorDirName, set);
       return set;
     };
-    // —— 采集设置过滤（对标旧工具的「采集条件」：日期区间 / 时长）——
+    // —— 采集设置过滤（采集条件：日期区间 / 时长）——
     const startMs = st.startDate ? new Date(st.startDate + 'T00:00:00').getTime() : 0;
     const endMs = st.endDate ? new Date(st.endDate + 'T23:59:59').getTime() : 0;
     const exWords = String(st.excludeWords || '').split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
@@ -2748,17 +2765,12 @@ app.whenReady().then(async () => {
       for (let attempt = 0; attempt < st.retries; attempt++) {
         await pauseGate();
         try {
-          return await lib.downloadAweme(item, onProgress, {
-            group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen,
-            setFileTime: st.setFileTime, cover: st.cover, year: dir.year, quarter: dir.quarter,
+          return await lib.downloadAweme(item, onProgress, downloadOptionsFromSettings(st, {
+            group, dirRel: dir.dirRel, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
             watermark: !!st.watermark && !isWatermarkOff(item.secUid || expectedSecUid),
-            quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
-            subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
-            danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
-            danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
-            chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra, streamPick: pick,
-          });
+            streamPick: pick,
+          }));
         } catch (e) {
           lastErr = e;
           if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;

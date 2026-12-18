@@ -931,7 +931,7 @@ class Library {
     const like = '%' + String(kw || '').trim() + '%';
     const where = ["COALESCE(hidden,0)=0", "dir_rel <> '我的点赞'", "dir_rel NOT LIKE '我的点赞/%'", "dir_rel <> '我的收藏'", "dir_rel NOT LIKE '我的收藏/%'"];
     const args = [];
-    if (String(kw || '').trim()) { where.push('(name LIKE ? OR dy_nickname LIKE ? OR douyin_id LIKE ?)'); args.push(like, like, like); }
+    if (String(kw || '').trim()) { where.push('(name LIKE ? OR dy_nickname LIKE ? OR douyin_id LIKE ? OR sec_uid LIKE ? OR uid LIKE ?)'); args.push(like, like, like, like, like); }
     if (subscribedOnly) where.push('subscribed=1');
     if (hasNew) where.push('dy_new_count>0');
     const order = sort === 'works' ? "(SELECT COUNT(*) FROM work w WHERE w.author_id=author.id AND w.status='ok') DESC, last_at DESC"
@@ -952,7 +952,7 @@ class Library {
     const like = '%' + String(kw || '').trim() + '%';
     const where = ["COALESCE(hidden,0)=0", "dir_rel <> '我的点赞'", "dir_rel NOT LIKE '我的点赞/%'", "dir_rel <> '我的收藏'", "dir_rel NOT LIKE '我的收藏/%'"];
     const args = [];
-    if (String(kw || '').trim()) { where.push('(name LIKE ? OR dy_nickname LIKE ? OR douyin_id LIKE ?)'); args.push(like, like, like); }
+    if (String(kw || '').trim()) { where.push('(name LIKE ? OR dy_nickname LIKE ? OR douyin_id LIKE ? OR sec_uid LIKE ? OR uid LIKE ?)'); args.push(like, like, like, like, like); }
     if (subscribedOnly) where.push('subscribed=1');
     if (hasNew) where.push('dy_new_count>0');
     const order = sort === 'works' ? "(SELECT COUNT(*) FROM work w WHERE w.author_id=author.id AND w.status='ok') DESC, last_at DESC"
@@ -1038,8 +1038,8 @@ class Library {
       const total = this.db.prepare(`SELECT COUNT(*) n FROM work w WHERE ${where}`).get(...args).n;
       const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
         .all(...args, Math.max(1, limit), Math.max(0, offset));
-      const authors = authorId ? [] : this.db.prepare('SELECT * FROM author WHERE (name LIKE ? OR dy_nickname LIKE ?) AND COALESCE(hidden,0)=0 LIMIT 12')
-        .all(like, like).map((a) => ({ id: a.id, name: a.name, dyName: a.dy_nickname || '', avatar: a.avatar_path, workCount: this.authorWorkCount(a.id) }));
+      const authors = authorId ? [] : this.db.prepare('SELECT * FROM author WHERE (name LIKE ? OR dy_nickname LIKE ? OR sec_uid LIKE ? OR uid LIKE ?) AND COALESCE(hidden,0)=0 LIMIT 12')
+        .all(like, like, like, like).map((a) => ({ id: a.id, name: a.name, dyName: a.dy_nickname || '', avatar: a.avatar_path, workCount: this.authorWorkCount(a.id) }));
       const collections = authorId ? [] : this.db.prepare(`SELECT c.id,c.name,c.kind,(SELECT COUNT(*) FROM collection_item i WHERE i.collection_id=c.id) n
         FROM collection c WHERE c.name LIKE ? LIMIT 12`).all(like)
         .map((c) => ({ id: c.id, name: c.name, kind: c.kind, count: c.n }));
@@ -1392,7 +1392,22 @@ class Library {
         if (qWant === 125) return id === 125 ? 2000 : id === 126 ? 1000 : id;
         return id;
       };
-      const vList = (dash.videos || []).slice().sort((a, b) => {
+      // 按用户所选清晰度限档：普通档位只保留不高于目标 qn 的流，选 720P 不会偷偷下 4K；
+      // 杜比/HDR 若存在对应流则优先该流，不存在再回退到全部可用流里取最高。
+      const qNum = (x) => Number(x.id) || 0;
+      const vAll = (dash.videos || []).slice();
+      let vPool = vAll;
+      if (qWant === 126 || qWant === 125) {
+        const exact = vAll.filter((x) => qNum(x) === qWant);
+        if (exact.length) vPool = exact;
+      } else if (qWant !== 127) {
+        const capped = vAll.filter((x) => {
+          const id = qNum(x);
+          return id > 0 && id !== 125 && id !== 126 && id <= qWant;
+        });
+        if (capped.length) vPool = capped;
+      }
+      const vList = vPool.sort((a, b) => {
         const ha = Number(a.height) || 0, hb = Number(b.height) || 0;
         if (hb !== ha) return hb - ha;
         const qa = qScore(a), qb = qScore(b);

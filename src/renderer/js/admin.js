@@ -36,11 +36,13 @@ async function renderCol(id) {
   const c = list.find((x) => x.id === id);
   if (!c) { toast('合集不存在'); return location.hash = '#/collections'; }
   if (feed) { feed.destroy(); feed = null; }
+  const isTag = c.kind === 'tag';
+  const ctype = isTag ? '标签' : '合集';
   const total = Number(c.count || 0);
   $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
-    (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空合集</div>`);
+    (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空${ctype}</div>`);
   $('#colRename').onclick = async () => { const name = await askText('重命名', { value: c.name }); if (name) { await window.idy.colSave(name, id); renderRoute(); } };
-  $('#colDel').onclick = async () => { if (!confirm(`删除合集「${c.name}」？（视频文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
+  $('#colDel').onclick = async () => { if (!confirm(`删除${ctype}「${c.name}」？（视频文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
   const ex = $('#colExport');
   if (ex) ex.onclick = async () => {
     const r = await window.idy.exportDesc({ type: 'collection', id }).catch(() => null);
@@ -447,6 +449,7 @@ async function renderHealth() {
     if (!confirm('全量重建索引会重新扫描素材目录，耗时较长，期间可继续使用。继续？')) return;
     toast('已开始重建索引，进度见底部扫描条');
     const r = await window.idy.scan('full').catch((e) => ({ error: e.message }));
+    if (!routeAlive(epoch)) return;
     if (r && r.started === false) toast(r.reason || '扫描已在进行中');
     else if (r && r.error) toast('重建失败：' + r.error);
     renderHealth();
@@ -456,6 +459,7 @@ async function renderHealth() {
     hcReconcile.disabled = true;
     hcReconcile.textContent = '校对中…';
     const r = await window.idy.reconcileFiles().catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch)) return;
     if (r && r.ok === false) toast(r.error || '文件校对未执行');
     else if (r && r.skipped) toast(r.reason || '扫描进行中，请稍后');
     else toast(`已隐藏 ${r.missing || 0} 条失效记录，恢复 ${r.restored || 0} 条`);
@@ -464,11 +468,12 @@ async function renderHealth() {
   $('#hcRepair').onclick = () => { location.hash = '#/repair'; };
   $('#hcTrash').onclick = () => { location.hash = '#/trash'; };
   $('#hcCache').onclick = () => { settingsSec = 'store'; location.hash = '#/settings'; };
-  $('#hcWipe').onclick = async () => { if (!confirm('清空全部观看记录？')) return; await window.idy.historyClear(); toast('已清空'); renderHealth(); };
+  $('#hcWipe').onclick = async () => { if (!confirm('清空全部观看记录？')) return; await window.idy.historyClear(); if (!routeAlive(epoch)) return; toast('已清空'); renderHealth(); };
   $$('[data-hcfix]').forEach((b) => b.onclick = async () => {
     const fix = b.dataset.hcfix;
     if (fix === 'thumbs') {
       const r = await window.idy.coverRebuild().catch((e) => ({ ok: false, error: e.message }));
+      if (!routeAlive(epoch)) return;
       toast(r && r.ok ? '已开始重新获取封面，进度见任务中心' : '启动失败：' + ((r && r.error) || ''));
       return;
     }
@@ -476,6 +481,7 @@ async function renderHealth() {
       if (!confirm('重新全量扫描索引？')) return;
       toast('已开始重建索引');
       const r = await window.idy.scan('full').catch((e) => ({ error: e.message }));
+      if (!routeAlive(epoch)) return;
       if (r && r.started === false) toast(r.reason || '扫描已在进行中');
       else if (r && r.error) toast('重建失败：' + r.error);
       renderHealth();
@@ -484,12 +490,14 @@ async function renderHealth() {
     if (fix === 'prune' && !confirm('清理旧的扫描记录？只删除过期的扫描历史，不影响视频和UP主。')) return;
         b.disabled = true;
     const r = await window.idy.healthFix(fix).catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch)) return;
     toast(r && r.ok ? '已修复' : '修复失败：' + ((r && r.error) || ''));
     renderHealth();
   });
   $$('[data-cache-clear]').forEach((b) => b.onclick = async () => {
     if (!confirm('清理该缓存？（可重新生成，不影响素材文件）')) return;
     const r = await window.idy.cacheClear(b.dataset.cacheClear).catch(() => null);
+    if (!routeAlive(epoch)) return;
     if (!r) return toast('清理失败');
     toast('已清理');
     renderHealth();

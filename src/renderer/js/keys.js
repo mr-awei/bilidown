@@ -18,8 +18,8 @@ const KEY_DEFS = [
   { id: 'nextWork', label: '下一条', def: 'PageDown' },
   { id: 'prevWork', label: '上一条', def: 'PageUp' },
   { id: 'focusSearch', label: '聚焦搜索框', def: '/' },
-  { id: 'jumpNext', label: '下一条（j）', def: 'j' },
-  { id: 'jumpPrev', label: '上一条（k）', def: 'k' },
+  { id: 'jumpNext', label: '下一条（备用键）', def: 'j' },
+  { id: 'jumpPrev', label: '上一条（备用键）', def: 'k' },
   { id: 'close', label: '关闭播放器 / 弹层', def: 'Escape' },
 ];
 function keyStore() { try { return JSON.parse(localStorage.getItem('idy-keys') || '{}') || {}; } catch { return {}; } }
