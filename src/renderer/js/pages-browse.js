@@ -29,7 +29,6 @@ async function renderCollect() {
         <select class="ipt" id="colAudio" title="本次下载音质，改动立即保存">
           <option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option>
         </select>
-        <label title="下载时自动检测并用 delogo 擦除 B 站服务端烧录在左上/右上角的官方水印（UP主开启「原创水印」才有）；没有检测到水印就不重编码，检测到才会重编码视频（CPU 占用较高、耗时略长）"><input type="checkbox" id="colDewatermark"> 自动去水印</label>
         <span style="flex:1"></span>
         <button class="btn sm ghost" id="dlImportBtn">导入下载列表</button>
         <button class="btn sm ghost" id="dlExportBtn">导出下载列表</button>
@@ -223,7 +222,7 @@ async function renderCollect() {
     }
     const cs = $('#colState');
     if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : '采集中…')) : '空闲';
-    for (const id of ['colQuality', 'colAudio', 'colDewatermark']) {
+    for (const id of ['colQuality', 'colAudio']) {
       const el = $('#' + id);
       if (el) el.disabled = caRunning;
     }
@@ -423,7 +422,7 @@ async function renderCollect() {
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
-        const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'dewatermark' ? '去水印 ' : r.phase === 'video' ? '视频 ' : '';
+        const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'video' ? '视频 ' : '';
         const sp = Number(r.speed) || 0, eta = Number(r.eta) || 0;
         const spTxt = sp > 0 ? ` · ${(sp / 1048576).toFixed(1)}MB/s` : '';
         const etaTxt = eta > 0 ? ` · 剩${eta >= 60 ? Math.ceil(eta / 60) + '分' : Math.ceil(eta) + '秒'}` : '';
@@ -762,36 +761,34 @@ async function renderCollect() {
     }
   };
 
-  let quickSaved = { quality: '127', audioPrefer: 'aac', dewatermark: true };
+  let quickSaved = { quality: '127', audioPrefer: 'aac' };
   let quickTouchSeq = 0;
   const applyQuick = (v) => {
     if ($('#colQuality')) $('#colQuality').value = String(v.quality || 127);
     if ($('#colAudio')) $('#colAudio').value = v.audioPrefer || 'aac';
-    if ($('#colDewatermark')) $('#colDewatermark').checked = v.dewatermark !== false;
   };
   window.idy.collectSettings().then((cs) => {
     if (!cs || quickTouchSeq) return;   // 用户已经改过设置，别再用旧读取结果覆盖
-    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', dewatermark: cs.dewatermark !== false };
+    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac' };
     applyQuick(quickSaved);
   }).catch(() => {});
   const saveQuickMedia = async () => {
-    const q = $('#colQuality'), a = $('#colAudio'), wm = $('#colDewatermark');
-    if (!q || !a || !wm) return;
+    const q = $('#colQuality'), a = $('#colAudio');
+    if (!q || !a) return;
     const seq = ++quickTouchSeq;
-    const next = { quality: q.value, audioPrefer: a.value, dewatermark: !!wm.checked };
-    const cs = await window.idy.collectSettings({ quality: Number(next.quality) || 127, audioPrefer: next.audioPrefer, dewatermark: next.dewatermark }).catch(() => null);
+    const next = { quality: q.value, audioPrefer: a.value };
+    const cs = await window.idy.collectSettings({ quality: Number(next.quality) || 127, audioPrefer: next.audioPrefer }).catch(() => null);
     if (seq !== quickTouchSeq || !$('#colQuality')) return;
     if (!cs) {
       applyQuick(quickSaved);   // 保存失败回滚控件，避免界面显示的其实没保存
       return toast('保存失败，已恢复上次设置');
     }
-    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac', dewatermark: cs.dewatermark !== false };
+    quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac' };
     applyQuick(quickSaved);
-    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}${quickSaved.dewatermark ? ' · 自动去水印' : ' · 不去水印'}`);
+    toast(`下载设置：${$('#colQuality').selectedOptions[0].textContent} · ${$('#colAudio').selectedOptions[0].textContent}`);
   };
   $('#colQuality').onchange = saveQuickMedia;
   $('#colAudio').onchange = saveQuickMedia;
-  $('#colDewatermark').onchange = saveQuickMedia;
 
   refreshAuthors();
   refreshRecent();

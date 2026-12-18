@@ -175,7 +175,6 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">字幕下载<small>拉取 CC / AI 字幕并转换格式</small></span><span class="v"><label><input id="csSubtitles" type="checkbox" ${ck('subtitles')}> 下载字幕</label><select class="ipt" id="csSubFormat"><option value="srt">SRT</option><option value="ass">ASS</option><option value="lrc">LRC</option><option value="txt">TXT</option><option value="json">JSON</option></select></span></div>
           <div class="panel-row"><span class="k">弹幕下载<small>保存 B 站弹幕并支持转 ASS / JSON</small></span><span class="v"><label><input id="csDanmaku" type="checkbox" ${ck('danmaku')}> 下载弹幕</label><select class="ipt" id="csDmFormat"><option value="xml">XML</option><option value="ass">ASS</option><option value="json">JSON</option></select></span></div>
           <div class="panel-row"><span class="k">弹幕样式<small>ASS 弹幕的字体 / 字号 / 透明度 / 颜色 / 显示区域（垂直占比）</small></span><span class="v"><input id="csDmFont" value="${esc(cs.dmFont || 'Microsoft YaHei')}" placeholder="Microsoft YaHei" style="width:130px"><input id="csDmFontSize" type="number" min="14" max="96" value="${Number(cs.dmFontSize) || 36}" style="width:60px"><span class="muted">号</span><input id="csDmOpacity" type="number" min="0" max="100" value="${cs.dmOpacity === undefined ? 85 : Number(cs.dmOpacity)}" style="width:60px"><span class="muted">%</span><input id="csDmArea" type="number" min="20" max="100" value="${Number(cs.dmArea) || 100}" style="width:60px"><span class="muted">%区域</span><input id="csDmColor" type="color" value="${esc(cs.dmColor || '#ffffff')}"></span></div>
-          <div class="panel-row"><span class="k">自动去水印<small>B 站官方水印（UP名 + bilibili）是 B 站服务端直接烧进视频流的，任何取流接口拿到的都是带水印的同一份文件；勾选后程序在合并时自动检测左上/右上角水印并用 ffmpeg 抹掉（需重新编码视频，耗时/CPU 占用略高；未检测到水印则无损直接合并。不建议关闭，关闭后角落会保留 B 站水印）</small></span><span class="v"><label><input id="csDewatermark" type="checkbox" ${ck('dewatermark')}> 自动去水印</label></span></div>
           <div class="panel-row"><span class="k">章节与元数据<small>章节写入 MP4；NFO 供 Kodi / Jellyfin / Emby 刮削</small></span><span class="v"><label><input id="csChapters" type="checkbox" ${ck('chapters')}> 章节信息</label><label><input id="csNfo" type="checkbox" ${ck('nfo')}> NFO 元数据</label></span></div>
         </div>
         <div class="set-group-t">网络与限速</div>
@@ -295,7 +294,6 @@ async function renderSettings() {
     dmColor: $('#csDmColor').value || '#ffffff',
     dmFont: ($('#csDmFont').value || 'Microsoft YaHei').trim().slice(0, 40),
     dmArea: Math.max(20, Math.min(100, Number($('#csDmArea').value) || 100)),
-    dewatermark: $('#csDewatermark').checked,
     chapters: $('#csChapters').checked,
     nfo: $('#csNfo').checked,
     speedLimitKB: Math.max(0, Number($('#csSpeedLimit').value) || 0),

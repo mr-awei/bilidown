@@ -1711,7 +1711,6 @@ app.whenReady().then(async () => {
     mediaMode: 'all',   // all=音视频 / video=仅视频 / audio=仅音频 / cover=仅封面
     audioPrefer: 'aac', // 音频优先级：aac 兼容 / hires 无损 / dolby 全景声
     coverMode: 'none',  // none / cache=缓存 / save=保存原图 / embed=保存并嵌入视频
-    dewatermark: true, // 下载时自动擦除 B站服务端烧录在角落的官方水印（检测到才重编码）
     subtitles: false, subtitleFormat: 'srt',
     danmaku: false, danmakuFormat: 'xml',
     userAgent: '',       // 自定义 User-Agent，留空用内置 Chrome UA
@@ -1748,7 +1747,6 @@ app.whenReady().then(async () => {
     o.mediaMode = ['all', 'video', 'audio', 'cover'].includes(String(o.mediaMode)) ? String(o.mediaMode) : 'all';
     o.audioPrefer = ['aac', 'hires', 'dolby'].includes(String(o.audioPrefer)) ? String(o.audioPrefer) : 'aac';
     o.coverMode = ['none', 'cache', 'save', 'embed'].includes(String(o.coverMode)) ? String(o.coverMode) : (o.cover ? 'cache' : 'none');
-    o.dewatermark = !!o.dewatermark;
     o.subtitleFormat = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(o.subtitleFormat)) ? String(o.subtitleFormat) : 'srt';
     o.danmakuFormat = ['xml', 'ass', 'json'].includes(String(o.danmakuFormat)) ? String(o.danmakuFormat) : 'xml';
     o.dmFontSize = Math.max(14, Math.min(96, Math.round(Number(o.dmFontSize) || 36)));
@@ -1771,7 +1769,6 @@ app.whenReady().then(async () => {
   function downloadOptionsFromSettings(st, extra = {}) {
     return {
       tpl: st.tpl, descLen: st.descLen, setFileTime: st.setFileTime, cover: st.cover,
-      dewatermark: !!st.dewatermark,
       quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
       subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
       danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
@@ -1892,7 +1889,6 @@ app.whenReady().then(async () => {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
           requireAuthorMatch: !!expectedSecUid,
-          dewatermark: !!st.dewatermark,
           quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
           subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
           danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
