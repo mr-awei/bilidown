@@ -1837,6 +1837,21 @@ app.whenReady().then(async () => {
     recentDirty = true;
     try { broadcast('collect:item', { ...e }); } catch { }
   }
+  // 进度回调里带的清晰度/音质（拿到播放流就已确定）：有变化才回写下载列表，不必等下载完
+  function recentMetaPatch(entry, p) {
+    const patch = {};
+    if (p.qualityLabel && p.qualityLabel !== entry.qualityLabel) {
+      patch.qualityLabel = p.qualityLabel;
+      if (p.qualityId) patch.qualityId = p.qualityId;
+      if (p.width) patch.width = p.width;
+      if (p.height) patch.height = p.height;
+    }
+    if (p.audioLabel && p.audioLabel !== entry.audioLabel) {
+      patch.audioLabel = p.audioLabel;
+      patch.audioCodec = p.audioCodec || entry.audioCodec || '';
+    }
+    return Object.keys(patch).length ? patch : null;
+  }
   function recentSave() {
     if (!recentDirty) return;
     recentDirty = false;
@@ -1894,11 +1909,12 @@ app.whenReady().then(async () => {
           if (!p) return;
           const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
           if (pct < rPct) rPct = -1;
-          if (pct === rPct && p.phase === entry.phase) return;
+          const rMeta = recentMetaPatch(entry, p);
+          if (pct === rPct && p.phase === entry.phase && !rMeta) return;
           const now = Date.now();
-          if (now - rAt < 120 && pct < 100) return;
+          if (!rMeta && now - rAt < 120 && pct < 100) return;
           rAt = now; rPct = pct;
-          recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+          recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(rMeta || {}) });
         }, {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
@@ -3005,11 +3021,12 @@ app.whenReady().then(async () => {
                 if (!p) return;
                 const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
                 if (pct < lastPct) lastPct = -1;
-                if (pct === lastPct && p.phase === entry.phase) return;
+                const meta = recentMetaPatch(entry, p);
+                if (pct === lastPct && p.phase === entry.phase && !meta) return;
                 const now = Date.now();
-                if (now - lastAt < 120 && pct < 100) return;
+                if (!meta && now - lastAt < 120 && pct < 100) return;
                 lastAt = now; lastPct = pct;
-                recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+                recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(meta || {}) });
               };
               try {
                 const res = await downloadOne(unit, dir, ownSec, true, onProg);
@@ -3166,11 +3183,12 @@ app.whenReady().then(async () => {
               if (!p) return;
               const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
               if (pct < lastPct) lastPct = -1;
-              if (pct === lastPct && p.phase === entry.phase) return;
+              const meta = recentMetaPatch(entry, p);
+              if (pct === lastPct && p.phase === entry.phase && !meta) return;
               const now = Date.now();
-              if (now - lastAt < 120 && pct < 100) return;
+              if (!meta && now - lastAt < 120 && pct < 100) return;
               lastAt = now; lastPct = pct;
-              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(meta || {}) });
             };
             try {
               const res = await downloadOne(full, dir, '', false, onProg);
@@ -3219,11 +3237,12 @@ app.whenReady().then(async () => {
             if (!p) return;
             const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
             if (pct < sPct) sPct = -1;
-            if (pct === sPct && p.phase === sEntry.phase) return;
+            const sMeta = recentMetaPatch(sEntry, p);
+            if (pct === sPct && p.phase === sEntry.phase && !sMeta) return;
             const now = Date.now();
-            if (now - sAt < 120 && pct < 100) return;
+            if (!sMeta && now - sAt < 120 && pct < 100) return;
             sAt = now; sPct = pct;
-            recentUpdate(sEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+            recentUpdate(sEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(sMeta || {}) });
           };
           // 多 P 视频：?p=N 或探流里选的分 P 只下指定分 P；不带 p 下载全部分 P
           const partSel = Number(t.part) || Number(pick && pick.part) || 0;
@@ -3244,11 +3263,12 @@ app.whenReady().then(async () => {
                 if (!p) return;
                 const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
                 if (pct < pLast) pLast = -1;
-                if (pct === pLast && p.phase === pEntry.phase) return;
+                const pMeta = recentMetaPatch(pEntry, p);
+                if (pct === pLast && p.phase === pEntry.phase && !pMeta) return;
                 const now = Date.now();
-                if (now - pAt < 120 && pct < 100) return;
+                if (!pMeta && now - pAt < 120 && pct < 100) return;
                 pAt = now; pLast = pct;
-                recentUpdate(pEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+                recentUpdate(pEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(pMeta || {}) });
               };
               try {
                 const res = await downloadOne(full, singleDir, '', false, pProg, pick);

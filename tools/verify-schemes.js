@@ -30,7 +30,7 @@ app.whenReady().then(async () => {
       }
       const t0 = Date.now();
       try {
-        const res = await lib.downloadAweme({ ...det }, () => { }, { quality: 127, mediaMode: 'all', codecPriority: 'avc', audioPrefer: 'dolby', threads: 4, retries: 3, dirRel: 't', shouldStop: () => false });
+        const res = await lib.downloadAweme({ ...det }, (p) => { if (p && p.qualityLabel && !global['_m' + bv]) { global['_m' + bv] = 1; console.log(bv, '早期元数据:', p.qualityLabel, p.audioLabel); } }, { quality: 127, mediaMode: 'all', codecPriority: 'avc', audioPrefer: 'dolby', threads: 4, retries: 3, dirRel: 't', shouldStop: () => false });
         console.log('OK', bv, (res.size / 1048576).toFixed(1) + 'MB', Math.round((Date.now() - t0) / 1000) + 's', res.qualityLabel + '/' + res.audioLabel, 'activeFiles', bili.activeFiles);
       } catch (e) { code = 1; console.log('FAIL', bv, e.message); }
     };

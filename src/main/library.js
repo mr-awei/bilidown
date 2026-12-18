@@ -1506,6 +1506,15 @@ class Library {
       } catch (e) {
         if (e && e.retryable === false) throw e;   // 只有空间不足才中止，其它异常（statfs 不支持等）忽略
       }
+      // 尽早回报清晰度/音质：拿到播放流并选定档位后马上发给下载列表，不用等下载完成
+      const earlyAudioCodec = mediaMode === 'video' ? '' : String((aList[0] && aList[0].codecs) || '');
+      const emitMeta = () => onProgress({
+        phase: 'video', percent: 0,
+        qualityId: pickedQuality, qualityLabel: Library.qualityLabel(pickedQuality, pickedWidth, pickedHeight),
+        width: pickedWidth, height: pickedHeight,
+        audioLabel: audioLabelOf(earlyAudioCodec), audioCodec: earlyAudioCodec,
+      });
+      emitMeta();
       const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, '') + (item.cid ? '-' + item.cid : ''));
       await fsp.mkdir(tmpDir, { recursive: true });
       // 停止/网络失败时保留已下分片，下次重试可断点续传，不必从 0 重下几 GB
@@ -1546,9 +1555,11 @@ class Library {
             cleanV();
           }
           if (vSize > 0) {
+            const changed = pickedQuality !== Number(v.id || dash.quality || 0) || pickedHeight !== Number(v.height || item.height || 0);
             pickedQuality = Number(v.id || dash.quality || 0);
             pickedWidth = Number(v.width || item.width || 0);
             pickedHeight = Number(v.height || item.height || 0);
+            if (changed) emitMeta();   // 降档兜底生效：同步更新下载列表显示的清晰度
           }
           if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
         }
