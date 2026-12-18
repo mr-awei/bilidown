@@ -1360,6 +1360,7 @@ class Library {
     const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
     let cid = Number(item.cid || 0);
     let detail = null;
+    let pickedQuality = 0, pickedWidth = Number(item.width) || 0, pickedHeight = Number(item.height) || 0;
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
         let n = 0; try { n = await dl(u, file, { timeoutMs: 180000, attempts: 2, onProgress: timed('download', 0, 95) }); } catch { n = 0; }
@@ -1374,7 +1375,6 @@ class Library {
         if (detail) { cid = cid || Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
       }
       const qn = Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127;
-      let pickedQuality = 0, pickedWidth = Number(item.width) || 0, pickedHeight = Number(item.height) || 0;
       const dash = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra }).catch(() => null);
       if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
       const codecPref = String(opts.codecPriority || 'avc').toLowerCase();
