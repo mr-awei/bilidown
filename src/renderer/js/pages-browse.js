@@ -81,7 +81,7 @@ async function renderCollect() {
     if (a.group && !a.dirRel) return ['', '虚拟分组，跳过'];
     if (!a.secUid) return ['bad', '缺 MID，无法采集（右键 → 补 MID）'];
     if (a.status === 'running') return ['run', `读取第 ${a.page || 1} 页视频列表${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
-    if (a.status === 'wait') return ['', '等待采集'];
+    if (a.status === 'wait') return ['', String(a.reason || '等待采集').slice(0, 60)];
     if (a.status === 'done') {
       if (!a.fresh) return ['ok', `采集完毕，没有新视频${a.failed ? `（失败 ${a.failed}）` : ''}`];
       return ['ok', `采集完毕，下载成功 ${a.fresh} 条${a.failed ? `（失败 ${a.failed}）` : ''}`];

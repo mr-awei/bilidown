@@ -2452,7 +2452,7 @@ app.whenReady().then(async () => {
     const wanted = allow ? list.filter((a) => allow.has(a.id)) : list;
     const picked = onlyPending ? wanted.filter((a) => a.status !== 'done') : wanted;
     if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的UP主（可点「全量补漏」）' : '采集列表里没有带 MID 的UP主' };
-    for (const a of picked) authorStateSet(a.id, { status: 'wait', fresh: 0, skipped: 0, failed: 0, reason: '', page: 0 });
+    for (const a of picked) authorStateSet(a.id, { status: 'wait', fresh: 0, skipped: 0, failed: 0, reason: '排队等待', page: 0 });
     const targets = picked.map((a) => ({ type: 'author', id: a.id, secUid: a.secUid, name: a.name, dirHint: a.dirRel, raw: a.name }));
     // 日常默认增量追到连续已采集页；手动「全量补漏」或设置里的强制全量才深翻全部历史。
     const settingsNow = collectSettings();
@@ -2770,13 +2770,18 @@ app.whenReady().then(async () => {
             group, dirRel: dir.dirRel, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
             streamPick: pick,
+            shouldStop: stopped,
           }));
         } catch (e) {
           lastErr = e;
+          if (e && e.aborted) break;
           if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;
           if (stopped()) break;
           await sleep(jitter(1200, 1800) * gapK * (attempt + 1));
         }
+      }
+      if (lastErr && !lastErr.aborted && st.retries > 1 && /合并失败|下载失败|封装失败/.test(lastErr.message)) {
+        lastErr = new Error(lastErr.message + `（已自动重试 ${st.retries} 次仍失败）`);
       }
       throw lastErr || new Error('下载失败');
     };
@@ -2824,7 +2829,9 @@ app.whenReady().then(async () => {
         active++;
       };
       const release = () => { active = Math.max(0, active - 1); };
+      const startedIds = new Set();
       const collectOneAuthor = async (t) => {
+        if (t && t.id) startedIds.add(t.id);
         let authorName = t.name || '';
         if (!authorName) {
           const prof = await dy.profile(t.secUid).catch(() => null);
@@ -2950,6 +2957,12 @@ app.whenReady().then(async () => {
               if (diskIds) diskIds.add(String(it.awemeId));
               recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
             } catch (err) {
+              if (err && err.aborted) {
+                recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
+                push({ target: it.awemeId, ok: false, author: full.authorName, reason: '已手动停止' });
+                recentSave();
+                break;
+              }
               failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message;
               recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
               push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
@@ -3043,6 +3056,13 @@ app.whenReady().then(async () => {
       };
       noteConc();
       await Promise.all(Array.from({ length: maxConc }, () => worker()));
+      // 停止时仍在排队、从未开始的UP主：明确标出，别一直显示“等待采集”
+      if (stopped()) {
+        for (const t of authorList) {
+          if (!t || !t.id || startedIds.has(t.id)) continue;
+          authorStateSet(t.id, { status: 'wait', fresh: 0, skipped: 0, failed: 0, page: 0, reason: '未开始（上次采集已停止），再点采集会从头开始' });
+        }
+      }
     }
 
     try {

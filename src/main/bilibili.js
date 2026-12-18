@@ -13,6 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const REFERER = 'https://www.bilibili.com/';
+const abortError = () => { const e = new Error('已手动停止下载'); e.aborted = true; return e; };
 const API = 'https://api.bilibili.com';
 
 // WBI 混排索引表（前端混淆提取，自 wbi 上线以来未变）
@@ -147,7 +148,8 @@ class Bilibili {
   }
 
   // 单条 CDN 下载：支持断点续传（Range + .part）、限速、分区 Cookie/Referer，跟随 302
-  async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0, onProgress = null) {
+  async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0, onProgress = null, shouldStop = null) {
+    if (shouldStop && shouldStop()) throw abortError();
     let u;
     try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { throw new Error('下载地址无效'); }
     const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
@@ -171,7 +173,7 @@ class Bilibili {
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
           res.resume();
           const next = new URL(res.headers.location, u).href;
-          this._downloadOnce(next, dest, timeoutMs, referer, redirects + 1, onProgress).then(resolve, reject);
+          this._downloadOnce(next, dest, timeoutMs, referer, redirects + 1, onProgress, shouldStop).then(resolve, reject);
           return;
         }
         if (st !== 200 && st !== 206) {
@@ -194,6 +196,7 @@ class Bilibili {
         let chunkBytes = 0, windowAt = Date.now();
         const limit = this.speedLimitKB;
         res.on('data', (c) => {
+          if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
           size += c.length; chunkBytes += c.length;
           if (onProgress) { try { onProgress(size, total || size); } catch { } }
           if (limit > 0) {
@@ -222,8 +225,9 @@ class Bilibili {
   }
 
   // 单段 Range 请求（自动跟随 302 / 走代理）
-  _rangeOpen(url, start, end, timeoutMs, redirects = 0) {
+  _rangeOpen(url, start, end, timeoutMs, redirects = 0, shouldStop = null) {
     return new Promise(async (resolve, reject) => {
+      if (shouldStop && shouldStop()) return reject(abortError());
       let u;
       try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { return reject(new Error('下载地址无效')); }
       const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
@@ -237,7 +241,7 @@ class Bilibili {
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
           res.resume();
           const next = new URL(res.headers.location, u).href;
-          this._rangeOpen(next, start, end, timeoutMs, redirects + 1).then(resolve, reject);
+          this._rangeOpen(next, start, end, timeoutMs, redirects + 1, shouldStop).then(resolve, reject);
           return;
         }
         if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); return reject(new Error('CDN Range HTTP ' + st)); }
@@ -258,21 +262,26 @@ class Bilibili {
     return 0;
   }
 
-  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes, append = false) {
-    const { res } = await this._rangeOpen(url, start, end, timeoutMs);
+  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes, append = false, shouldStop = null) {
+    const { res } = await this._rangeOpen(url, start, end, timeoutMs, 0, shouldStop);
     const ws = fs.createWriteStream(outFile, { flags: append ? 'a' : 'w' });
     let got = 0;
-    res.on('data', (c) => { got += c.length; if (onBytes) onBytes(c.length); });
+    res.on('data', (c) => {
+      if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
+      got += c.length; if (onBytes) onBytes(c.length);
+    });
     await pipeline(res, ws);
     if (got !== end - start + 1) throw new Error('分片长度不完整');
   }
 
   // 分块并发多线程下载：Range 探测支持 + 分片并发 + 任一失败自动回退顺序续传下载
-  async downloadParallel(urls, dest, { threads = 4, timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null } = {}) {
+  async downloadParallel(urls, dest, { threads = 4, timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null, shouldStop = null } = {}) {
+    const aborted = () => !!(shouldStop && shouldStop());
+    if (aborted()) throw abortError();
     const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
     if (!list.length) throw new Error('没有可用的下载地址');
     const n = Math.max(2, Math.min(8, Math.round(Number(threads) || 4)));
-    if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
+    if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     const pathMod = require('node:path');
     try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
     // 选第一条支持 Range 的线路探测总大小
@@ -282,7 +291,7 @@ class Bilibili {
     }
     if (!url || !total) {
       try { fs.rmSync(dest + '.part', { force: true }); } catch { }
-      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
+      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     }
     const partDir = dest + '.chunks';
     const pathMod2 = require('node:path');
@@ -329,7 +338,7 @@ class Bilibili {
           for (let a = 0; a < 3; a++) {
             try {
               if (have < len) {
-                await this._downloadChunk(url, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0);
+                await this._downloadChunk(url, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
               }
               let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
               if (now !== len) throw new Error('分片长度不完整');
@@ -337,6 +346,7 @@ class Bilibili {
               return;
             } catch (e) {
               lastErr = e;
+              if ((e && e.aborted) || aborted()) throw abortError();
               try { have = fs.existsSync(pf) ? Math.min(len, fs.statSync(pf).size) : 0; } catch { have = 0; }
               sizes[i] = have;
               if (have >= len) return;
@@ -371,7 +381,8 @@ class Bilibili {
     } catch (e) {
       try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
       try { fs.rmSync(dest + '.part', { force: true }); } catch { }
-      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
+      if ((e && e.aborted) || aborted()) throw abortError();
+      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     }
   }
 
@@ -430,19 +441,22 @@ class Bilibili {
   }
 
   // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
-  async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null } = {}) {
+  async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null, shouldStop = null } = {}) {
     const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
     if (!list.length) throw new Error('没有可用的下载地址');
     let lastErr = null;
     for (const url of list) {
       for (let a = 0; a < attempts; a++) {
+        if (shouldStop && shouldStop()) throw abortError();
         try {
-          const size = await this._downloadOnce(url, dest, timeoutMs, undefined, 0, onProgress);
+          const size = await this._downloadOnce(url, dest, timeoutMs, undefined, 0, onProgress, shouldStop);
           if (size >= minSize) return size;
           lastErr = new Error('下载内容不完整');
         } catch (e) {
+          if (e && e.aborted) throw e;
           lastErr = e;
         }
+        if (shouldStop && shouldStop()) throw abortError();
         if (a < attempts - 1 || url !== list[list.length - 1]) {
           const cool = Math.min(8000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
           await sleep(Math.max(700 + a * 1200, cool) + Math.round(Math.random() * 500));
@@ -739,8 +753,13 @@ class Bilibili {
           bandwidth: x.bandwidth || 0, width: x.width || 0, height: x.height || 0,
           codecs: x.codecs || '', mimeType: x.mimeType || x.mime_type,
         })).sort((a, b) => b.bandwidth - a.bandwidth);
+        // 音轨合并 dash.audio + 杜比(dash.dolby.audio) + 无损(dash.flac.audio)，按 id+codec 去重
+        const aMap = new Map();
+        for (const x of [...(dash.audio || []), ...((dash.dolby && dash.dolby.audio) || []), ...((dash.flac && dash.flac.audio) || [])]) {
+          if (!x) continue; const k = (x.id || 0) + '|' + (x.codecs || ''); if (!aMap.has(k)) aMap.set(k, x);
+        }
         return {
-          videos: pick(dash.video), audios: pick(dash.audio), quality: data.quality, format: 'dash', duration: dash.duration,
+          videos: pick(dash.video), audios: pick([...aMap.values()]), quality: data.quality, format: 'dash', duration: dash.duration,
           acceptQuality: data.accept_quality || [], acceptDescription: data.accept_description || [],
           supportFormats: (data.support_formats || []).map((f) => ({ quality: f.quality, description: f.new_description || f.display_desc || '' })),
         };
