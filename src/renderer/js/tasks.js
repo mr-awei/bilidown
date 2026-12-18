@@ -172,8 +172,7 @@ async function renderRoute() {
   else if (route === '#/home' || route === '#/') fn = () => renderHome('new');
   else if (route === '#/authors') fn = renderAuthors;
   else if (route === '#/collect') fn = renderCollect;
-  else if (route === '#/extra') fn = renderExtra;
-  else if (route === '#/projects') fn = renderProjects;
+    else if (route === '#/projects') fn = renderProjects;
   else if (route.startsWith('#/author/')) fn = () => renderAuthor(decodeURIComponent(route.split('/')[2]));
   else if (route.startsWith('#/mix/')) fn = () => renderMix(decodeURIComponent(route.split('/')[2]));
   else if (route.startsWith('#/search')) {
@@ -189,7 +188,6 @@ async function renderRoute() {
   else if (route === '#/settings') fn = renderSettings;
   else if (route === '#/collections') fn = renderCollections;
   else if (route.startsWith('#/col/')) fn = () => renderCol(decodeURIComponent(route.split('/')[2]));
-  else if (route === '#/stats') fn = renderStats;
   else if (route === '#/source') fn = renderSource;
   else if (route === '#/repair') fn = renderRepair;
   else if (route === '#/storage') fn = renderStorage;

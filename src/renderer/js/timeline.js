@@ -244,15 +244,7 @@ if ($('#pSearchBox')) $('#pSearchBox').onclick = () => { if ($('#pSearchInput'))
 let playerOpenSeq = 0;
 function openPlayer(w, keepPos = false, refetched = false) {
   const seq = ++playerOpenSeq;
-  if (w.kind === 'album' && !(w.images || []).length && !refetched) {
-    return window.idy.work(w.id).then((full) => {
-      if (seq !== playerOpenSeq) return;   // 等待期间已切换/关闭，别再弹回来
-      if (full) openPlayer(full, keepPos, true);
-      else toast('图集数据缺失');
-    }).catch(() => { if (seq === playerOpenSeq) toast('图集数据读取失败'); });
-  }
   if (playerWork && playerWork.id !== w.id) saveProgress(true);
-  stopBgm();
   closeMore();
   playerWork = w;
   if (!keepPos) playerQueue = playerQueue.length ? playerQueue : [w];
@@ -261,7 +253,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   $('#queuePanel').classList.add('hidden');
   $('#dyJumpBtn').classList.toggle('hidden', !w.dyId);
   // 在线播放（点赞/收藏里还没下载的作品）没有本地文件，截帧/GIF/小窗都用不了
-  $('#gifBtn').classList.toggle('hidden', w.kind === 'album' || !!w.remote);
+  $('#gifBtn').classList.toggle('hidden', !!w.remote);
   $('#shotBtn').classList.toggle('hidden', !!w.remote);
   for (const sel of ['#favBtn', '#likeBtn', '#shareBtn', '#colBtn']) $(sel).classList.toggle('hidden', !!w.remote);
   $('#vid').playbackRate = 1;
@@ -275,45 +267,29 @@ function openPlayer(w, keepPos = false, refetched = false) {
   $('#likeBtn').classList.remove('on');
   if (!w.remote) window.idy.isLiked(w.id).then((v) => { if (playerWork && playerWork.id === w.id) $('#likeBtn').classList.toggle('on', v); }).catch(() => {});
   $('#favBtn').classList.toggle('on', false);
-  $('#albumImg').classList.add('hidden');
   $('#vid').classList.remove('hidden');
-  $('#miniBtn').classList.toggle('hidden', w.kind === 'album' || !!w.remote);
-  $('#nextBtn').classList.toggle('hidden', w.kind !== 'album');
-  $('.p-controls').style.display = w.kind === 'album' ? 'none' : 'flex';
+  $('#miniBtn').classList.toggle('hidden', !!w.remote);
+  $('.p-controls').style.display = 'flex';
   $('#likeCount').textContent = w.likes ? fmtCount(w.likes) : '--';
 
-  if (w.kind === 'album') {
-    albumIndex = Math.min(Number(localStorage.getItem('idy-alb-' + w.id) || 0) || 0, Math.max(0, (w.images || []).length - 1));
-    setAlbumPaused(false);
-    $('#vid').pause();
-    $('#vid').removeAttribute('src');
-    $('#vid').load();
-    $('#albumImg').classList.remove('hidden');
-    showAlbumImage();
-    playAlbumBgm(w);
-    startAlbumAuto();
-  } else {
-    setAlbumPaused(false);
-    $('#vid').src = w.media;
-    $('#vid').currentTime = 0;
-    setVolume(savedVolume());
-    const startMuted = savedMuted();
-    $('#vid').muted = startMuted;
-    $('#muteBtn').textContent = startMuted ? '🔇' : '🔊';
-    if (!w.remote) window.idy.watch(w.id).then((st) => {
-      if (!st || !st.pos_ms || st.finished) return;
-      if (!playerWork || playerWork.id !== w.id) return;   // 已切到别的作品，别把旧进度盖到新视频上
-      const seekResume = () => {
-        if (!playerWork || playerWork.id !== w.id) return;
-        try { $('#vid').currentTime = st.pos_ms / 1000; } catch { }
-      };
-      // watch IPC 返回时元数据可能已经就绪，再监听 loadedmetadata 会永远等不到
-      if ($('#vid').readyState >= 1) seekResume();
-      else $('#vid').addEventListener('loadedmetadata', seekResume, { once: true });
-      toast('已恢复上次进度 ' + fmtTime(st.pos_ms / 1000));
-    }).catch(() => {});
-    $('#vid').play().catch(() => toast('点击播放开始'));
-  }
+  $('#vid').src = w.media;
+  $('#vid').currentTime = 0;
+  setVolume(savedVolume());
+  const startMuted = savedMuted();
+  $('#vid').muted = startMuted;
+  $('#muteBtn').textContent = startMuted ? '🔇' : '🔊';
+  if (!w.remote) window.idy.watch(w.id).then((st) => {
+    if (!st || !st.pos_ms || st.finished) return;
+    if (!playerWork || playerWork.id !== w.id) return;
+    const seekResume = () => {
+      if (!playerWork || playerWork.id !== w.id) return;
+      try { $('#vid').currentTime = st.pos_ms / 1000; } catch { }
+    };
+    if ($('#vid').readyState >= 1) seekResume();
+    else $('#vid').addEventListener('loadedmetadata', seekResume, { once: true });
+    toast('已恢复上次进度 ' + fmtTime(st.pos_ms / 1000));
+  }).catch(() => {});
+  $('#vid').play().catch(() => toast('点击播放开始'));
   // 播完自动下一条，尊重设置里的自动连播开关
   $('#vid').onended = () => {
     saveProgress(true);
@@ -349,23 +325,8 @@ function openPlayer(w, keepPos = false, refetched = false) {
   if (!w.remote) window.idy.isFav(w.id).then((v) => { if (playerWork && playerWork.id === w.id) $('#favBtn').classList.toggle('on', v); }).catch(() => {});
 }
 
-function showAlbumImage() {
-  if (!playerWork || playerWork.kind !== 'album') return;
-  const imgs = playerWork.images || [];
-  const img = $('#albumImg');
-  if (imgs.length) {
-    img.src = `idy://image/${playerWork.id}?i=${albumIndex}`;
-    try { localStorage.setItem('idy-alb-' + playerWork.id, String(albumIndex)); } catch { }
-    $('#pInfoDesc').textContent = `${playerWork.title || ''} · ${albumIndex + 1}/${imgs.length}`;
-  } else {
-    img.src = '';
-    $('#pInfoDesc').textContent = '图集为空';
-  }
-}
-
 function closePlayer() {
   playerOpenSeq++;
-  stopBgm();
   saveQueueLS();
   // mpv 原生画面/浮层是独立窗口，关闭播放器时必须显式隐藏，否则残留的 mpv-ov 状态会把后续右键菜单送到已关闭的浮层
   try { if (typeof closeCtx === 'function') closeCtx(); } catch { }

@@ -38,9 +38,9 @@ function keyLabel(k) {
 }
 const KEY_ACTIONS = {
   help: () => showHelp(),
-  play: () => { if (!playerWork) return; if (playerWork.kind === 'album') toggleAlbumPause(); else $('#playBtn').click(); },
-  seekBack: () => { if (!playerWork) return; if (playerWork.kind === 'album') $('#prevBtn').click(); else $('#vid').currentTime -= 5; },
-  seekFwd: () => { if (!playerWork) return; if (playerWork.kind === 'album') $('#nextBtn').click(); else $('#vid').currentTime += 5; },
+  play: () => { if (playerWork) $('#playBtn').click(); },
+  seekBack: () => { if (playerWork) $('#vid').currentTime -= 5; },
+  seekFwd: () => { if (playerWork) $('#vid').currentTime += 5; },
   frameBack: () => (tl ? tlStep(-1) : stepFrame(-1)),
   frameFwd: () => (tl ? tlStep(1) : stepFrame(1)),
   volUp: () => setVolume(savedVolume() + 0.05),
@@ -91,7 +91,7 @@ document.addEventListener('keydown', (e) => {
 
 /* 逐帧 */
 function stepFrame(n) {
-  if (!playerWork || playerWork.kind === 'album') return;
+  if (!playerWork) return;
   const v = $('#vid');
   v.pause();
   const step = 1 / 30;

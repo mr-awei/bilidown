@@ -17,7 +17,6 @@ let paged = null;      // 收藏/历史/搜索/作者用到的分批列表，换
 let playerWork = null;
 let playerQueue = [];
 let pageQueue = [];   // 当前页面渲染出的作品顺序，搜索/收藏页没有 feed 时靠它连播
-let albumIndex = 0;
 let saveAt = 0;
 let autoScan = false;
 let searchHistOpen = false;

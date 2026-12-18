@@ -995,9 +995,7 @@ app.whenReady().then(async () => {
     lib.meta('dy_login_at', '0');
     return { loggedIn: false };
   });
-  rpc('dy:liked', async (_e, cursor = 0, count = 20) => dy.liked(cursor, count).catch(() => null));
-  rpc('dy:collections', async (_e, cursor = 0, count = 20) => dy.collections(cursor, count).catch(() => null));
-  rpc('dy:following', async (_e, offset = 0, count = 20) => dy.following(offset, count).catch(() => null));
+    rpc('dy:following', async (_e, offset = 0, count = 20) => dy.following(offset, count).catch(() => null));
   rpc('dy:probe', async () => dy.probe());
   rpc('dy:mine', async () => {
     const st = await dy.loginState().catch(() => ({ loggedIn: false }));

@@ -7,7 +7,6 @@ async function renderCollect() {
   const page = $('#page');
   page.innerHTML = pageShell('采集列表', '日常增量追新 · 手动全量补漏 · 本地已有自动跳过', `<span class="muted" id="colState">空闲</span>
     <button class="btn sm" id="colProjectsBtn">作者管理</button>
-    <button class="btn sm ghost" id="colExtraBtn">附加功能</button>
     <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>`) +
     `<div class="cl-wrap">
       <div class="cl-bar">
@@ -302,7 +301,7 @@ async function renderCollect() {
       cb.checked = dlFailed(r) && dlPicked.has(r.rid);
       const nm = document.createElement('div'); nm.className = 'nm2'; nm.textContent = r.author || '';
       const ds = document.createElement('div'); ds.className = 'ds';
-      ds.textContent = r.desc || `（${r.kind === 'album' ? '图集' : r.awemeId ? '视频' : '作品'} ${r.awemeId || ''}）`;
+      ds.textContent = r.desc || `（${r.awemeId ? '视频' : '作品'} ${r.awemeId || ''}）`;
       ds.title = r.desc || '';
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
       const st = document.createElement('div');
@@ -474,7 +473,6 @@ async function renderCollect() {
     toast('已重置采集状态');
   };
   $('#colSettingsBtn').onclick = () => { settingsSec = 'collect'; location.hash = '#/settings'; };
-  $('#colExtraBtn').onclick = () => { location.hash = '#/extra'; };
   $('#colProjectsBtn').onclick = () => { location.hash = '#/projects'; };
   const showImportResult = (r, verb) => {
     if (!r || !r.ok) { if (r && r.canceled) return; toast((verb || '导入') + '失败：' + ((r && r.error) || '未知错误')); return; }
@@ -897,18 +895,7 @@ async function renderAuthor(id) {
 
   if (group) {
     const cloud = $('#groupCloudCount');
-    const put = (v) => { if (cloud) cloud.textContent = v; };
-    if (group === '我的点赞') {
-      window.idy.dyMine().then((r) => {
-        const n = r && r.user ? Number(r.user.favoritingCount) : NaN;
-        put(Number.isFinite(n) ? fmtCount(n) : '--');
-      }).catch(() => put('--'));
-    } else {
-      window.idy.dyCollections(0, 1).then((r) => {
-        if (!r || !Array.isArray(r.items)) return put('--');
-        put(`${r.items.length}${r.hasMore ? '+' : ''}`);
-      }).catch(() => put('--'));
-    }
+    if (cloud) cloud.textContent = fmtCount(a.workCount || 0);
   } else {
     if ($('#dyHomeBtn')) $('#dyHomeBtn').onclick = () => {
       if (!a.secUid) return toast('这位作者没有 MID');
@@ -1082,14 +1069,12 @@ async function renderMe() {
   $('#page').innerHTML = `<div class="pg">
     <div class="me-head">${head}<div><div style="font-size:22px;font-weight:600">${esc(name)}</div>
       <div class="muted" style="font-size:12px">${me ? `B站号：${esc(me.douyinId || '--')}${me.signature ? ' · ' + esc(me.signature.slice(0, 34)) : ''}` : (dy.loggedIn ? 'B站已登录' : '未登录 · 数据仅保存在本机')}</div></div></div>
-    <div class="login-card">${avatarHTML('抖', '')}<div><div class="lc-t">${dy.loggedIn ? 'B站账号已登录' : '登录B站，同步点赞 · 收藏 · 关注'}</div>
-      <div class="lc-d">${dy.loggedIn ? '点赞/收藏/关注已可直接打开，数据实时取自B站' : '扫码登录后可拉取自己的点赞、收藏、关注；不登录也能同步作者公开数据'}</div></div>
+    <div class="login-card">${avatarHTML('B', '')}<div><div class="lc-t">${dy.loggedIn ? 'B站账号已登录' : '登录B站，同步关注列表'}</div>
+      <div class="lc-d">${dy.loggedIn ? '关注列表实时取自B站' : '扫码登录后可拉取关注列表；不登录也能同步作者公开数据'}</div></div>
       ${dy.loggedIn ? `<button class="btn ghost" id="meLogout">退出登录</button><button class="btn" id="meLogin">重新登录</button>` : `<button class="btn" id="meLogin">登录</button>`}</div>
     <div class="stat-grid">
-      ${me ? `<div class="stat-cell" data-dylist="liked"><b>${fmtCount(me.favoritingCount)}</b><span>我的喜欢</span></div>
-      <div class="stat-cell" data-dylist="following"><b>${fmtCount(me.followingCount)}</b><span>关注</span></div>
-      <div class="stat-cell"><b>${fmtCount(me.followerCount)}</b><span>粉丝</span></div>
-      <div class="stat-cell" data-dylist="collections" id="dyColCell"><b>…</b><span>我的收藏</span></div>` : ''}
+      ${me ? `<div class="stat-cell" data-dylist="following"><b>${fmtCount(me.followingCount)}</b><span>关注</span></div>
+      <div class="stat-cell"><b>${fmtCount(me.followerCount)}</b><span>粉丝</span></div>` : ''}
       <div class="stat-cell"><b>${fmtCount(hisTotal)}</b><span>观看过</span></div><div class="stat-cell"><b>${fmtCount(favsTotal)}</b><span>本地收藏</span></div>
       <div class="stat-cell"><b>${fmtCount(stats.works)}</b><span>本地视频</span></div><div class="stat-cell"><b>${fmtCount(stats.authors)}</b><span>作者</span></div></div>
     <div class="panel" style="margin-top:20px"><div class="panel-row"><span class="k">B站数据同步</span><span class="v" id="dySyncVal">${dy.syncedAt ? '上次 ' + new Date(dy.syncedAt).toLocaleString() : '尚未同步'} · ${dy.authors} 位作者可用</span><button class="btn sm" id="meDySync">同步</button></div>
@@ -1121,12 +1106,6 @@ async function renderMe() {
     c.style.cursor = 'pointer';
     c.onclick = () => { location.hash = '#/dy/' + c.dataset.dylist; };
   });
-  const col = $('#dyColCell');
-  if (col) window.idy.dyCollections(0, 20).then((r) => {
-    if (!col.isConnected) return;
-    const n = (r && r.items) ? r.items.length : 0;
-    col.querySelector('b').textContent = n ? `${n}${r.hasMore ? '+' : ''}` : '0';
-  }).catch(() => { if (col.isConnected) col.querySelector('b').textContent = '0'; });
   onLeave(window.idy.onDyProgress((p) => {
     const v = $('#dySyncVal');
     if (!v) return;
@@ -1147,61 +1126,17 @@ async function renderMe() {
   };
 }
 
-// 点赞/收藏里的一条：本地有就放本地文件，没有就用B站播放地址在软件内直接播
-async function openDyItem(it) {
-  const awemeId = String((it && it.awemeId) || '').trim();
-  if (!awemeId) return;
-  const localId = await window.idy.dyLocalWork(awemeId).catch(() => null);
-  if (localId) return openWork(localId);
-  const noteUrl = 'https://www.bilibili.com/' + 'video/' + awemeId;
-  if (!it.videoUrl) {
-    window.idy.openExternal(noteUrl);
-    return toast('这条还没有播放地址，已用浏览器打开');
-  }
-  playerQueue = [];
-  openPlayer({
-    id: 'dy:' + awemeId,
-    kind: 'video',
-    remote: true,
-    media: it.videoUrl,
-    author: it.nickname || 'B站',
-    authorId: '',
-    desc: it.desc || '',
-    title: it.desc || '',
-    createdAt: it.createTime || 0,
-    likes: it.likes || 0,
-    dyId: awemeId,
-    absPath: '',
-  });
-}
-
 async function renderDyList(kind) {
   const epoch = ROUTE_EPOCH;
-  const title = { liked: '我的点赞', collections: '我的收藏', following: '我的关注' }[kind] || 'B站列表';
+  if (kind !== 'following') return location.hash = '#/me';
+  const title = '我的关注';
   const page = $('#page');
-  const cacheKey = 'idy-dy-' + kind;
-  const cached = (() => { try { return JSON.parse(localStorage.getItem(cacheKey) || '{}'); } catch { return {}; } })();
-  const subHint = kind === 'following' ? '数据实时取自B站（需登录）'
-    : `数据实时取自B站（需登录） · 直接存进「${kind === 'liked' ? '我的点赞' : '我的收藏'}」目录，图集连同原声一起落盘`;
+  const subHint = '数据实时取自B站（需登录）';
   page.innerHTML = pageShell(title, subHint, '<span class="muted" id="dyListCount">加载中…</span>', true) +
     `<div class="pg" id="dyListBody"><div class="empty"><div class="big">…</div>正在拉取</div></div>`;
   const st = await window.idy.dyStatus().catch(() => ({ loggedIn: false }));
   if (!routeAlive(epoch)) return;
   if (!st.loggedIn) {
-    if ((cached.items || []).length) {
-      $('#dyListCount').textContent = `离线镜像 · ${cached.items.length} 条 · ${cached.at ? fmtDate(cached.at) : ''}`;
-      $('#dyListBody').innerHTML = `<div class="grid">${cached.items.map((w) => `
-        <div class="card" data-dyopen="${esc(w.awemeId || '')}">
-          <div class="cover"><img src="${esc(w.coverUrl)}" loading="lazy" onerror="this.style.display='none'">
-            <div class="cov-bot"><span class="lk">♥ ${fmtCount(w.likes || 0)}</span></div></div>
-          <div class="card-info"><div class="card-desc">${esc(w.desc || '无文案')}</div>
-          <div class="card-author"><span>${esc(w.nickname || '')}</span><span class="date">${fmtDate(w.createTime)}</span></div></div>
-        </div>`).join('')}</div>`;
-      $$('[data-dyopen]').forEach((el) => {
-        el.onclick = () => openDyItem((cached.items || []).find((x) => String(x.awemeId) === el.dataset.dyopen) || { awemeId: el.dataset.dyopen });
-      });
-      return;
-    }
     $('#dyListBody').innerHTML = `<div class="empty"><div class="big">🔒</div>需要先登录B站<div style="margin-top:12px"><button class="btn" id="dyListLogin">登录</button></div></div>`;
     $('#dyListLogin').onclick = async () => {
       const btn = $('#dyListLogin');
@@ -1252,320 +1187,7 @@ async function renderDyList(kind) {
     return;
   }
 
-  // 点赞 / 收藏：按 cursor 翻页，滑到底自动续，支持一键下载到本地
-  // 下载落到 素材根/我的点赞/作者、素材根/我的收藏/作者，与扫描规则一致
-  const dlGroup = kind === 'liked' ? '我的点赞' : '我的收藏';
-  let cursor = 0, hasMore = true, busy = false, all = [];
-  $('#dyListBody').innerHTML = '<div class="grid" id="dyGrid"></div>';
-  const grid = $('#dyGrid');
-  const updateDlAll = () => {
-    const b = $('#dyDlAll');
-    if (b && !b.disabled) b.textContent = `下载已加载的 ${all.length} 条`;
-  };
-  const append = (items) => {
-    if (!items.length || !grid.isConnected) return;
-    all = all.concat(items);
-    updateDlAll();
-    grid.insertAdjacentHTML('beforeend', items.map((w) => `
-      <div class="card" data-dyopen="${esc(w.awemeId || '')}">
-        <div class="cover">
-          <img src="${esc(w.coverUrl)}" loading="lazy" onerror="this.style.display='none'">
-          <div class="cov-top">${w.imageCount ? '<span class="badge album">图集</span>' : ''}</div>
-          <div class="cov-bot"><span class="lk">♥ ${fmtCount(w.likes || 0)}</span></div></div>
-        <div class="card-info"><div class="card-desc">${esc(w.desc || '无文案')}</div>
-        <div class="card-author"><span>${esc(w.nickname || '')}</span><span class="date">${fmtDate(w.createTime)}</span>
-          <button class="btn sm ghost" data-dydl="${esc(w.awemeId || '')}" style="margin-left:auto">下载</button></div></div>
-      </div>`).join(''));
-  };
-  const load = async () => {
-    if (busy || !hasMore) return;
-    busy = true;
-    try {
-      const r = kind === 'liked'
-        ? await window.idy.dyLiked(cursor, 30).catch(() => null)
-        : await window.idy.dyCollections(cursor, 30).catch(() => null);
-      if (!grid.isConnected) return;
-      const items = (r && r.items) || [];
-      append(items);
-      cursor = (r && r.cursor) || cursor + items.length;
-      hasMore = !!(r && r.hasMore) && items.length > 0;
-      $('#dyListCount').textContent = `已加载 ${all.length} 条${hasMore ? ' · 继续下滑加载更多' : ''}`;
-      try { localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), items: all.slice(-80) })); } catch { }
-      if (!items.length && !all.length) {
-        grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="big">◌</div>${kind === 'liked' ? '还没有点赞的作品' : '还没有收藏的作品'}</div>`;
-      }
-    } finally { busy = false; }
-  };
-  await load();
-  if (!routeAlive(epoch)) return;
-  if (window.__idyDyScroll) window.__idyDyScroll.page.removeEventListener('scroll', window.__idyDyScroll.fn);
-  const dyScroll = () => {
-    if (!grid.isConnected) return;
-    const near = $('#page').scrollHeight - $('#page').scrollTop - $('#page').clientHeight < 700;
-    if (near) load();
-  };
-  $('#page').addEventListener('scroll', dyScroll, { passive: true });
-  window.__idyDyScroll = { page: $('#page'), fn: dyScroll };
-  $('#dyGrid').onclick = async (e) => {
-    const dl = e.target.closest('[data-dydl]');
-    if (dl) {
-      e.preventDefault(); e.stopPropagation();
-      const it = all.find((x) => String(x.awemeId) === dl.dataset.dydl);
-      if (!it) return;
-      dl.disabled = true; dl.textContent = '下载中';
-      try {
-        const r = await window.idy.dyDownload([it], dlGroup).catch((e) => ({ ok: false, error: e.message }));
-        toast(r && r.okCount ? '已下载到素材根' : '下载失败：' + ((r && (r.failures && r.failures[0] && r.failures[0].reason || r.error)) || ''));
-      } finally { dl.disabled = false; dl.textContent = '下载'; }
-      return;
-    }
-    const card = e.target.closest('[data-dyopen]');
-    if (card) openDyItem(all.find((x) => String(x.awemeId) === card.dataset.dyopen) || { awemeId: card.dataset.dyopen });
-  };
-  const bar = document.createElement('div');
-  bar.style.cssText = 'padding:12px 0;display:flex;gap:8px';
-  bar.innerHTML = '<button class="btn ghost" id="dyDlAll">下载已加载的 ' + all.length + ' 条</button>';
-  grid.after(bar);
-  $('#dyDlAll').onclick = async () => {
-    if (!all.length) return;
-    const b = $('#dyDlAll');
-    b.disabled = true; b.textContent = '下载中…（可到任务中心看进度）';
-    try {
-      const r = await window.idy.dyDownload(all, dlGroup).catch((e) => ({ ok: false, error: e.message }));
-      toast(r.ok ? `成功 ${r.okCount} 条，失败 ${r.fail}` : '下载失败：' + (r.error || ''));
-    } finally { b.disabled = false; b.textContent = `下载已加载的 ${all.length} 条`; }
-  };
-}
 
-/* ---------- 附加功能：搜索用户/作品、关注/粉丝、采集评论、导出项目、Cookie 信息 ---------- */
-async function renderExtra() {
-  const page = $('#page');
-  page.innerHTML = pageShell('附加功能', '搜索用户与作品 · 关注/粉丝列表 · 采集评论 · 导出项目列表 · 查看B站账号与 Cookie', '', true) + `
-  <div class="pg ex-grid">
-    <div class="panel ex-card">
-      <div class="panel-hd"><b>搜索用户</b><span class="muted">按昵称/关键词搜索B站用户，可一键加入采集列表</span></div>
-      <div class="ex-row"><input id="exUserKw" class="ipt" placeholder="输入用户昵称 / 关键词"><button class="btn sm" id="exUserBtn">搜索用户</button></div>
-      <div id="exUserRes" class="ex-res"><div class="muted">未搜索</div></div>
-    </div>
-    <div class="panel ex-card">
-      <div class="panel-hd"><b>搜索作品</b><span class="muted">按关键词搜索作品，可复制链接或直接采集</span></div>
-      <div class="ex-row"><input id="exWorkKw" class="ipt" placeholder="输入作品关键词"><button class="btn sm" id="exWorkBtn">搜索作品</button></div>
-      <div id="exWorkRes" class="ex-res"><div class="muted">未搜索</div></div>
-    </div>
-    <div class="panel ex-card">
-      <div class="panel-hd"><b>关注 / 粉丝列表</b><span class="muted">输入用户 MID 或主页链接后获取（通常需要先登录）</span></div>
-      <div class="ex-row"><input id="exRelTarget" class="ipt" placeholder="用户主页链接 / MID"><button class="btn sm" id="exFollowingBtn">获取关注列表</button><button class="btn sm ghost" id="exFansBtn">获取粉丝列表</button></div>
-      <div id="exRelRes" class="ex-res"><div class="muted">未获取</div></div>
-    </div>
-    <div class="panel ex-card">
-      <div class="panel-hd"><b>采集评论</b><span class="muted">输入作品 ID 或作品链接，拉取评论（本地已有作品会同步入库）</span></div>
-      <div class="ex-row"><input id="exCmtTarget" class="ipt" placeholder="作品 ID / 作品链接"><select id="exCmtPages" class="ipt"><option value="1">1 页</option><option value="3" selected>3 页</option><option value="5">5 页</option><option value="10">10 页</option></select><button class="btn sm" id="exCmtBtn">采集评论</button><button class="btn sm ghost" id="exCmtExport" disabled>导出结果</button></div>
-      <div id="exCmtRes" class="ex-res"><div class="muted">未采集</div></div>
-    </div>
-    <div class="panel ex-card">
-      <div class="panel-hd"><b>导出采集项目列表</b><span class="muted">把当前数据库采集列表导出为 Excel(CSV) / 文本 / JSON</span></div>
-      <div class="ex-row"><button class="btn sm" id="exExpCsv">导出到 Excel 表格(CSV)</button><button class="btn sm ghost" id="exExpTxt">导出到文本文件(TXT)</button><button class="btn sm ghost" id="exExpJson">导出 JSON</button></div>
-      <div class="ex-res"><div class="muted">只导出未移除的作者（含名称 / 自定义名 / MID / 目录 / 作品数 / 屏蔽状态）</div></div>
-    </div>
-    <div class="panel ex-card">
-      <div class="panel-hd"><b>B站账号与 Cookie</b><span class="muted">查看当前登录态、用户信息与 Cookie 概况</span></div>
-      <div class="ex-row"><button class="btn sm" id="exSessRefresh">刷新</button><button class="btn sm ghost" id="exCookieCopy">复制 Cookie</button><button class="btn sm ghost" id="exGoLogin">去登录设置</button></div>
-      <div id="exSessRes" class="ex-res"><div class="muted">加载中…</div></div>
-    </div>
-  </div>`;
-
-  const fmtTs = (ms) => ms ? new Date(ms).toLocaleString() : '会话结束';
-  const $btn = (id) => $('#' + id);
-  const busy = async (btn, fn) => {
-    if (!btn) return;
-    const old = btn.textContent;
-    btn.disabled = true; btn.textContent = '处理中…';
-    try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
-  };
-  // —— 搜索用户 ——
-  let exUsers = [];
-  const paintExUsers = () => {
-    const box = $('#exUserRes');
-    if (!box) return;
-    if (!exUsers.length) { box.innerHTML = '<div class="muted">没有搜到用户</div>'; return; }
-    box.innerHTML = exUsers.map((u, i) => `<div class="ex-item">
-      ${u.avatar ? `<span class="avatar" style="width:34px;height:34px"><img src="${esc(u.avatar)}" onerror="this.remove()"></span>` : ''}
-      <div class="ex-main"><div class="ex-t">${esc(u.nickname || '（无昵称）')}</div>
-        <div class="ex-s">粉丝 ${fmtCount(u.followerCount || 0)} · 作品 ${fmtCount(u.workCount || 0)} · ${esc(u.secUid || '')}</div></div>
-      <button class="btn sm ghost" data-exadd="${i}">加入采集</button></div>`).join('');
-    $$('#exUserRes [data-exadd]').forEach((b) => b.onclick = async () => {
-      const u = exUsers[Number(b.dataset.exadd)];
-      if (!u) return;
-      await busy(b, async () => {
-        const r = await window.idy.collectAuthorAdd({ text: u.secUid }).catch((e) => ({ ok: false, error: e.message }));
-        if (!r || !r.ok) return toast('添加失败：' + ((r && r.error) || ''));
-        if (r.added) toast(`已加入采集列表：${u.nickname}`);
-        else if (r.restored) toast(`已恢复作者：${u.nickname}`);
-        else if (r.existing) toast('已在采集列表里');
-        else toast(`添加失败：${(r.errors && r.errors[0]) || '未知原因'}`);
-      });
-    });
-  };
-  $btn('exUserBtn').onclick = async () => {
-    const kw = $('#exUserKw').value.trim();
-    if (!kw) return toast('先输入关键词');
-    await busy($btn('exUserBtn'), async () => {
-      $('#exUserRes').innerHTML = '<div class="muted">搜索中…（需要打开B站页面，可能要 10 秒左右）</div>';
-      exUsers = (await window.idy.extraSearchUsers(kw).catch(() => [])) || [];
-      paintExUsers();
-    });
-  };
-  $('#exUserKw').onkeydown = (e) => { if (e.key === 'Enter') $btn('exUserBtn').click(); };
-
-  // —— 搜索作品 ——
-  let exWorks = [];
-  const paintExWorks = () => {
-    const box = $('#exWorkRes');
-    if (!box) return;
-    if (!exWorks.length) { box.innerHTML = '<div class="muted">没有搜到作品</div>'; return; }
-    box.innerHTML = exWorks.map((w, i) => {
-      const url = 'https://www.bilibili.com/' + 'video/' + w.awemeId;
-      return `<div class="ex-item"><div class="ex-main"><div class="ex-t">${esc(w.desc || `（作品 ${w.awemeId}）`)}</div>
-        <div class="ex-s">${esc(w.author || '')} · ♥ ${fmtCount(w.likes || 0)} · ID ${esc(w.awemeId || '')}</div></div>
-        <button class="btn sm ghost" data-excopy="${i}">复制链接</button>
-        <button class="btn sm ghost" data-exdl="${i}">采集作品</button>
-        <button class="btn sm ghost" data-exopen="${i}">打开网页</button></div>`;
-    }).join('');
-    $$('#exWorkRes [data-excopy]').forEach((b) => b.onclick = () => {
-      const w = exWorks[Number(b.dataset.excopy)];
-      if (w) copyText('https://www.bilibili.com/' + 'video/' + w.awemeId, '已复制作品链接');
-    });
-    $$('#exWorkRes [data-exopen]').forEach((b) => b.onclick = () => {
-      const w = exWorks[Number(b.dataset.exopen)];
-      if (w) window.idy.openExternal('https://www.bilibili.com/' + 'video/' + w.awemeId);
-    });
-    $$('#exWorkRes [data-exdl]').forEach((b) => b.onclick = () => busy(b, async () => {
-      const w = exWorks[Number(b.dataset.exdl)];
-      if (!w) return;
-      const url = 'https://www.bilibili.com/' + 'video/' + w.awemeId;
-      const r = await window.idy.dyCollect({ links: [url] }).catch((e) => ({ ok: false, error: e.message }));
-      if (!r || !r.ok) return toast('采集失败：' + ((r && r.error) || ''));
-      toast(`采集完成：下载 ${r.downloaded} · 跳过 ${r.skipped} · 失败 ${r.failed}`);
-    }));
-  };
-  $btn('exWorkBtn').onclick = async () => {
-    const kw = $('#exWorkKw').value.trim();
-    if (!kw) return toast('先输入关键词');
-    await busy($btn('exWorkBtn'), async () => {
-      $('#exWorkRes').innerHTML = '<div class="muted">搜索中…</div>';
-      const r = await window.idy.extraSearchWorks(kw).catch((e) => ({ ok: false, error: e.message }));
-      if (!r || !r.ok) { $('#exWorkRes').innerHTML = `<div class="muted">${esc((r && r.error) || '搜索失败')}</div>`; return; }
-      exWorks = r.items || [];
-      paintExWorks();
-    });
-  };
-  $('#exWorkKw').onkeydown = (e) => { if (e.key === 'Enter') $btn('exWorkBtn').click(); };
-
-  // —— 关注 / 粉丝列表 ——
-  let exRel = { kind: '', secUid: '', next: 0, items: [], total: 0, hasMore: false };
-  const paintExRel = () => {
-    const box = $('#exRelRes');
-    if (!exRel.items.length) { box.innerHTML = '<div class="muted">没有拿到数据（可能是未登录或对方隐藏了列表）</div>'; return; }
-    box.innerHTML = `<div class="muted" style="padding:0 0 6px">${exRel.kind === 'fans' ? '粉丝' : '关注'} 共 ${fmtCount(exRel.total)} 位 · 已加载 ${exRel.items.length}</div>` +
-      exRel.items.map((u, i) => `<div class="ex-item">
-        ${u.avatar ? `<span class="avatar" style="width:32px;height:32px"><img src="${esc(u.avatar)}" onerror="this.remove()"></span>` : ''}
-        <div class="ex-main"><div class="ex-t">${esc(u.nickname || '（无昵称）')}</div><div class="ex-s">粉丝 ${fmtCount(u.followerCount || 0)} · 作品 ${fmtCount(u.workCount || 0)} · ${esc(u.secUid || '')}</div></div>
-        <button class="btn sm ghost" data-reladd="${i}">加入采集</button></div>`).join('') +
-      (exRel.hasMore ? '<div style="padding:8px 0"><button class="btn sm ghost" id="exRelMore">加载更多</button></div>' : '');
-    const more = $('#exRelMore');
-    if (more) more.onclick = () => loadRel(true);
-    $$('#exRelRes [data-reladd]').forEach((b) => b.onclick = () => busy(b, async () => {
-      const u = exRel.items[Number(b.dataset.reladd)];
-      if (!u || !u.secUid) return;
-      const r = await window.idy.collectAuthorAdd({ text: u.secUid }).catch((e) => ({ ok: false, error: e.message }));
-      if (!r || !r.ok) return toast('添加失败：' + ((r && r.error) || ''));
-      toast(r.added ? `已加入采集列表：${u.nickname}` : r.restored ? `已恢复作者：${u.nickname}` : r.existing ? '已在采集列表里' : '添加失败：' + ((r.errors && r.errors[0]) || ''));
-    }));
-  };
-  const loadRel = async (more) => {
-    if (!exRel.kind) return;
-    if (!more) { exRel.items = []; exRel.next = 0; $('#exRelRes').innerHTML = '<div class="muted">获取中…</div>'; }
-    const r = await window.idy.extraRelation({ kind: exRel.kind, target: exRel.target || exRel.secUid, offset: exRel.next }).catch((e) => ({ ok: false, error: e.message }));
-    if (!r || !r.ok) { if (!more) $('#exRelRes').innerHTML = `<div class="muted">${esc((r && r.error) || '获取失败')}</div>`; else toast('加载失败：' + ((r && r.error) || '')); return; }
-    exRel.secUid = r.secUid; exRel.target = r.secUid;
-    exRel.items = more ? exRel.items.concat(r.items || []) : (r.items || []);
-    exRel.next = (Number(r.offset) || 0) + 20;
-    exRel.total = r.total || 0; exRel.hasMore = !!r.hasMore;
-    paintExRel();
-  };
-  const startRel = (kind) => busy(kind === 'fans' ? $btn('exFansBtn') : $btn('exFollowingBtn'), async () => {
-    const target = $('#exRelTarget').value.trim();
-    if (!target) return toast('先输入用户主页链接或 MID');
-    exRel = { kind, secUid: '', target, next: 0, items: [], total: 0, hasMore: false };
-    await loadRel(false);
-  });
-  $btn('exFollowingBtn').onclick = () => startRel('following');
-  $btn('exFansBtn').onclick = () => startRel('fans');
-
-  // —— 采集评论 ——
-  let exCmt = { awemeId: '', items: [] };
-  $btn('exCmtBtn').onclick = () => busy($btn('exCmtBtn'), async () => {
-    const target = $('#exCmtTarget').value.trim();
-    if (!target) return toast('先输入作品 ID 或作品链接');
-    $('#exCmtRes').innerHTML = '<div class="muted">拉取中…</div>';
-    const pages = Number($('#exCmtPages').value) || 3;
-    const r = await window.idy.extraComments({ target, pages }).catch((e) => ({ ok: false, error: e.message }));
-    if (!r || !r.ok) { $('#exCmtRes').innerHTML = `<div class="muted">${esc((r && r.error) || '采集失败')}</div>`; $btn('exCmtExport').disabled = true; return; }
-    exCmt = { awemeId: r.awemeId, items: r.items || [] };
-    $btn('exCmtExport').disabled = !exCmt.items.length;
-    const head = `<div class="muted" style="padding:0 0 6px">作品 ${esc(r.awemeId)} · 共 ${fmtCount(r.total || exCmt.items.length)} 条评论 · 已取 ${exCmt.items.length} 条${r.saved ? ` · 已入库 ${r.saved} 条` : ''}</div>`;
-    $('#exCmtRes').innerHTML = head + (exCmt.items.length
-      ? exCmt.items.map((c) => `<div class="ex-item"><div class="ex-main"><div class="ex-t">${esc(c.user || '匿名')}：${esc(c.text || '')}</div><div class="ex-s">♥ ${fmtCount(c.likes || 0)} · 回复 ${fmtCount(c.replies || 0)} · ${c.at ? fmtTs(c.at) : ''}</div></div></div>`).join('')
-      : '<div class="muted">没有评论</div>');
-  });
-  $btn('exCmtExport').onclick = async () => {
-    if (!exCmt.items.length) return toast('先采集评论');
-    const text = exCmt.items.map((c, i) => `${i + 1}. [${c.likes || 0}赞] ${c.user || '匿名'}：${c.text || ''}`).join('\r\n');
-    const r = await window.idy.extraSaveText({ name: `BIDY-评论-${exCmt.awemeId}.txt`, title: '导出评论', text }).catch((e) => ({ ok: false, error: e.message }));
-    if (r && r.ok) toast(`已导出 ${exCmt.items.length} 条评论 → ${r.path}`);
-    else if (r && !r.canceled) toast('导出失败：' + ((r && r.error) || ''));
-  };
-
-  // —— 导出采集项目列表 ——
-  const doExport = async (format) => {
-    const r = await window.idy.collectExportList({ format }).catch((e) => ({ ok: false, error: e.message }));
-    if (!r || !r.ok) { if (r && r.canceled) return; toast('导出失败：' + ((r && r.error) || '')); return; }
-    toast(`已导出 ${r.count} 个项目 → ${r.path}`);
-  };
-  $btn('exExpCsv').onclick = () => doExport('csv');
-  $btn('exExpTxt').onclick = () => doExport('txt');
-  $btn('exExpJson').onclick = () => doExport('json');
-
-  // —— B站账号与 Cookie ——
-  let exSession = null;
-  const loadSession = async () => {
-    if (!$('#exSessRes')) return;
-    const r = await window.idy.extraSession().catch((e) => ({ error: e.message }));
-    if (!$('#exSessRes')) return;   // 读取期间已离开页面
-    exSession = r;
-    if (!r || r.error) { $('#exSessRes').innerHTML = `<div class="muted">读取失败：${esc((r && r.error) || '')}</div>`; return; }
-    const self = r.self;
-    const info = self
-      ? `<div class="ex-kv"><span>昵称</span><b>${esc(self.nickname || '')}</b></div>
-         <div class="ex-kv"><span>B站号</span><b>${esc(self.douyinId || '—')}</b></div>
-         <div class="ex-kv"><span>UID</span><b>${esc(self.uid || '—')}</b></div>
-         <div class="ex-kv"><span>MID</span><b class="ex-break">${esc(self.secUid || '—')}</b></div>
-         <div class="ex-kv"><span>粉丝 / 关注 / 作品</span><b>${fmtCount(self.followerCount || 0)} / ${fmtCount(self.followingCount || 0)} / ${fmtCount(self.workCount || 0)}</b></div>`
-      : '<div class="muted" style="padding:4px 0">未拿到用户资料（可能未登录，或登录态已过期，请重新登录B站）</div>';
-    const ck = (r.cookies || []).slice(0, 60).map((c) => `<div class="ex-kv"><span>${esc(c.name)}</span><b>${c.expires ? fmtTs(c.expires) : '会话结束'}${c.httpOnly ? ' · HttpOnly' : ''}</b></div>`).join('');
-    $('#exSessRes').innerHTML = `<div class="ex-kv"><span>登录状态</span><b>${r.loggedIn ? '<span class="pill ok">已登录</span>' : '<span class="pill bad">未登录</span>'}</b></div>
-      ${info}
-      <div class="ex-kv"><span>Cookie 数量</span><b>${r.cookieCount || 0} 条（仅显示名称与有效期）</b></div>
-      ${ck ? `<details class="ex-cks"><summary>展开 Cookie 列表（${(r.cookies || []).length}）</summary><div class="ex-cklist">${ck}</div></details>` : ''}`;
-  };
-  $btn('exSessRefresh').onclick = () => busy($btn('exSessRefresh'), loadSession);
-  $btn('exCookieCopy').onclick = () => busy($btn('exCookieCopy'), async () => {
-    const r = await window.idy.extraCookieText().catch((e) => ({ ok: false, error: e.message }));
-    if (!r || !r.ok || !r.text) return toast('没有可复制的 Cookie' + (r && r.error ? '：' + r.error : ''));
-    copyText(r.text, `已复制 ${r.count} 条 Cookie（注意保密，勿发给他人）`);
-  });
-  $btn('exGoLogin').onclick = () => { settingsSec = 'dy'; location.hash = '#/settings'; };
-  loadSession();
 }
 
 /* ---------- 作者项目管理（对应旧工具“项目管理”独立窗口） ---------- */
@@ -1579,12 +1201,9 @@ async function renderProjects() {
         <span>请在下方文本框输入支持的链接再点击“新增项目”按钮：</span>
         <span class="pj-cats"><b>主链接添加项目：</b>
           <label><input id="pjCatAuthor" type="checkbox" checked> 作者作品</label>
-          <label class="off" title="BIDY 当前版本不含直播录制模块"><input id="pjCatLive" type="checkbox" disabled> 直播录制</label>
-          <label><input id="pjCatLike" type="checkbox"> 喜欢作品</label>
-          <label><input id="pjCatFav" type="checkbox"> 收藏作品</label>
         </span>
       </div>
-      <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：作者主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称&#10;勾选「喜欢作品 / 收藏作品」时无需链接，会创建对应虚拟分组项目"></textarea>
+      <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：作者主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称"></textarea>
       <div class="pj-actions">
         <button class="btn sm" id="pjAddBtn">新增项目</button>
         <button class="btn sm ghost" id="pjBackBtn">返回主界面</button>
@@ -1791,13 +1410,9 @@ async function renderProjects() {
   // —— 顶部：新增项目 / 导入 / 返回 ——
   $('#pjBackBtn').onclick = () => { location.hash = '#/collect'; };
   $('#pjAddBtn').onclick = async () => {
-    const cats = [];
-    if ($('#pjCatAuthor').checked) cats.push('author');
-    if ($('#pjCatLike').checked) cats.push('like');
-    if ($('#pjCatFav').checked) cats.push('fav');
-    if (!cats.length) return toast('至少勾选一个项目类别（作者作品 / 喜欢作品 / 收藏作品）');
+    const cats = ['author'];
     const text = $('#pjLinks').value.trim();
-    if (cats.length === 1 && cats[0] === 'author' && !text) return toast('请粘贴作者主页链接 / 分享链接 / MID');
+    if (!text) return toast('请粘贴作者主页链接 / 分享链接 / MID');
     const btn = $('#pjAddBtn');
     const old = btn.textContent; btn.disabled = true; btn.textContent = '新增中…';
     const r = await window.idy.projectsAdd({ text, cats }).catch((e) => ({ ok: false, error: e.message }));

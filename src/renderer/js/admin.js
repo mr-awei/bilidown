@@ -37,7 +37,7 @@ async function renderCol(id) {
   if (!c) { toast('合集不存在'); return location.hash = '#/collections'; }
   if (feed) { feed.destroy(); feed = null; }
   const total = Number(c.count || 0);
-  $('#page').innerHTML = pageShell(c.name, `${total} 条作品`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出文案</button><button class="btn sm ghost" id="colHtml">影集 HTML</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
+  $('#page').innerHTML = pageShell(c.name, `${total} 条作品`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出文案</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空合集</div>`);
   $('#colRename').onclick = async () => { const name = await askText('重命名', { value: c.name }); if (name) { await window.idy.colSave(name, id); renderCol(id); } };
   $('#colDel').onclick = async () => { if (!confirm(`删除合集「${c.name}」？（作品文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
@@ -46,12 +46,7 @@ async function renderCol(id) {
     const r = await window.idy.exportDesc({ type: 'collection', id }).catch(() => null);
     toast(r ? `已导出 ${r.n} 条文案` : '已取消导出');
   };
-  const ch = $('#colHtml');
-  if (ch) ch.onclick = async () => {
-    const r = await window.idy.exportAlbumHtml(id, c.name).catch(() => null);
-    toast(r ? `已导出影集（${r.n} 条）：${r.path}` : '已取消导出');
-  };
-  const cc = $('#colCapcut');
+    const cc = $('#colCapcut');
   if (cc) cc.onclick = async () => {
     toast('正在复制素材…');
     const r = await window.idy.exportCapcut(id, c.name).catch(() => null);
@@ -103,7 +98,7 @@ async function renderStats(rangeDays = 14) {
       </div>
       <div class="grid-2">
       <div class="panel"><div class="panel-hd"><span class="t">类型分布</span></div><div class="bars" style="padding:12px 18px 16px">
-        ${['video', 'album'].map((k) => `<div class="bar-row"><span>${k === 'video' ? '视频' : '图集'}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((kinds[k] || 0) / kN * 100)}%"></div></div><span>${kinds[k] || 0}</span></div>`).join('')}
+        ${['video'].map((k) => `<div class="bar-row"><span>视频</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round((kinds[k] || 0) / kN * 100)}%"></div></div><span>${kinds[k] || 0}</span></div>`).join('')}
       </div></div>
       <div class="panel"><div class="panel-hd"><span class="t">看得最多的作者</span></div><div class="bars" style="padding:12px 18px 16px">
         ${(s.topAuthors || []).map((a) => `<div class="bar-row"><span data-author-link="${1}" class="muted" style="overflow:hidden;text-overflow:ellipsis">${esc(a.name)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(a.n / Math.max(1, s.topAuthors[0].n) * 100)}%"></div></div><span>${a.n}</span></div>`).join('') || '<div class="muted">暂无</div>'}
@@ -362,7 +357,7 @@ async function renderStorage() {
       </div>
       <div class="grid-2">
       <div class="panel"><div class="panel-hd"><span class="t">按类型</span></div><div class="bars" style="padding:12px 18px 16px">
-        ${(s.byKind || []).map((k) => `<div class="bar-row"><span>${k.kind === 'video' ? '视频' : '图集'}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(k.bytes / Math.max(1, s.total.bytes) * 100)}%"></div></div><span>${fmtBytes(k.bytes)} · ${k.n} 条</span></div>`).join('')}
+        ${(s.byKind || []).filter((k) => k.kind === 'video').map((k) => `<div class="bar-row"><span>视频</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(k.bytes / Math.max(1, s.total.bytes) * 100)}%"></div></div><span>${fmtBytes(k.bytes)} · ${k.n} 条</span></div>`).join('')}
       </div></div>
       <div class="panel"><div class="panel-hd"><span class="t">占用最多的作者</span></div><div class="panel-bd" style="padding-top:2px">
         ${(s.byAuthor || []).map((a) => `<div class="hc-row"><span class="k">${esc(a.name)}</span><span class="v">${a.n} 条 · ${fmtBytes(a.bytes)}</span></div>`).join('') || '<div class="muted">暂无</div>'}
@@ -451,15 +446,13 @@ async function renderHealth() {
         <div class="cell"><b>${fmtBytes(h.cacheBytes)}</b><span>缓存占用</span></div>
       </div>
       <div class="panel">
-        <div class="panel-hd"><span class="t">数据与索引</span><span class="s">${h.missing || h.emptyAlbum || h.orphanImages || h.noThumb || h.noSec ? '有项目需要处理' : '全部正常'}</span></div>
+        <div class="panel-hd"><span class="t">数据与索引</span><span class="s">${h.missing || h.noThumb || h.noSec ? '有项目需要处理' : '全部正常'}</span></div>
         <div class="panel-bd" style="padding-top:2px">
           <div class="hc-row"><span class="k">数据库完整性</span><span class="v">${bad(h.integrity !== 'ok', h.integrity)}</span></div>
           <div class="hc-row"><span class="k">最近扫描</span><span class="v">${esc(h.lastScan || '尚未扫描')} · 扫描记录 ${h.scanRuns} 条</span><span class="acts"><button class="btn sm ghost" data-hcfix="prune">清理旧记录</button></span></div>
           <div class="hc-row"><span class="k">WAL</span><span class="v">${fmtBytes(h.walSize)}</span><span class="acts"><button class="btn sm ghost" data-hcfix="maintenance">数据库维护</button></span></div>
           <div class="hc-row"><span class="k">索引文件缺失</span><span class="v">${bad(h.missing, h.missing ? h.missing + ' 条（路径不存在）' : '全部正常')}</span><span class="acts">${h.missing ? '<button class="btn sm ghost" id="hcReconcile">隐藏失效记录</button>' : ''}<button class="btn sm ghost" id="hcRescan">重建索引</button></span></div>
-          <div class="hc-row"><span class="k">图集体积</span><span class="v">${bad(h.emptyAlbum, h.emptyAlbum ? h.emptyAlbum + ' 个体积为 0' : '正常')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="albumSizes">重算体积</button></span></div>
-          <div class="hc-row"><span class="k">孤儿图集记录</span><span class="v">${bad(h.orphanImages, h.orphanImages ? h.orphanImages + ' 条' : '正常')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="orphans">清理</button></span></div>
-          <div class="hc-row"><span class="k">视频封面</span><span class="v">${bad(h.noThumb, h.noThumb ? h.noThumb + ' 条没有封面' : '全部有封面')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="thumbs">重新获取封面</button></span></div>
+                    <div class="hc-row"><span class="k">视频封面</span><span class="v">${bad(h.noThumb, h.noThumb ? h.noThumb + ' 条没有封面' : '全部有封面')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="thumbs">重新获取封面</button></span></div>
           <div class="hc-row"><span class="k">作者 MID</span><span class="v">${bad(h.noSec, h.noSec ? h.noSec + ' 位缺失' : '全部齐全')}</span><span class="acts"><button class="btn sm ghost" id="hcRepair">去修复中心</button></span></div>
         </div>
       </div>
@@ -474,7 +467,7 @@ async function renderHealth() {
         </div>
         <div class="panel"><div class="panel-hd"><span class="t">缓存明细</span><span class="s">${fmtBytes(h.cacheBytes)}</span><div class="acts"><button class="btn sm ghost" id="hcCache">缓存管理</button></div></div>
           <div class="panel-bd" style="padding-top:2px">
-            ${[['thumbs', '缩略图'], ['avatars', '头像'], ['music', '背景音乐'], ['transcode', '转码产物']].map(([k, label]) => `<div class="hc-row"><span class="k">${label}</span><span class="v">${fmtBytes((h.cache[k] || {}).bytes)} · ${(h.cache[k] || {}).count || 0} 个文件</span><span class="acts"><button class="btn sm ghost" data-cache-clear="${k}">清理</button></span></div>`).join('')}
+            ${[['thumbs', '缩略图'], ['avatars', '头像'], ['transcode', '转码产物']].map(([k, label]) => `<div class="hc-row"><span class="k">${label}</span><span class="v">${fmtBytes((h.cache[k] || {}).bytes)} · ${(h.cache[k] || {}).count || 0} 个文件</span><span class="acts"><button class="btn sm ghost" data-cache-clear="${k}">清理</button></span></div>`).join('')}
           </div>
         </div>
       </div>
@@ -522,8 +515,7 @@ async function renderHealth() {
       return;
     }
     if (fix === 'prune' && !confirm('清理旧的扫描记录？只删除过期的扫描历史，不影响作品和作者。')) return;
-    if (fix === 'orphans' && !confirm('清理孤儿图集记录？会删除数据库里已找不到对应作品的图集图片记录。')) return;
-    b.disabled = true;
+        b.disabled = true;
     const r = await window.idy.healthFix(fix).catch((e) => ({ ok: false, error: e.message }));
     toast(r && r.ok ? '已修复' : '修复失败：' + ((r && r.error) || ''));
     renderHealth();

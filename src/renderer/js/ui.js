@@ -197,7 +197,7 @@ async function selAction(act) {
     }
     toast(`转码完成 ${ok}/${ids.length}（已存在的直接跳过）`);
   } else if (act === 'archive') {
-    if (!confirm(`把选中的 ${ids.length} 条视频移进「作者/年份」目录并更新索引？图集会跳过。`)) return;
+    if (!confirm(`把选中的 ${ids.length} 条视频移进「作者/年份」目录并更新索引？`)) return;
     const r = await window.idy.archiveWorks(ids).catch((e) => ({ ok: false, error: e.message }));
     toast(r && r.ok ? `已归档 ${r.moved} 条，跳过 ${r.skipped.length} 条` : '归档失败：' + ((r && r.error) || ''));
     await refreshState();
@@ -251,7 +251,7 @@ document.addEventListener('contextmenu', async (e) => {
     { label: '复制作品文案', run: () => copyText(w.desc || w.title || '', '已复制文案') },
     ...(dyUrl ? [
       { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
-      { label: w.kind === 'album' ? '在浏览器打开B站原图集' : '在浏览器打开B站原片', run: () => window.idy.openExternal(dyUrl) },
+      { label: '在浏览器打开B站原片', run: () => window.idy.openExternal(dyUrl) },
     ] : []),
     { sep: true },
     { label: '加入合集 / 标签', run: () => openCollectionPicker(id) },
@@ -274,7 +274,7 @@ document.addEventListener('contextmenu', async (e) => {
       if (routeAlive(epoch)) renderRoute();
     } },
     { label: '按作者归档到年份目录', run: async () => {
-      if (!confirm('把这条视频移动到作者的年份目录并更新索引？（图集不支持归档）')) return;
+      if (!confirm('把这条视频移动到作者的年份目录并更新索引？')) return;
       const r = await window.idy.archiveWorks([id]).catch((e) => ({ ok: false, error: e.message }));
       toast(r && r.ok && r.moved ? '已归档' : '未归档：' + ((r && r.skipped && r.skipped[0] && r.skipped[0].reason) || (r && r.error) || ''));
     } }
@@ -340,7 +340,7 @@ $('#player').addEventListener('contextmenu', (e) => {
     { label: '复制作品文案', run: () => copyText(w.desc || w.title || '', '已复制文案') },
     ...(dyUrl ? [
       { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
-      { label: w.kind === 'album' ? '用浏览器打开B站原图集' : '用浏览器打开B站原视频', run: () => window.idy.openExternal(dyUrl) },
+      { label: '用浏览器打开B站原视频', run: () => window.idy.openExternal(dyUrl) },
     ] : []),
     { sep: true },
     {
@@ -359,8 +359,7 @@ $('#player').addEventListener('contextmenu', (e) => {
         }
       }
     },
-    ...(w.kind !== 'album' && !w.remote ? [{ label: '切到小窗播放', run: () => $('#miniBtn').click() }] : []),
-    ...(w.kind === 'album' ? [{ label: '导出整本图集', run: async () => { toast('正在导出…'); const r = await window.idy.albumExport(w.id).catch((e) => ({ error: e.message })); toast(!r ? '已取消导出' : (r.dir ? '已导出 ' + r.n + ' 张到 ' + r.dir : '导出失败：' + (r.error || ''))); } }] : []),
+    ...(!w.remote ? [{ label: '切到小窗播放', run: () => $('#miniBtn').click() }] : []),
     ...(w.authorId ? [{ label: '去作者主页', run: () => { closePlayer(); location.hash = '#/author/' + w.authorId; } }] : [])
   ]);
 });
@@ -446,7 +445,7 @@ $('#shareBtn').onclick = () => {
 };
 $('#miniBtn').onclick = async () => {
   if (!playerWork) return;
-  if (playerWork.kind === 'album' || playerWork.remote) return toast('这条作品不支持小窗播放');
+  if (playerWork.remote) return toast('这条作品不支持小窗播放');
   const id = playerWork.id;
   const r = await window.idy.miniOpen(id).catch((e) => ({ error: e.message }));
   if (!r || r.error) return toast('小窗打开失败：' + ((r && r.error) || ''));
@@ -454,7 +453,5 @@ $('#miniBtn').onclick = async () => {
   toast('已切换到小窗播放');
 };
 window.idy.onMiniExpand((id) => { window.idy.work(id).then((w) => w && openPlayer(w)); });
-$('#prevBtn').onclick = () => { if (playerWork && playerWork.images && playerWork.images.length) { albumIndex = (albumIndex - 1 + playerWork.images.length) % playerWork.images.length; showAlbumImage(); startAlbumAuto(); } };
-$('#nextBtn').onclick = () => { if (playerWork && playerWork.images && playerWork.images.length) { albumIndex = (albumIndex + 1) % playerWork.images.length; showAlbumImage(); startAlbumAuto(); } };
 
 /* 快捷键：可自定义，绑定存 localStorage，冲突会提示 */

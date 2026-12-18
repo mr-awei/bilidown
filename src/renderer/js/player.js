@@ -5,6 +5,7 @@
 /* ---------- player ---------- */
 const VOL_KEY = 'idy-volume';
 const MUTE_KEY = 'idy-muted';
+let transcoding = false;
 function savedVolume() {
   const raw = localStorage.getItem(VOL_KEY);
   const v = Number(raw);
@@ -25,8 +26,6 @@ function setVolume(v) {
       try { localStorage.removeItem(MUTE_KEY); } catch { }
     }
   }
-  const bgm = $('#bgm');
-  if (bgm) bgm.volume = n;
   const slider = $('#vol');
   if (slider) slider.value = n;
   const mb = $('#muteBtn');
@@ -92,99 +91,6 @@ function bumpStage(dir) {
   st.classList.add(dir > 0 ? 'sw-up' : 'sw-down');
   setTimeout(() => st.classList.remove('sw-up', 'sw-down'), 280);
 }
-
-/* 图集背景音乐 */
-let bgmOn = true;
-let albumTimer = 0;
-let albumPaused = false;
-let transcoding = false;
-function stopAlbumAuto() {
-  if (albumTimer) { clearInterval(albumTimer); albumTimer = 0; }
-}
-function setAlbumPaused(v) {
-  albumPaused = v;
-}
-function toggleAlbumPause() {
-  if (!playerWork || playerWork.kind !== 'album') return;
-  const a = $('#bgm');
-  if (albumPaused) {
-    setAlbumPaused(false);
-    startAlbumAuto();
-    if (bgmOn && a && a.src) a.play().catch(() => { });
-    toast('继续播放');
-  } else {
-    setAlbumPaused(true);
-    stopAlbumAuto();
-    if (a) a.pause();
-    toast('已暂停');
-  }
-}
-function startAlbumAuto() {
-  stopAlbumAuto();
-  if (albumPaused) return;
-  albumTimer = setInterval(() => {
-    const imgs = (playerWork && playerWork.images) || [];
-    if (playerWork && playerWork.kind === 'album' && imgs.length > 1) {
-      // 一轮看到最后一张 → 记「看完」，这类图集在首页会被降权
-      if (albumIndex >= imgs.length - 1) window.idy.saveWatch(playerWork.id, imgs.length, imgs.length, true);
-      albumIndex = (albumIndex + 1) % imgs.length;
-      showAlbumImage();
-    }
-  }, 4000);
-}
-function stopBgm() {
-  stopAlbumAuto();
-  const a = $('#bgm');
-  if (!a) return;
-  a.pause();
-  a.removeAttribute('src');
-  a.load();
-  $('#bgmBtn').classList.add('hidden');
-}
-let bgmMissing = false;
-async function playAlbumBgm(w) {
-  const a = $('#bgm');
-  const btn = $('#bgmBtn');
-  bgmMissing = false;
-  const m = await window.idy.albumMusic(w.id).catch(() => null);
-  if (!m || !playerWork || playerWork.id !== w.id) {
-    // 没音乐也把按钮显示出来：点一下可以手动选本地音频
-    bgmMissing = true;
-    btn.classList.remove('hidden', 'on');
-    btn.title = '这条图集没有背景音乐，点击手动选择本地音频';
-    $('#bgmName').textContent = '无BGM';
-    return;
-  }
-  a.src = m.url;
-  a.volume = savedVolume();
-  a.muted = !bgmOn;
-  btn.classList.remove('hidden');
-  btn.classList.toggle('on', bgmOn);
-  btn.title = [m.title || '原声', m.author].filter(Boolean).join(' · ');
-  $('#bgmName').textContent = m.title ? (m.title.length > 10 ? m.title.slice(0, 10) + '…' : m.title) : '原声';
-  a.play().catch(() => { });
-}
-$('#albumImg').onclick = () => toggleAlbumPause();
-$('#bgmBtn').onclick = async () => {
-  if (bgmMissing && playerWork) {
-    const r = await window.idy.pickMusic(playerWork.id).catch(() => null);
-    if (!r || !r.url) return;
-    bgmMissing = false;
-    const a = $('#bgm');
-    a.src = r.url;
-    a.muted = !bgmOn;
-    a.play().catch(() => { });
-    $('#bgmBtn').classList.add('on');
-    $('#bgmName').textContent = (r.title || '本地音频').slice(0, 10);
-    toast('已换上本地背景音乐');
-    return;
-  }
-  bgmOn = !bgmOn;
-  const a = $('#bgm');
-  a.muted = !bgmOn;
-  $('#bgmBtn').classList.toggle('on', bgmOn);
-  if (bgmOn) a.play().catch(() => { });
-};
 
 /* 队列可视化 */
 function renderQueue() {
@@ -266,15 +172,11 @@ document.addEventListener('pointerdown', (e) => {
 $$('#pMore .rail-act').forEach((b) => b.addEventListener('click', () => setTimeout(closeMore, 10)));
 $('#shotBtn').onclick = async () => {
   if (!playerWork) return;
-  if (playerWork.kind === 'album') {
-    const r = await window.idy.saveAlbumImage(playerWork.id, albumIndex);
-    return toast(!r ? '已取消' : (r.path ? '已保存原图：' + r.path : '保存失败'));
-  }
   if (!$('#vid').videoWidth) return toast('画面还没就绪');
   openTimeline('frame');
 };
 $('#gifBtn').onclick = () => {
-  if (!playerWork || playerWork.kind === 'album') return;
+  if (!playerWork) return;
   openTimeline('gif');
 };
 

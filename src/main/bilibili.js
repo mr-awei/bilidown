@@ -453,17 +453,17 @@ class Bilibili {
   async self() {
     const data = await this.http('/x/web-interface/nav').catch(() => null);
     if (!data || !data.isLogin) return null;
+    const rel = await this.http('/x/relation/stat', { vmid: data.mid }).catch(() => null);
     return normalizeUser({
       mid: data.mid, name: data.uname, sign: '', face: data.face,
-      archive_count: 0, fans: data.fans, following: 0,
+      archive_count: 0, fans: Number((rel && rel.follower) || data.fans || 0),
+      following: Number((rel && rel.following) || 0),
     });
   }
 
   _self() { return this.self(); }
 
-  // 登录态接口占位（B 站收藏夹/关注列表，首版按原通道形状返回空，未登录给 needLogin）
-  async liked() { const me = await this.self().catch(() => null); return me ? { items: [], hasMore: false } : { items: [], needLogin: true }; }
-  async collections() { const me = await this.self().catch(() => null); return me ? { items: [], hasMore: false } : { items: [], needLogin: true }; }
+  // 关注列表（B站接口 /x/relation/followings）
   async following(offset = 0, count = 20) {
     const me = await this.self().catch(() => null);
     if (!me) return { items: [], hasMore: false, total: 0, needLogin: true };

@@ -105,7 +105,7 @@ async function renderSettings() {
     <div class="set-layout">
       <aside class="set-nav" id="setNav">${nav.map(([k, t, ic]) => `<button data-sec-btn="${k}" class="${settingsSec === k ? 'on' : ''}"><span class="ic">${ic}</span>${t}</button>`).join('')}</aside>
       <div class="set-pane">
-      ${sec('look', '通用', '外观、缩放与播放偏好', `
+      ${sec('look', '通用', '外观与播放偏好', `
         <div class="set-group-t">外观</div>
         <div class="panel">
           <div class="panel-row"><span class="k">主题<small>深色 / 浅色</small></span><span class="v" id="themeVal">${dark ? '深色' : '浅色'}</span><span class="acts">${sw('themeRow', dark)}</span></div>
@@ -168,7 +168,7 @@ async function renderSettings() {
       ${sec('dy', 'B站与作者', '账号登录、作者资料、置顶补齐与接口自检', `
         <div class="set-group-t">账号与同步</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">账号登录</span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取我的点赞 / 收藏 / 关注</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
+          <div class="panel-row"><span class="k">账号登录</span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取我的关注列表</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
           <div class="panel-row"><span class="k">作者资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
           <div class="panel-row"><span class="k">自动追更下载<small>检查关注作者更新时自动下新作品（最多 5 条/作者）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
         </div>
@@ -593,7 +593,7 @@ async function renderSettings() {
           <span class="muted">${fmtBytes(b.size)} · ${new Date(b.at).toLocaleString()} · ${b.kind === 'auto' ? '自动' : b.kind === 'pre-restore' ? '恢复前快照' : '手动'}</span>
           ${info && info.ok !== false ? `<span class="muted">${info.authors} 作者 / ${info.works} 作品 / ${info.images} 图${
             (() => {
-              const cur = (STATE.stats.works || 0) + (STATE.stats.albums || 0);
+              const cur = STATE.stats.works || 0;
               const diff = info.works - cur;
               if (!diff) return ' · 与当前一致';
               return diff > 0 ? ` · 比当前多 ${diff} 条` : ` · 比当前少 ${-diff} 条`;
@@ -604,7 +604,7 @@ async function renderSettings() {
           <button class="btn sm ghost" data-bkp-restore="${esc(b.path)}">整库恢复</button>
           <select class="mini-sel" data-bkp-table="${esc(b.path)}">
             <option value="">单表回滚…</option>
-            ${[['work', '作品'], ['author', '作者'], ['collection', '合集'], ['collection_item', '合集条目'], ['watch', '观看记录'], ['fav', '收藏'], ['comment', '评论'], ['mix', '合集与混剪'], ['work_image', '图集图片']].map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+            ${[['work', '作品'], ['author', '作者'], ['collection', '合集'], ['collection_item', '合集条目'], ['watch', '观看记录'], ['fav', '收藏'], ['comment', '评论']].map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
           </select>
         </div>
       </div>`).join('');
