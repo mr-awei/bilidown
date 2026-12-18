@@ -16,12 +16,12 @@ function showScanBar(p) {
   const running = p && !['done', 'error'].includes(p.phase);
   bar.classList.toggle('hidden', !running);
   if (!running) return;
-  // 目录遍历结束后还有「写库 / 整理作者资料」两段，进度条不能停在 100% 让人以为卡死
+  // 目录遍历结束后还有「写库 / 整理UP主资料」两段，进度条不能停在 100% 让人以为卡死
   if (p.phase === 'backfill') {
-    $('#scanText').textContent = `整理作者资料 ${p.authors || 0} 位…`;
+    $('#scanText').textContent = `整理UP主资料 ${p.authors || 0} 位…`;
     $('#scanFill').style.width = '100%';
     const v0 = $('#scanProgVal');
-    if (v0) v0.textContent = `整理作者资料 ${p.authors || 0} 位…`;
+    if (v0) v0.textContent = `整理UP主资料 ${p.authors || 0} 位…`;
     return;
   }
   const pct = Math.max(0, Math.min(100, Math.round(p.percent || 0)));
@@ -35,7 +35,7 @@ function showScanBar(p) {
   const cb = $('#scanCancelBtn');
   if (cb) cb.classList.remove('hidden');
 }
-$('#scanStopBtn').onclick = async () => { await window.idy.scanCancel(); toast('已请求取消，处理完当前作者即停'); };
+$('#scanStopBtn').onclick = async () => { await window.idy.scanCancel(); toast('已请求取消，处理完当前UP主即停'); };
 if (window.idy.onTrayNav) window.idy.onTrayNav((route) => { if (typeof route === 'string' && route.startsWith('#/')) location.hash = route; });
 
 // 采集结束汇总弹窗（完成或手动停止都弹，必须手动确认，不自动消失）
@@ -48,17 +48,17 @@ function showCollectDone(s) {
   $('#collectDoneTitle').textContent = s.riskAbort ? '已触发风控保护并停止' : (s.stopped ? '采集已停止' : (s.error ? '采集异常结束' : '采集完成'));
   const parts = [];
   if (s.riskAbort) {
-    parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b);font-weight:600">连续多位作者被B站限流或要求验证，已自动熔断，避免继续消耗当前登录态。</div>`);
+    parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b);font-weight:600">连续多位UP主被B站限流或要求验证，已自动熔断，避免继续消耗当前登录态。</div>`);
     if (s.riskReason) parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b)">${esc(s.riskReason)}</div>`);
     parts.push(`<div class="muted" style="margin-bottom:8px">建议等待 10～30 分钟、降低并发/增大请求间隔，或重新登录后再用「续采未完成」；不要立刻反复全量重试。</div>`);
   }
   parts.push(`<div style="font-weight:600;margin-bottom:4px">本次采集${s.riskAbort ? '因风控保护中止' : (s.stopped ? '（已手动停止）' : '')}${s.mode === 'full' ? ' · 全量补漏' : ' · 增量采集'}</div>`);
-  parts.push(`<div>共采集 <b>${total}</b> 位作者：成功 <b style="color:var(--ok,#3ecf8e)">${ok}</b> 位，异常 <b style="color:var(--bad,#ef5b5b)">${fail}</b> 位${stopped ? `，未完成 <b>${stopped}</b> 位` : ''}</div>`);
-  parts.push(`<div>共采集作品 <b>${Number(s.works || 0)}</b> 条：成功下载 <b style="color:var(--ok,#3ecf8e)">${Number(s.downloaded || 0)}</b> 条，跳过 <b>${Number(s.skipped || 0)}</b> 条，下载失败 <b style="color:var(--bad,#ef5b5b)">${Number(s.downloadFailed || 0)}</b> 条</div>`);
+  parts.push(`<div>共采集 <b>${total}</b> 位UP主：成功 <b style="color:var(--ok,#3ecf8e)">${ok}</b> 位，异常 <b style="color:var(--bad,#ef5b5b)">${fail}</b> 位${stopped ? `，未完成 <b>${stopped}</b> 位` : ''}</div>`);
+  parts.push(`<div>共采集视频 <b>${Number(s.works || 0)}</b> 条：成功下载 <b style="color:var(--ok,#3ecf8e)">${Number(s.downloaded || 0)}</b> 条，跳过 <b>${Number(s.skipped || 0)}</b> 条，下载失败 <b style="color:var(--bad,#ef5b5b)">${Number(s.downloadFailed || 0)}</b> 条</div>`);
   if (s.error) parts.push(`<div style="margin-top:8px;color:var(--bad,#ef5b5b)">任务异常：${esc(s.error)}</div>`);
   if (Array.isArray(s.errors) && s.errors.length) {
     parts.push(`<div style="margin-top:10px;font-weight:600">异常明细（${s.errors.length}）</div>`);
-    parts.push(`<div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px">${s.errors.slice(0, 200).map((e) => `<div style="padding:2px 0">• <b>${esc(e.author || '作者')}</b>：${esc(e.reason || '未知异常')}</div>`).join('')}</div>`);
+    parts.push(`<div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px">${s.errors.slice(0, 200).map((e) => `<div style="padding:2px 0">• <b>${esc(e.author || 'UP主')}</b>：${esc(e.reason || '未知异常')}</div>`).join('')}</div>`);
   }
   $('#collectDoneBody').innerHTML = parts.join('');
   m.classList.remove('hidden');
@@ -78,7 +78,7 @@ window.idy.onScan((p) => {
     $('#scanBar').classList.add('hidden');
     const cb = $('#scanCancelBtn');
     if (cb) cb.classList.add('hidden');
-    toast(`索引完成：${p.authors} 位作者 / ${fmtCount(p.works)} 条作品${p.stopped ? '（已取消，未处理的作者保持原样）' : ''}`);
+    toast(`索引完成：${p.authors} 位UP主 / ${fmtCount(p.works)} 条视频${p.stopped ? '（已取消，未处理的UP主保持原样）' : ''}`);
     refreshState();
     // 后台扫描结束不再重建当前页面：整页重排是「屏幕跳动」的主要来源
     if (feed && feed.items.length === 0 && (location.hash === '#/home' || location.hash === '#/featured' || location.hash === '#/hot' || location.hash === '')) renderRoute();
@@ -100,7 +100,7 @@ window.idy.onDyProgress((p) => {
     const st = $('#dyStop');
     if (st) st.classList.remove('hidden');
   }
-  if (p.phase === 'done') toast(`B站同步完成：${p.authors} 位作者资料 / ${p.works} 条作品数据`);
+  if (p.phase === 'done') toast(`B站同步完成：${p.authors} 位UP主资料 / ${p.works} 条视频数据`);
   if (p.phase === 'error') toast('B站同步失败：' + p.message);
   if (p.phase === 'done' || p.phase === 'error') {
     const sb = $('#dySyncAll');
@@ -168,7 +168,7 @@ window.addEventListener('drop', async (e) => {
   toast(`正在导入 ${paths.length} 项…`);
   const r = await window.idy.importPaths(paths).catch((err) => ({ error: err.message }));
   if (!r || r.error) return toast('导入失败：' + ((r && r.error) || ''));
-  toast(`已导入 ${r.works} 条作品 / ${r.authors} 个作者`);
+  toast(`已导入 ${r.works} 条视频 / ${r.authors} 个UP主`);
   refreshState();
   if (location.hash === hashBeforeImport) renderRoute();
 });
@@ -190,7 +190,7 @@ window.addEventListener('drop', async (e) => {
       return;
     }
     if (tv) tv.textContent = '已完成';
-    refreshState().then((s) => { if (c) c.textContent = `${fmtCount(s.stats.works || 0)} 条本地作品`; }).catch(() => { });
+    refreshState().then((s) => { if (c) c.textContent = `${fmtCount(s.stats.works || 0)} 条本地视频`; }).catch(() => { });
   });
   setTimeout(() => window.idy.prewarmThumbs().catch(() => { }), 1500);
 })();

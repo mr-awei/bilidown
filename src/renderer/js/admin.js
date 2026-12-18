@@ -15,13 +15,13 @@ async function renderCollections() {
       <div class="mt">${esc(c.name)} · ${c.count}</div></div>`).join('') || '<div class="muted">还没有合集</div>'}</div>
     <div class="set-group-t">标签 ${tags.length}</div><div class="tag-row">${tags.map((c) => `<span class="tag-pill" data-col="${c.id}">${esc(c.name)} ${c.count}</span>`).join('') || '<div class="muted">还没有标签</div>'}</div></div>`;
   $('#colNew').onclick = async () => {
-    const name = await askText('新建合集', { placeholder: '例如：骑行合集', hint: '合集给整本，标签给单条作品' });
+    const name = await askText('新建合集', { placeholder: '例如：骑行合集', hint: '合集给整本，标签给单条视频' });
     if (!name) return;
     await window.idy.colSave(name, null, 'collection');
     renderCollections();
   };
   $('#tagNew').onclick = async () => {
-    const name = await askText('新建标签', { placeholder: '例如：雨天', hint: '标签可以打在单条作品上' });
+    const name = await askText('新建标签', { placeholder: '例如：雨天', hint: '标签可以打在单条视频上' });
     if (!name) return;
     await window.idy.colSave(name, null, 'tag');
     renderCollections();
@@ -37,14 +37,14 @@ async function renderCol(id) {
   if (!c) { toast('合集不存在'); return location.hash = '#/collections'; }
   if (feed) { feed.destroy(); feed = null; }
   const total = Number(c.count || 0);
-  $('#page').innerHTML = pageShell(c.name, `${total} 条作品`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出文案</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
+  $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button><button class="btn sm ghost" id="colCapcut">剪映素材包</button>`, true) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空合集</div>`);
   $('#colRename').onclick = async () => { const name = await askText('重命名', { value: c.name }); if (name) { await window.idy.colSave(name, id); renderRoute(); } };
-  $('#colDel').onclick = async () => { if (!confirm(`删除合集「${c.name}」？（作品文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
+  $('#colDel').onclick = async () => { if (!confirm(`删除合集「${c.name}」？（视频文件不受影响）`)) return; await window.idy.colDel(id); location.hash = '#/collections'; };
   const ex = $('#colExport');
   if (ex) ex.onclick = async () => {
     const r = await window.idy.exportDesc({ type: 'collection', id }).catch(() => null);
-    toast(r ? `已导出 ${r.n} 条文案` : '已取消导出');
+    toast(r ? `已导出 ${r.n} 条标题` : '已取消导出');
   };
     const cc = $('#colCapcut');
   if (cc) cc.onclick = async () => {
@@ -65,10 +65,14 @@ async function openCollectionPicker(workId) {
   showCtx(Math.round(window.innerWidth / 2 - 100), 180, [
     ...list.map((c) => ({
       label: (has.includes(c.id) ? '✓ ' : '') + c.name, hint: c.kind === 'tag' ? '标签' : `${c.count} 条`,
-      run: async () => { has.includes(c.id) ? await window.idy.colRemove(c.id, workId) : await window.idy.colAdd(c.id, workId); toast('已更新合集'); }
+      run: async () => {
+        if (has.includes(c.id)) { await window.idy.colRemove(c.id, workId); toast(`已从${c.kind === 'tag' ? '标签' : '合集'}移出`); }
+        else { await window.idy.colAdd(c.id, workId); toast(`已加入${c.kind === 'tag' ? '标签' : '合集'}`); }
+      }
     })),
     { sep: true },
-    { label: '＋ 新建合集', run: async () => { const name = await askText('新建合集', { placeholder: '合集名称' }); if (name) { const r = await window.idy.colSave(name, null); if (r) await window.idy.colAdd(r.id, workId); toast('已加入新合集'); } } }
+    { label: '＋ 新建合集', run: async () => { const name = await askText('新建合集', { placeholder: '合集名称' }); if (name) { const r = await window.idy.colSave(name, null, 'collection'); if (r) await window.idy.colAdd(r.id, workId); toast('已加入新合集'); } } },
+    { label: '＋ 新建标签', run: async () => { const name = await askText('新建标签', { placeholder: '标签名称' }); if (name) { const r = await window.idy.colSave(name, null, 'tag'); if (r) await window.idy.colAdd(r.id, workId); toast('已加入新标签'); } } }
   ]);
 }
 
@@ -134,7 +138,7 @@ async function renderDashboard() {
       <div class="stat-grid-lg">
         <div class="cell"><b>${rate}%</b><span>扫描成功率（近 ${t.total} 次）</span></div>
         <div class="cell"><b>${t.avgMs ? (t.avgMs / 1000).toFixed(1) + 's' : '--'}</b><span>平均耗时</span></div>
-        <div class="cell"><b>${fmtCount(d.stats.works || 0)}</b><span>本地作品</span></div>
+        <div class="cell"><b>${fmtCount(d.stats.works || 0)}</b><span>本地视频</span></div>
         <div class="cell"><b>${fmtCount(d.backup.count || 0)}</b><span>备份份数</span></div>
       </div>
       <div class="panel"><div class="panel-hd"><span class="t">每次扫描耗时</span><span class="s">绿=成功 灰=中断/失败</span></div>
@@ -191,16 +195,16 @@ async function renderLogs() {
   };
 }
 
-/* ---------- 账号修复中心 ---------- */
+/* ---------- UP主资料修复 ---------- */
 async function renderRepair() {
   const epoch = ROUTE_EPOCH;
   const data = await window.idy.repairList().catch(() => ({ authors: [], missingPinned: [] }));
   if (!routeAlive(epoch)) return;
   const authors = data.authors || [];
   const missing = data.missingPinned || [];
-  $('#page').innerHTML = pageShell('账号修复中心', '缺 MID / 缺头像 / 置顶未同步，集中处理', '', true) +
+  $('#page').innerHTML = pageShell('UP主资料修复', '缺 MID / 缺头像 / 置顶未同步，集中处理', '', true) +
     `<div class="pg">
-      <div class="panel"><div class="panel-hd"><span class="t">待修复作者</span><span class="s">${authors.length} 位</span>
+      <div class="panel"><div class="panel-hd"><span class="t">待修复UP主</span><span class="s">${authors.length} 位</span>
         <div class="acts"><button class="btn sm" id="repairPins">补齐置顶</button></div></div>
         ${authors.length ? `<div class="panel-bd" style="padding-top:2px">${authors.map((a) => `
           <div class="hc-row">
@@ -208,9 +212,9 @@ async function renderRepair() {
             <span class="v">${a.issues.map((x) => `<span class="tag-pill">${esc(x)}</span>`).join(' ')}</span>
             <span class="acts"><button class="btn sm ghost" data-repair-input="${a.id}" data-name="${esc(a.name)}">填链接</button>
             <button class="btn sm ghost" data-repair-search="${a.id}" data-name="${esc(a.name)}">搜候选</button></span>
-          </div>`).join('')}</div>` : '<div class="panel-bd muted" style="padding-top:8px">全部作者状态正常</div>'}
+          </div>`).join('')}</div>` : '<div class="panel-bd muted" style="padding-top:8px">全部UP主状态正常</div>'}
       </div>
-      <div class="panel"><div class="panel-hd"><span class="t">本地缺失的置顶作品</span><span class="s">${missing.length} 条</span>
+      <div class="panel"><div class="panel-hd"><span class="t">本地缺失的置顶视频</span><span class="s">${missing.length} 条</span>
         <div class="acts"><button class="btn sm ghost" id="repairAvatars">补全部头像</button></div></div>
         ${missing.length ? `<div class="panel-bd" style="padding-top:2px">${missing.slice(0, 50).map((m) => `
           <div class="hc-row">
@@ -218,7 +222,7 @@ async function renderRepair() {
             <span class="v muted">${esc(m.awemeId)}</span>
             <span class="acts"><button class="btn sm" data-open-video="${esc(m.awemeId)}">打开原片</button>
             <button class="btn sm ghost" data-copy-video="${esc(m.url)}">复制链接</button></span>
-          </div>`).join('')}</div>` : '<div class="panel-bd muted" style="padding-top:8px">没有缺失的置顶作品</div>'}
+          </div>`).join('')}</div>` : '<div class="panel-bd muted" style="padding-top:8px">没有缺失的置顶视频</div>'}
       </div>
     </div>`;
   // 每个动作都要有明确反馈：之前异常被吞掉，看起来就是「点了没反应」
@@ -246,7 +250,7 @@ async function renderRepair() {
   if ($('#repairPins')) $('#repairPins').onclick = (e) => {
     const btn = e.currentTarget;
     btn.disabled = true; btn.textContent = '补齐中…';
-    toast('已开始补齐置顶（每位作者间隔 8 秒，可到设置页看进度）');
+    toast('已开始补齐置顶（每位UP主间隔 8 秒，可到设置页看进度）');
     window.idy.dySyncPins().then((r) => {
       if (!btn.isConnected) return;
       if (r && r.ok === false && r.running) { toast('置顶补齐已在进行中，可到设置页看进度'); btn.disabled = false; btn.textContent = '补齐置顶'; return; }
@@ -260,7 +264,7 @@ async function renderRepair() {
     toast('正在补齐缺失头像…');
     window.idy.dyFillAvatars().then((r) => {
       if (r && r.ok === false) toast('补齐失败：' + (r.error || ''));
-      else toast(r && r.total !== undefined ? `已补 ${r.ok} / ${r.total} 位作者头像` : '头像补齐完成');
+      else toast(r && r.total !== undefined ? `已补 ${r.ok} / ${r.total} 位UP主头像` : '头像补齐完成');
       if (btn.isConnected) renderRepair();
     }).catch((err) => { toast('补齐失败：' + err.message); btn.disabled = false; btn.textContent = '补全部头像'; });
   };
@@ -286,7 +290,7 @@ async function renderRepair() {
     try {
       i = await pickModal(`为「${b.dataset.name}」选择B站账号`, list.map((c) => ({
         title: c.nickname || '(无昵称)',
-        sub: `${fmtCount(c.followerCount)} 粉 · ${fmtCount(c.workCount)} 作品 · ${String(c.secUid || '').slice(0, 22)}…`,
+        sub: `${fmtCount(c.followerCount)} 粉 · ${fmtCount(c.workCount)} 视频 · ${String(c.secUid || '').slice(0, 22)}…`,
         avatar: c.avatar,
       })));
     } catch (e) { return toast('候选弹窗失败：' + e.message); }
@@ -310,11 +314,11 @@ async function renderStorage() {
   const s = await window.idy.storageStats().catch(() => null);
   if (!routeAlive(epoch)) return;
   if (!s) { $('#page').innerHTML = `<div class="empty"><div class="big">!</div>存储分析失败</div>`; return; }
-  $('#page').innerHTML = pageShell('存储分析', '按作者与类型统计，检测重复文件', '', true) +
+  $('#page').innerHTML = pageShell('存储分析', '按UP主与类型统计，检测重复文件', '', true) +
     `<div class="pg">
       <div class="stat-grid-lg">
         <div class="cell"><b>${fmtBytes(s.total.bytes)}</b><span>素材总体积</span></div>
-        <div class="cell"><b>${fmtCount(s.total.n)}</b><span>作品数</span></div>
+        <div class="cell"><b>${fmtCount(s.total.n)}</b><span>视频数</span></div>
         <div class="cell"><b id="dupGroups">…</b><span>重复组</span></div>
         <div class="cell"><b id="dupBytes">…</b><span>可释放空间</span></div>
       </div>
@@ -322,7 +326,7 @@ async function renderStorage() {
       <div class="panel"><div class="panel-hd"><span class="t">按类型</span></div><div class="bars" style="padding:12px 18px 16px">
         ${(s.byKind || []).filter((k) => k.kind === 'video').map((k) => `<div class="bar-row"><span>视频</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(k.bytes / Math.max(1, s.total.bytes) * 100)}%"></div></div><span>${fmtBytes(k.bytes)} · ${k.n} 条</span></div>`).join('')}
       </div></div>
-      <div class="panel"><div class="panel-hd"><span class="t">占用最多的作者</span></div><div class="panel-bd" style="padding-top:2px">
+      <div class="panel"><div class="panel-hd"><span class="t">占用最多的UP主</span></div><div class="panel-bd" style="padding-top:2px">
         ${(s.byAuthor || []).map((a) => `<div class="hc-row"><span class="k">${esc(a.name)}</span><span class="v">${a.n} 条 · ${fmtBytes(a.bytes)}</span></div>`).join('') || '<div class="muted">暂无</div>'}
       </div></div>
       </div>
@@ -333,7 +337,7 @@ async function renderStorage() {
         <div id="dupBox" class="panel-bd" style="padding-top:2px"><div class="muted">按体积分组 → 头/中/尾抽样 sha1 快筛 → 整文件 sha1 确认，后台进行，可随时取消…</div></div>
       </div>
       <div class="panel"><div class="panel-hd"><span class="t">深度查重（视频内容指纹）</span><span class="s" id="nearState">…</span><div class="acts"><button class="btn sm" id="nearBtn">开始深度查重</button><button class="btn sm ghost hidden" id="nearStopBtn">取消</button></div></div>
-        <div id="nearBox" class="panel-bd" style="padding-top:2px"><div class="muted">每 2 秒抽 1 帧（最多 4 帧）算 dHash 指纹，找出「不同作品 ID、改码率/分辨率/加边角」的同内容视频。指纹缓存在库里，首次要遍历全库（较慢），取消后下次接着算。</div></div>
+        <div id="nearBox" class="panel-bd" style="padding-top:2px"><div class="muted">每 2 秒抽 1 帧（最多 4 帧）算 dHash 指纹，找出「不同视频 ID、改码率/分辨率/加边角」的同内容视频。指纹缓存在库里，首次要遍历全库（较慢），取消后下次接着算。</div></div>
       </div>
     </div>`;
   $$('[data-reveal]').forEach((b) => b.onclick = () => window.idy.reveal(b.dataset.reveal));
@@ -403,7 +407,7 @@ async function renderHealth() {
   page.innerHTML = pageShell('数据体检', '索引 / 缓存 / 日志一次看清，可修的直接修', `<button class="btn sm ghost" id="hcAgain">重新体检</button>`, true) +
     `<div class="pg">
       <div class="stat-grid-lg">
-        <div class="cell"><b>${fmtCount(h.total)}</b><span>索引作品</span></div>
+        <div class="cell"><b>${fmtCount(h.total)}</b><span>索引视频</span></div>
         <div class="cell"><b class="${h.missing ? 'hc-bad' : ''}">${h.missing}</b><span>文件缺失</span></div>
         <div class="cell"><b>${fmtBytes(h.dbSize)}</b><span>数据库</span></div>
         <div class="cell"><b>${fmtBytes(h.cacheBytes)}</b><span>缓存占用</span></div>
@@ -416,7 +420,7 @@ async function renderHealth() {
           <div class="hc-row"><span class="k">WAL</span><span class="v">${fmtBytes(h.walSize)}</span><span class="acts"><button class="btn sm ghost" data-hcfix="maintenance">数据库维护</button></span></div>
           <div class="hc-row"><span class="k">索引文件缺失</span><span class="v">${bad(h.missing, h.missing ? h.missing + ' 条（路径不存在）' : '全部正常')}</span><span class="acts">${h.missing ? '<button class="btn sm ghost" id="hcReconcile">隐藏失效记录</button>' : ''}<button class="btn sm ghost" id="hcRescan">重建索引</button></span></div>
                     <div class="hc-row"><span class="k">视频封面</span><span class="v">${bad(h.noThumb, h.noThumb ? h.noThumb + ' 条没有封面' : '全部有封面')}</span><span class="acts"><button class="btn sm ghost" data-hcfix="thumbs">重新获取封面</button></span></div>
-          <div class="hc-row"><span class="k">作者 MID</span><span class="v">${bad(h.noSec, h.noSec ? h.noSec + ' 位缺失' : '全部齐全')}</span><span class="acts"><button class="btn sm ghost" id="hcRepair">去修复中心</button></span></div>
+          <div class="hc-row"><span class="k">UP主 MID</span><span class="v">${bad(h.noSec, h.noSec ? h.noSec + ' 位缺失' : '全部齐全')}</span><span class="acts"><button class="btn sm ghost" id="hcRepair">去修复中心</button></span></div>
         </div>
       </div>
       <div class="grid-2">
@@ -477,7 +481,7 @@ async function renderHealth() {
       renderHealth();
       return;
     }
-    if (fix === 'prune' && !confirm('清理旧的扫描记录？只删除过期的扫描历史，不影响作品和作者。')) return;
+    if (fix === 'prune' && !confirm('清理旧的扫描记录？只删除过期的扫描历史，不影响视频和UP主。')) return;
         b.disabled = true;
     const r = await window.idy.healthFix(fix).catch((e) => ({ ok: false, error: e.message }));
     toast(r && r.ok ? '已修复' : '修复失败：' + ((r && r.error) || ''));
@@ -557,7 +561,7 @@ async function showComments(workId) {
   $('#cmClose').onclick = () => { commentSeq++; m.classList.add('hidden'); };
   m.onclick = (e) => { if (e.target === m) { commentSeq++; m.classList.add('hidden'); } };
   const r = await window.idy.comments(workId, { limit: 60 }).catch((e) => ({ error: e.message }));
-  // 期间关了弹窗或点了另一条作品的评论：旧请求作废，不能覆盖新内容
+  // 期间关了弹窗或点了另一条视频的评论：旧请求作废，不能覆盖新内容
   if (seq !== commentSeq || m.classList.contains('hidden')) return;
   if (!r || r.error) {
     $('#cmList').innerHTML = `<div class="empty" style="padding:26px"><div class="big">!</div>${esc((r && r.error) || '读取失败')}</div>`;
@@ -568,6 +572,6 @@ async function showComments(workId) {
       <div class="cm-u">${esc(c.user || '匿名')}</div>
       <div class="cm-t">${esc(c.text)}</div>
       <div class="cm-m">♥ ${fmtCount(c.likes)} · ${fmtDate(c.at)}</div>
-    </div>`).join('') : '<div class="empty" style="padding:26px">还没有缓存到评论，可能作品已关闭评论</div>';
+    </div>`).join('') : '<div class="empty" style="padding:26px">还没有缓存到评论，可能视频已关闭评论</div>';
 }
 

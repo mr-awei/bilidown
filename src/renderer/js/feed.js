@@ -189,7 +189,7 @@ function startFeed(mode) {
   setDensityUI();
   build();
   const c = $('#feedCount');
-  if (c) c.textContent = `${fmtCount(STATE.stats.works || 0)} 条本地作品`;
+  if (c) c.textContent = `${fmtCount(STATE.stats.works || 0)} 条本地视频`;
 }
 
 async function renderHome(mode) {
@@ -230,7 +230,7 @@ async function renderHome(mode) {
     if (!stillHome() || !$('.feed-head')) return;
     if (ups.length) {
       const bar = document.createElement('div');
-      bar.innerHTML = `<div class="sub-bar"><b>${ups.length} 位关注作者有新作品</b><span>${ups.slice(0, 4).map((u) => esc(u.name) + ' +' + u.dy_new_count).join(' · ')}</span><button class="btn sm" id="subGo">去看</button></div>`;
+      bar.innerHTML = `<div class="sub-bar"><b>${ups.length} 位关注UP主有新视频</b><span>${ups.slice(0, 4).map((u) => esc(u.name) + ' +' + u.dy_new_count).join(' · ')}</span><button class="btn sm" id="subGo">去看</button></div>`;
       $('.feed-head').prepend(bar.firstChild);
       $('.feed-head').classList.remove('hidden');
       $('#subGo').onclick = () => { window.idy.clearUpdates().catch(() => {}); location.hash = '#/authors'; };

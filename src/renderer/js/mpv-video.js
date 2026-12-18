@@ -18,7 +18,7 @@ let mpvSt = {
 };
 let mpvSrcUrl = '';      // 当前渲染层要求的地址
 let mpvBypass = '';      // 这一条改走浏览器原生解码（mpv 打不开时）
-let mpvMetaFor = '';     // loadedmetadata 已经发过的作品 id
+let mpvMetaFor = '';     // loadedmetadata 已经发过的视频 id
 let mpvBox = null;       // 画面矩形（CSS px，视口坐标）
 let mpvOvBox = null;     // 浮层窗口矩形（整个画面区）
 let mpvOverlayOn = false; // 画面窗口是否正在承载中间浮层
@@ -122,7 +122,7 @@ function mpvPatchVid() {
   // 播放按钮和空格键状态就对不上真实播放状态。
   vid.play = () => { window.idy.mpv.play(); return Promise.resolve(); };
   vid.pause = () => { window.idy.mpv.pause(); };
-  // closePlayer / 图集分支都是 removeAttribute('src') + load()：等价于 stop
+  // closePlayer 切换/关闭视频时会 removeAttribute('src') + load()：等价于 stop
   vid.load = () => { window.idy.mpv.stop(); mpvSrcUrl = ''; };
 
   // loadedmetadata 只在文件就绪时发一次，而 openPlayer 里"恢复上次进度"是异步挂监听，
@@ -219,7 +219,7 @@ let mpvSuppressClickUntil = 0;
 function mpvHitOverlay(x, y) {
   const ov = $('#pOv');
   if (!ov) return null;
-  // 只认真正可点的控件；否则大块文案区域会把画面点击一起吞掉。
+  // 只认真正可点的控件；否则大块标题区域会把画面点击一起吞掉。
   // 注意：mpv 接管时主窗口里的 #pOv 整体是 visibility:hidden（属性会继承到子元素），
   // 所以这里在 mpv-ov 模式下必然返回 null —— 这是对的：
   // 画面上的点击应该交给浮层窗口自己判断，主窗口里这些原件不能被当成命中目标。

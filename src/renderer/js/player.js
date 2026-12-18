@@ -40,7 +40,7 @@ function openWork(id) {
   const w = playerQueue.find((x) => x.id === id);
   if (w) return openPlayer(w);
   window.idy.work(id).then(async (full) => {
-    if (!full) return toast('作品不存在或已移入回收站');
+    if (!full) return toast('视频不存在或已移入回收站');
     if (!playerQueue.length) await restoreQueue(id);
     openPlayer(full);
   }).catch((e) => toast('打开失败：' + ((e && e.message) || '未知错误')));
@@ -70,7 +70,7 @@ async function switchWork(dir) {
       const j = playerQueue.findIndex((x) => x.id === playerWork.id);
       if (playerQueue[j + 1]) { bumpStage(1); return openPlayer(playerQueue[j + 1], true); }
     }
-    // 队列到头：同作者其他作品优先，再退到B站相关推荐，保证连播不断
+    // 队列到头：同UP主其他视频优先，再退到B站相关推荐，保证连播不断
     const cur = playerWork;
     const list = await window.idy.playerSuggest(cur.id, 12).catch(() => []);
     const extra = (list || []).filter((x) => x.id !== cur.id && !playerQueue.some((q) => q.id === x.id));
@@ -80,7 +80,7 @@ async function switchWork(dir) {
       return openPlayer(extra[0], true);
     }
   }
-  toast(dir > 0 ? '没有更多可以连播的作品了' : '已经是第一条了');
+  toast(dir > 0 ? '没有更多可以连播的视频了' : '已经是第一条了');
 }
 
 function bumpStage(dir) {
@@ -101,7 +101,7 @@ function renderQueue() {
   // 不再截断 120 条；支持拖拽排序与单条移除
   list.innerHTML = q.map((x, i) => `<div class="pq-item ${playerWork && x.id === playerWork.id ? 'on' : ''}" data-qi="${x.id}" data-idx="${i}" draggable="true">
     <img src="idy://thumb/${x.id}" loading="lazy" onerror="this.style.visibility='hidden'">
-    <span>${esc(x.desc || x.title || x.filename || '无文案')}</span>
+    <span>${esc(x.desc || x.title || x.filename || '无标题')}</span>
     <button class="pq-del" data-qdel="${i}" title="从队列移除">✕</button></div>`).join('')
     || '<div class="muted" style="padding:14px">队列是空的</div>';
   list.querySelectorAll('[data-qi]').forEach((el) => {
@@ -121,6 +121,7 @@ function renderQueue() {
       const [moved] = playerQueue.splice(dragFrom, 1);
       playerQueue.splice(to, 0, moved);
       dragFrom = -1;
+      saveQueueLS();
       renderQueue();
       toast('队列已调整');
     };
@@ -130,6 +131,7 @@ function renderQueue() {
     const i = Number(b.dataset.qdel);
     if (i === playerQueue.findIndex((x) => x.id === playerWork?.id)) return toast('不能移除正在播放的这条');
     playerQueue.splice(i, 1);
+    saveQueueLS();
     renderQueue();
   });
 }
@@ -150,7 +152,7 @@ $('#commentBtn').onclick = () => { closeMore(); if (playerWork && !playerWork.re
 $('#dyJumpBtn').onclick = () => {
   closeMore();
   if (!playerWork) return;
-  if (!playerWork.dyId) return toast('这条没有作品 ID');
+  if (!playerWork.dyId) return toast('这条没有视频 ID');
   window.idy.openExternal('https://www.bilibili.com/' + 'video/' + playerWork.dyId);
 };
 // 右侧只留「收藏 / 截帧 / GIF」，其余收进「更多」

@@ -13,10 +13,10 @@ let renderSeq = 0;
 let ROUTE_EPOCH = 0;
 const routeAlive = (epoch) => epoch === ROUTE_EPOCH;
 let feed = null;
-let paged = null;      // 收藏/历史/搜索/作者用到的分批列表，换页要销毁
+let paged = null;      // 收藏/历史/搜索/UP主用到的分批列表，换页要销毁
 let playerWork = null;
 let playerQueue = [];
-let pageQueue = [];   // 当前页面渲染出的作品顺序，搜索/收藏页没有 feed 时靠它连播
+let pageQueue = [];   // 当前页面渲染出的视频顺序，搜索/收藏页没有 feed 时靠它连播
 let saveAt = 0;
 let autoScan = false;
 let searchHistOpen = false;
@@ -110,7 +110,7 @@ function authorAvatar(authorId) {
   return authorId ? `idy://avatar/${authorId}` : '';
 }
 
-// 二级页面（作者主页 / B站列表 / 搜索 / 回收站…）返回按钮统一走这里：
+// 二级页面（UP主主页 / B站列表 / 搜索 / 回收站…）返回按钮统一走这里：
 // 有上一页就原路退回，没有就回落到所属父级，避免点「返回」直接把应用退掉
 const ROUTE_PARENT = {
   '#/author': '#/authors', '#/mix': '#/collections', '#/col': '#/collections',
@@ -156,7 +156,7 @@ function hy(s) {
 function cardHTML(w) {
   const badge = w.mixId ? '<span class="badge mix">合集</span>' : '';
   const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
-  const text = w.desc || w.title || '无文案';
+  const text = w.desc || w.title || '无标题';
   const plays = w.plays > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7L8 5Z"/></svg>${fmtCount(w.plays)}</span>` : '';
   const likes = w.likes > 0 ? `<span class="cstat lk"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 20s-7-4.4-7-9.3c0-2.5 2-4.4 4.3-4.4 1.4 0 2.4.7 2.7 1.5.3-.8 1.3-1.5 2.7-1.5 2.3 0 4.3 1.9 4.3 4.4 0 4.9-7 9.3-7 9.3Z"/></svg>${fmtCount(w.likes)}</span>` : '';
   return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || ''}">

@@ -2,7 +2,7 @@
 
 // 哔哩哔哩 Web 数据通道：Node 侧 electron.net.fetch 直连 + WBI 签名，
 // 登录态复用 persist:bili 分区 cookie（SESSDATA / DedeUserID）。
-// 对外方法形态对齐原 Douyin 通道，主进程/本地库按同一契约调用。
+// 主进程与本地库按同一数据结构调用。
 const { session, BrowserWindow } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -579,7 +579,7 @@ class Bilibili {
     return { loggedIn: has, cookies: cookies.length };
   }
 
-  // 作者资料：card 取昵称/头像/签名/粉丝，navnum 取稿件数，relation/stat 补关注数
+  // UP主资料：card 取昵称/头像/签名/粉丝，navnum 取稿件数，relation/stat 补关注数
   profile(mid) {
     return this.enqueue(async () => {
       const m = String(mid || '').trim();
@@ -603,7 +603,7 @@ class Bilibili {
     });
   }
 
-  // 作者作品列表（按发布时间倒序）。cursor 为页码 pn，count 为每页 ps。
+  // UP主视频列表（按发布时间倒序）。cursor 为页码 pn，count 为每页 ps。
   posts(mid, cursor = 0, count = 30) {
     return this.enqueue(async () => {
       const m = String(mid || '').trim();
@@ -692,7 +692,7 @@ class Bilibili {
     });
   }
 
-  // 用户搜索（WBI），供作者候选人工确认
+  // 用户搜索（WBI），供UP主候选人工确认
   searchUsers(keyword) {
     return this.enqueue(async () => {
       const data = await this.http('/x/web-interface/wbi/search/type', {
@@ -1208,8 +1208,8 @@ function normalizeSpaceItem(v) {
     likes: 0, comments: Number(v.comment || 0), collects: 0, shares: 0,
     plays: Number(v.play || 0), danmaku: Number(v.video_review || 0),
     secUid: String(v.mid || ''), nickname: v.author || '', avatar: '',
-    mixId: '', mixTitle: '', musicUrl: '', musicTitle: '', musicAuthor: '', musicDurationMs: 0,
-    imageCount: 0, videoUrls: [], videoUrl: '', imageUrls: [], isTop: 0,
+    mixId: '', mixTitle: '',
+    videoUrls: [], videoUrl: '', isTop: 0,
   };
 }
 
@@ -1230,8 +1230,8 @@ function normalizeVideo(v) {
     plays: Number(st.view || 0), danmaku: Number(st.danmaku || 0),
     secUid: String(owner.mid || v.mid || ''), nickname: owner.name || v.author || '',
     avatar: httpsUrl(owner.face || v.avatar),
-    mixId: '', mixTitle: '', musicUrl: '', musicTitle: '', musicAuthor: '', musicDurationMs: 0,
-    imageCount: 0, videoUrls: [], videoUrl: '', imageUrls: [], isTop: 0,
+    mixId: '', mixTitle: '',
+    videoUrls: [], videoUrl: '', isTop: 0,
     pages: v.pages || [], chapters: v.view_points || v.chapters || [],
   };
 }
@@ -1247,8 +1247,8 @@ function normalizeSearchItem(v) {
     likes: Number(v.like || 0), comments: Number(v.review || 0), collects: 0, shares: 0,
     plays: Number(v.play || 0), danmaku: Number(v.video_review || 0),
     secUid: String(v.mid || ''), nickname: v.author || '', avatar: '',
-    mixId: '', mixTitle: '', musicUrl: '', imageCount: 0,
-    videoUrls: [], videoUrl: '', imageUrls: [], isTop: 0,
+    mixId: '', mixTitle: '',
+    videoUrls: [], videoUrl: '', isTop: 0,
   };
 }
 

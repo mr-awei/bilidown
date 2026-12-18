@@ -1,12 +1,12 @@
 'use strict';
 
-// 批量采集、作者列表、作者页、合集、搜索、我的、B站列表
+// 批量采集、UP主列表、UP主页、合集、搜索、我的、B站列表
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
-/* ---------- 批量采集：作者主页 / 单个作品 ---------- */
+/* ---------- 批量采集：UP主主页 / 单个视频 ---------- */
 async function renderCollect() {
   const page = $('#page');
   page.innerHTML = pageShell('采集列表', '日常增量追新 · 手动全量补漏 · 本地已有自动跳过', `<span class="muted" id="colState">空闲</span>
-    <button class="btn sm" id="colProjectsBtn">作者管理</button>
+    <button class="btn sm" id="colProjectsBtn">UP主管理</button>
     <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>
     <button class="btn sm ghost" id="colExportBtn">导出采集</button>
     <button class="btn sm ghost" id="colImportBtn">导入采集</button>`) +
@@ -29,7 +29,7 @@ async function renderCollect() {
         <select class="ipt" id="colAudio" title="本次下载音质，改动立即保存">
           <option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option>
         </select>
-        <label title="下载后烧录右上角 B站 logo + bilibili 水印；作者右键可单独设不加水印"><input type="checkbox" id="colWatermark"> B站水印</label>
+        <label title="下载后烧录右上角 B站 logo + bilibili 水印；UP主右键可单独设不加水印"><input type="checkbox" id="colWatermark"> B站水印</label>
         <span style="flex:1"></span>
         <button class="btn sm ghost" id="dlImportBtn">导入下载列表</button>
         <button class="btn sm ghost" id="dlExportBtn">导出下载列表</button>
@@ -38,7 +38,7 @@ async function renderCollect() {
       <div class="cl-grid">
         <div class="panel cl-panel">
           <div class="cl-body" id="caList">
-            <div class="cl-head"><span class="idx">#</span><span class="pi">选</span><span class="nm">作者</span><span class="stt">采集状态</span></div>
+            <div class="cl-head"><span class="idx">#</span><span class="pi">选</span><span class="nm">UP主</span><span class="stt">采集状态</span></div>
             <div id="caRows"><div class="muted cl-empty">加载中…</div></div>
           </div>
         </div>
@@ -54,15 +54,15 @@ async function renderCollect() {
             <button class="btn sm" id="dlRetryFail">重试全部失败</button>
           </div>
           <div class="cl-body" id="collectList">
-            <div class="cl-head"><span class="idx">#</span><span class="pi">选</span><span class="nm2">作者</span><span class="ds">作品文案</span><span class="du">时长</span><span class="stt2">下载状态</span></div>
+            <div class="cl-head"><span class="idx">#</span><span class="pi">选</span><span class="nm2">UP主</span><span class="ds">视频标题</span><span class="du">时长</span><span class="stt2">下载状态</span></div>
             <div id="clRows"><div class="muted cl-empty">还没有下载记录</div></div>
           </div>
         </div>
       </div>
       <details class="panel cl-more">
-        <summary>按链接采集（作者 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 音频 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
+        <summary>按链接采集（UP主 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 音频 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
         <div style="padding:4px 16px 14px">
-          <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← 作者主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文案"></textarea>
+          <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← UP主主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文本"></textarea>
           <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><button class="btn sm ghost" id="probeStreamBtn" type="button">探流选择</button><button class="btn sm ghost" id="taskImportBtn" type="button">导入任务</button><button class="btn sm ghost" id="taskExportBtn" type="button">导出任务</button><span class="muted" id="collectSum"></span></div>
         </div>
       </details>
@@ -74,7 +74,7 @@ async function renderCollect() {
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   };
 
-  // —— 左：采集列表（作者）——
+  // —— 左：采集列表（UP主）——
   let caItems = [];
   let caRunning = false, caPaused = false, caStopping = false;
   const picked = new Set();
@@ -85,10 +85,10 @@ async function renderCollect() {
     if (a.blocked) return ['', '已屏蔽（不参与采集）'];
     if (a.group && !a.dirRel) return ['', '虚拟分组，跳过'];
     if (!a.secUid) return ['', '缺 MID，跳过'];
-    if (a.status === 'running') return ['run', `读取第 ${a.page || 1} 页作品列表${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
+    if (a.status === 'running') return ['run', `读取第 ${a.page || 1} 页视频列表${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
     if (a.status === 'wait') return ['', '等待采集'];
     if (a.status === 'done') {
-      if (!a.fresh) return ['ok', `采集完毕，没有新作品${a.failed ? `（失败 ${a.failed}）` : ''}`];
+      if (!a.fresh) return ['ok', `采集完毕，没有新视频${a.failed ? `（失败 ${a.failed}）` : ''}`];
       return ['ok', `采集完毕，下载成功 ${a.fresh} 条${a.failed ? `（失败 ${a.failed}）` : ''}`];
     }
     if (a.status === 'fail') return ['bad', `✕ ${String(a.reason || '失败').slice(0, 60)}`];
@@ -115,7 +115,7 @@ async function renderCollect() {
     const view = caItems.filter((a) => !a.hidden);
     const top = box.scrollTop;
     rows.innerHTML = '';
-    if (!view.length) { rows.innerHTML = `<div class="muted cl-empty">${caItems.length ? '没有可显示的作者' : '没有作者'}</div>`; return; }
+    if (!view.length) { rows.innerHTML = `<div class="muted cl-empty">${caItems.length ? '没有可显示的UP主' : '没有UP主'}</div>`; return; }
     for (const [viewIdx, a] of view.entries()) {
       const [cls, txt] = caDetail(a);
       const usable = selectable(a);
@@ -195,7 +195,7 @@ async function renderCollect() {
     paintAuthors();
   };
 
-  // 路径/空间小工具（作者页脚、右键菜单用）
+  // 路径/空间小工具（UP主页脚、右键菜单用）
   const joinRoot = (rel) => {
     const root = String(STATE.sourceRoot || '').replace(/[\\/]+$/, '');
     const r = String(rel || '').replace(/\//g, '\\').replace(/^\\+/, '');
@@ -203,7 +203,7 @@ async function renderCollect() {
   };
   const fmtGB = (n) => (n / 1073741824).toFixed(1) + ' GB';
 
-  // 作者行右键菜单：目录 / 主页 / 采集 / 状态 / 复制
+  // UP主行右键菜单：目录 / 主页 / 采集 / 状态 / 复制
   $('#caList').addEventListener('contextmenu', (e) => {
     const row = e.target.closest('.cl-row');
     if (!row) return;
@@ -223,7 +223,7 @@ async function renderCollect() {
       } });
       if (!a.hidden && !a.group) items.push({ label: '修改保存位置（迁移目录）', run: async () => {
         const cur = a.absDir || a.dirRel || a.name;
-        const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新作者/作品索引，目录名不能含 \\ / : * ? " < > |' });
+        const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新UP主/视频索引，目录名不能含 \\ / : * ? " < > |' });
         if (v === null || String(v).trim() === cur) return;
         const r = await window.idy.projectsRenameDir(a.id, String(v).trim()).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('修改保存位置失败：' + ((r && r.error) || ''));
@@ -232,22 +232,22 @@ async function renderCollect() {
       } });
       items.push({ sep: true });
     }
-    if (!a.hidden) items.push({ label: '打开作者主页', run: () => { location.hash = '#/author/' + encodeURIComponent(a.id); } });
+    if (!a.hidden) items.push({ label: '打开UP主主页', run: () => { location.hash = '#/author/' + encodeURIComponent(a.id); } });
     if (a.secUid) items.push({ label: '打开B站主页', run: () => window.idy.openExternal('https://space.bilibili.com/' + a.secUid) });
     items.push({ sep: true });
     if (usable && !caRunning) {
-      items.push({ label: '采集该作者', run: () => startCollect({ onlyPending: false, authorIds: [a.id] }, () => `已开始采集「${dispName(a)}」`) });
-      if (picked.has(a.id) && selIds.length > 1) items.push({ label: `采集选中作者（${selIds.length} 位）`, run: () => startCollect({ onlyPending: false, authorIds: selIds }, (r) => `已开始采集 ${r.started} 位作者`) });
+      items.push({ label: '采集该UP主', run: () => startCollect({ onlyPending: false, authorIds: [a.id] }, () => `已开始采集「${dispName(a)}」`) });
+      if (picked.has(a.id) && selIds.length > 1) items.push({ label: `采集选中UP主（${selIds.length} 位）`, run: () => startCollect({ onlyPending: false, authorIds: selIds }, (r) => `已开始采集 ${r.started} 位UP主`) });
     }
     if (!a.hidden && !a.group) {
-      items.push({ label: a.noWatermark ? '恢复添加B站水印' : '该作者不添加B站水印', run: async () => {
+      items.push({ label: a.noWatermark ? '恢复添加B站水印' : '该UP主不添加B站水印', run: async () => {
         const r = await window.idy.collectAuthorWatermark(a.id, !a.noWatermark).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('设置失败：' + ((r && r.error) || '未知错误'));
         toast(r.noWatermark ? `已设置「${dispName(a)}」不添加 B站水印` : `已恢复「${dispName(a)}」添加 B站水印`);
         await refreshAuthors();
       } });
     }
-    items.push({ label: '重置该作者采集状态', run: async () => { await window.idy.collectStateReset(a.id).catch(() => { }); await refreshAuthors(); toast('已重置「' + dispName(a) + '」的采集状态'); } });
+    items.push({ label: '重置该UP主采集状态', run: async () => { await window.idy.collectStateReset(a.id).catch(() => { }); await refreshAuthors(); toast('已重置「' + dispName(a) + '」的采集状态'); } });
     items.push({ sep: true });
     if (!a.hidden) {
       items.push({ label: '修改自定义名称', run: async () => {
@@ -259,40 +259,40 @@ async function renderCollect() {
         await refreshAuthors();
       } });
       items.push({ label: '修改 MID', run: async () => {
-        const v = await askText(`修改 MID（「${a.name}」）`, { value: a.secUid || '', placeholder: '123456…', hint: '留空表示清空；格式不对或与其他作者冲突会保存失败' });
+        const v = await askText(`修改 MID（「${a.name}」）`, { value: a.secUid || '', placeholder: '123456…', hint: '留空表示清空；格式不对或与其他UP主冲突会保存失败' });
         if (v === null) return;
         const r = await window.idy.collectAuthorEdit(a.id, { secUid: String(v).trim() }).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('修改失败：' + ((r && r.error) || ''));
         toast(r.warning || '已保存 MID');
         await refreshAuthors();
       } });
-      items.push({ label: a.blocked ? '取消屏蔽（恢复参与采集）' : '暂时屏蔽（暂停采集，保留作品）', run: async () => {
+      items.push({ label: a.blocked ? '取消屏蔽（恢复参与采集）' : '暂时屏蔽（暂停采集，保留视频）', run: async () => {
         const r = await window.idy.collectAuthorBlock(a.id, !a.blocked).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('操作失败：' + ((r && r.error) || ''));
         toast(a.blocked ? `已取消屏蔽：${dispName(a)}` : `已屏蔽（暂停采集）：${dispName(a)}`);
         await refreshAuthors();
       } });
-      items.push({ label: '从采集列表删除（保留本地作品）', run: async () => {
-        if (!confirm(`从采集列表删除「${dispName(a)}」？\n\n· 今后不再自动采集该作者的新作品\n· 已有作品不会删除或移入回收站，仍可正常浏览\n· 可在「作者项目管理 → 显示已删除」里恢复采集`)) return;
+      items.push({ label: '从采集列表删除（保留本地视频）', run: async () => {
+        if (!confirm(`从采集列表删除「${dispName(a)}」？\n\n· 今后不再自动采集该UP主的新视频\n· 已有视频不会删除或移入回收站，仍可正常浏览\n· 可在「UP主项目管理 → 显示已删除」里恢复采集`)) return;
         const r = await window.idy.collectAuthorDelete(a.id).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('删除失败：' + ((r && r.error) || ''));
-        toast(`已移出采集列表：${dispName(a)}，本地作品不受影响`);
+        toast(`已移出采集列表：${dispName(a)}，本地视频不受影响`);
         await refreshAuthors();
       } });
     } else {
-      items.push({ label: '恢复作者（清除删除标记）', run: async () => {
+      items.push({ label: '恢复UP主（清除删除标记）', run: async () => {
         const r = await window.idy.collectAuthorRestore(a.id).catch((err) => ({ ok: false, error: err.message }));
         if (!r || !r.ok) return toast('恢复失败：' + ((r && r.error) || ''));
-        toast(`已恢复作者：${dispName(a)}`);
+        toast(`已恢复UP主：${dispName(a)}`);
         await refreshAuthors();
       } });
     }
-    items.push({ label: '打开作者管理', run: () => { location.hash = '#/projects'; } });
+    items.push({ label: '打开UP主管理', run: () => { location.hash = '#/projects'; } });
     items.push({ sep: true });
-    items.push({ label: '复制作者名称', run: () => copyText(a.name || '', '已复制') });
+    items.push({ label: '复制UP主名称', run: () => copyText(a.name || '', '已复制') });
     if (a.secUid) {
       items.push({ label: '复制 MID', run: () => copyText(a.secUid, '已复制') });
-      items.push({ label: '复制作者主页链接', run: () => copyText('https://space.bilibili.com/' + a.secUid, '已复制') });
+      items.push({ label: '复制UP主主页链接', run: () => copyText('https://space.bilibili.com/' + a.secUid, '已复制') });
     }
     showCtx(e.clientX, e.clientY, items);
   });
@@ -342,7 +342,7 @@ async function renderCollect() {
       cb.checked = dlFailed(r) && dlPicked.has(r.rid);
       const nm = document.createElement('div'); nm.className = 'nm2'; nm.textContent = r.author || '';
       const ds = document.createElement('div'); ds.className = 'ds';
-      ds.textContent = r.desc || `（${r.awemeId ? '视频' : '作品'} ${r.awemeId || ''}）`;
+      ds.textContent = r.desc || `（${r.awemeId ? '视频' : '视频'} ${r.awemeId || ''}）`;
       ds.title = r.desc || '';
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
       const st = document.createElement('div');
@@ -433,10 +433,10 @@ async function renderCollect() {
     updateDlTools();
   });
 
-  // 下载列表右键菜单：播放 / 定位文件与作者 / 打开网页 / 复制
+  // 下载列表右键菜单：播放 / 定位文件与UP主 / 打开网页 / 复制
   const locateAuthor = (authorId) => {
     const row = $('#caList') && $('#caList').querySelector(`.cl-row[data-id="${authorId}"]`);
-    if (!row) return toast('左侧列表里没有这位作者');
+    if (!row) return toast('左侧列表里没有这位UP主');
     row.scrollIntoView({ block: 'center' });
     row.classList.add('hl');
     setTimeout(() => { try { row.classList.remove('hl'); } catch { } }, 1800);
@@ -451,8 +451,8 @@ async function renderCollect() {
     const url = r.awemeId ? ('https://www.bilibili.com/' + 'video/' + r.awemeId) : '';
     const items = [
       ...(dlFailed(r) ? [{ label: '重新下载这条', run: () => retryDownloads([r.rid]) }, { sep: true }] : []),
-      { label: '播放作品', run: async () => {
-        if (!r.awemeId) return toast('没有作品 ID');
+      { label: '播放视频', run: async () => {
+        if (!r.awemeId) return toast('没有视频 ID');
         const id = await window.idy.dyLocalWork(r.awemeId).catch(() => null);
         if (!id) return toast(r.status === 'done' ? '本地库里没有这条（可先扫描素材目录）' : '还没下载成功，无法播放');
         openWork(id);
@@ -463,13 +463,13 @@ async function renderCollect() {
         const ok = await window.idy.reveal(p);
         if (!ok) toast('文件不存在：' + p);
       } },
-      { label: '定位采集项目', run: () => { if (author) locateAuthor(author.id); else toast('左侧列表里没有这位作者'); } },
+      { label: '定位采集项目', run: () => { if (author) locateAuthor(author.id); else toast('左侧列表里没有这位UP主'); } },
       { sep: true },
-      { label: '打开作品网页', run: () => { if (url) window.idy.openExternal(url); else toast('没有作品 ID'); } },
-      { label: '打开对应作者B站主页', run: () => { if (author && author.secUid) window.idy.openExternal('https://space.bilibili.com/' + author.secUid); else toast('这位作者没有 MID'); } },
-      { label: '查看作者主页', run: () => { if (author) location.hash = '#/author/' + encodeURIComponent(author.id); else toast('左侧列表里没有这位作者'); } },
+      { label: '打开视频网页', run: () => { if (url) window.idy.openExternal(url); else toast('没有视频 ID'); } },
+      { label: '打开对应UP主B站主页', run: () => { if (author && author.secUid) window.idy.openExternal('https://space.bilibili.com/' + author.secUid); else toast('这位UP主没有 MID'); } },
+      { label: '查看UP主主页', run: () => { if (author) location.hash = '#/author/' + encodeURIComponent(author.id); else toast('左侧列表里没有这位UP主'); } },
       { sep: true },
-      { label: '复制作品文案', run: () => copyText(r.desc || '', '已复制文案') },
+      { label: '复制视频标题', run: () => copyText(r.desc || '', '已复制标题') },
       ...(url ? [{ label: '复制B站链接', run: () => copyText(url, '已复制链接') }] : []),
       ...(r.reason ? [{ label: '复制失败原因', run: () => copyText(r.reason, '已复制') }] : [])
     ];
@@ -519,26 +519,26 @@ async function renderCollect() {
   };
   $('#caAll').onclick = async () => {
     const total = caItems.filter(selectable).length;
-    if (!total) return toast('采集列表里没有可采集的作者（需有 MID 且未被屏蔽）');
-    if (!confirm(`增量扫描全部 ${total} 位作者？\n\n· 从最新作品开始，连续 2 页都已下载就停止翻页\n· 已下载作品按作品 ID / 数据库 / 磁盘文件去重，不会重复下载\n· 更早历史或怀疑漏采时，可手动点「全量补漏」\n· 触发风控会自动熔断，避免继续消耗登录态`)) return;
-    startCollect({ onlyPending: false }, (r) => `已开始增量采集 ${r.started} 位作者`);
+    if (!total) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
+    if (!confirm(`增量扫描全部 ${total} 位UP主？\n\n· 从最新视频开始，连续 2 页都已下载就停止翻页\n· 已下载视频按视频 ID / 数据库 / 磁盘文件去重，不会重复下载\n· 更早历史或怀疑漏采时，可手动点「全量补漏」\n· 触发风控会自动熔断，避免继续消耗登录态`)) return;
+    startCollect({ onlyPending: false }, (r) => `已开始增量采集 ${r.started} 位UP主`);
   };
   $('#caFull').onclick = async () => {
     const allIds = caItems.filter(selectable).map((a) => a.id);
     const selectedIds = allIds.filter((id) => picked.has(id));
     const ids = selectedIds.length ? selectedIds : allIds;
-    if (!ids.length) return toast('采集列表里没有可采集的作者（需有 MID 且未被屏蔽）');
+    if (!ids.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
     const scope = selectedIds.length ? `选中的 ${ids.length} 位` : `全部 ${ids.length} 位`;
-    if (!confirm(`对${scope}执行全量补漏？\n\n· 会从头翻到末页，请求量和耗时明显高于日常增量\n· 已存在作品仍会跳过，不会重复下载\n· 建议只在怀疑漏作品、失败修复后或网络稳定时使用\n· 连续触发风控会自动停止，请冷却后再试`)) return;
-    startCollect({ onlyPending: false, authorIds: selectedIds.length ? ids : undefined, fullScan: true }, (r) => `已开始全量补漏 ${r.started} 位作者`);
+    if (!confirm(`对${scope}执行全量补漏？\n\n· 会从头翻到末页，请求量和耗时明显高于日常增量\n· 已存在视频仍会跳过，不会重复下载\n· 建议只在怀疑漏视频、失败修复后或网络稳定时使用\n· 连续触发风控会自动停止，请冷却后再试`)) return;
+    startCollect({ onlyPending: false, authorIds: selectedIds.length ? ids : undefined, fullScan: true }, (r) => `已开始全量补漏 ${r.started} 位UP主`);
   };
   $('#caPick').onclick = async () => {
     const ids = caItems.filter((a) => selectable(a) && picked.has(a.id)).map((a) => a.id);
-    if (!ids.length) return toast('先勾选作者');
-    if (!confirm(`增量采集选中的 ${ids.length} 位作者？\n\n· 追到连续已下载页即停 · 不会重复下载 · 更早历史可用「全量补漏」`)) return;
-    startCollect({ onlyPending: false, authorIds: ids }, (r) => `已开始增量采集 ${r.started} 位作者`);
+    if (!ids.length) return toast('先勾选UP主');
+    if (!confirm(`增量采集选中的 ${ids.length} 位UP主？\n\n· 追到连续已下载页即停 · 不会重复下载 · 更早历史可用「全量补漏」`)) return;
+    startCollect({ onlyPending: false, authorIds: ids }, (r) => `已开始增量采集 ${r.started} 位UP主`);
   };
-  $('#caPending').onclick = () => startCollect({ onlyPending: true, fullScan: true }, (r) => `继续全量校验 ${r.started} 位未完成作者`);
+  $('#caPending').onclick = () => startCollect({ onlyPending: true, fullScan: true }, (r) => `继续全量校验 ${r.started} 位未完成UP主`);
   $('#caStop').onclick = async () => {
     if (caStopping) return;
     caStopping = true;
@@ -562,7 +562,7 @@ async function renderCollect() {
     toast(caPaused ? '已暂停：当前条目完成后停在检查点' : '已继续采集');
   };
   $('#caReset').onclick = async () => {
-    if (!confirm('重置所有作者的采集状态？（不会删除已下载作品）')) return;
+    if (!confirm('重置所有UP主的采集状态？（不会删除已下载视频）')) return;
     await window.idy.collectStateReset().catch(() => { });
     await refreshAuthors();
     toast('已重置采集状态');
@@ -598,7 +598,7 @@ async function renderCollect() {
     const fmt = ['json', 'csv', 'txt'][fi];
     const r = await window.idy.collectExportList({ format: fmt }).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) { if (r && r.canceled) return; return toast('导出失败：' + ((r && r.error) || '')); }
-    toast(`已导出 ${r.count} 位作者 → ${r.path}`);
+    toast(`已导出 ${r.count} 位UP主 → ${r.path}`);
   };
   $('#colImportBtn').onclick = async () => {
     const r = await window.idy.collectImportList({ title: '导入采集列表（JSON / CSV / TXT）' }).catch((e) => ({ ok: false, error: e.message }));
@@ -713,21 +713,21 @@ async function renderAuthors() {
   const page = $('#page');
   const head = await window.idy.authors({ ...authorFilter, limit: 1 }).catch(() => ({ total: 0, items: [] }));
   if (!routeAlive(epoch)) return;
-  page.innerHTML = pageShell('关注', '本地作者库 · 可多选作者批量采集其全部作品', `<span class="muted" id="authorTotal">${fmtCount(head.total || 0)} 位作者</span>
+  page.innerHTML = pageShell('关注', '本地UP主库 · 可多选UP主批量采集其全部视频', `<span class="muted" id="authorTotal">${fmtCount(head.total || 0)} 位UP主</span>
     <button class="btn sm ghost" id="authorRefreshProfiles">刷新B站数据</button>
     <button class="btn sm ghost" id="authorCatchUp">检查更新</button>
     <button class="btn sm ghost" id="authorPickMode">多选采集</button>`) +
     `<div class="pg">
     <div class="search-toolbar">
-      <input id="authorQ" placeholder="搜索作者名 / B站号 / MID" value="${esc(authorFilter.q)}" style="flex:1;min-width:200px">
+      <input id="authorQ" placeholder="搜索UP主名 / B站号 / MID" value="${esc(authorFilter.q)}" style="flex:1;min-width:200px">
       <select class="mini-sel" id="authorSort">
-        ${[['recent', '最近更新'], ['works', '作品最多'], ['fans', '粉丝最多'], ['name', '按名字']].map(([k, v]) => `<option value="${k}" ${authorFilter.sort === k ? 'selected' : ''}>${v}</option>`).join('')}
+        ${[['recent', '最近更新'], ['works', '视频最多'], ['fans', '粉丝最多'], ['name', '按名字']].map(([k, v]) => `<option value="${k}" ${authorFilter.sort === k ? 'selected' : ''}>${v}</option>`).join('')}
       </select>
       <div class="chip ${authorFilter.subscribedOnly ? 'active' : ''}" id="authorSubOnly">只看已关注</div>
-      <div class="chip ${authorFilter.hasNew ? 'active' : ''}" id="authorNewOnly">有新作品</div>
+      <div class="chip ${authorFilter.hasNew ? 'active' : ''}" id="authorNewOnly">有新视频</div>
     </div>
     <div class="pick-bar hidden" id="pickBar">
-      <span class="pb-info">已选 <b id="pickCount">0</b> 位作者</span>
+      <span class="pb-info">已选 <b id="pickCount">0</b> 位UP主</span>
       <button class="btn sm ghost" id="pickAll">全选当前筛选</button>
       <button class="btn sm ghost" id="pickNone">清空</button>
       <span style="flex:1"></span>
@@ -742,7 +742,7 @@ async function renderAuthors() {
   let profileOffs = [];
   const mountList = () => {
     const box = $('#authorList');
-    if (!box) return;   // 已离开作者页：不能把下一页的 paged 销毁掉
+    if (!box) return;   // 已离开UP主页：不能把下一页的 paged 销毁掉
     if (paged) { paged.destroy(); paged = null; }
     box.innerHTML = '';
     paged = new PagedList(page, box, (o, l) => window.idy.authors({ ...authorFilter, offset: o, limit: l }), renderAuthorRows);
@@ -761,7 +761,7 @@ async function renderAuthors() {
       const h = await window.idy.authors({ ...authorFilter, limit: 1 }).catch(() => ({ total: 0 }));
       if (!$('#authorList')) return;
       const n = $('#authorTotal');
-      if (n) n.textContent = `${fmtCount(h.total || 0)} 位作者`;
+      if (n) n.textContent = `${fmtCount(h.total || 0)} 位UP主`;
       mountList();
     }, 280);
   };
@@ -782,12 +782,12 @@ async function renderAuthors() {
     b.disabled = true; b.textContent = '检查中…';
     try {
       const ids = await window.idy.authorIds(authorFilter).catch(() => []);
-      if (!ids.length) { toast('当前列表没有可检查的作者'); return; }
+      if (!ids.length) { toast('当前列表没有可检查的UP主'); return; }
       const r = await window.idy.dyCatchUp({ ids }).catch((err) => ({ ok: false, error: err.message }));
       if (!r || r.ok === false) { toast('检查失败：' + ((r && r.error) || '未知原因')); return; }
-      if (r.noEligible) toast('当前作者都缺少 MID，无法检查更新');
-      else if (r.cancelled) toast(`已停止：检查 ${r.authors} 位，新作品 ${r.found} 条，失败 ${r.failed}`);
-      else toast(`检查 ${r.authors} 位：新作品 ${r.found} 条${r.downloaded ? `，下载 ${r.downloaded} 条` : ''}${r.failed ? `，失败 ${r.failed}` : ''}`);
+      if (r.noEligible) toast('当前UP主都缺少 MID，无法检查更新');
+      else if (r.cancelled) toast(`已停止：检查 ${r.authors} 位，新视频 ${r.found} 条，失败 ${r.failed}`);
+      else toast(`检查 ${r.authors} 位：新视频 ${r.found} 条${r.downloaded ? `，下载 ${r.downloaded} 条` : ''}${r.failed ? `，失败 ${r.failed}` : ''}`);
       mountList();
     } finally {
       if (b.isConnected) { b.disabled = false; b.textContent = '检查更新'; }
@@ -822,14 +822,14 @@ async function renderAuthors() {
     b.disabled = true; b.textContent = '准备中…';
     try {
       const ids = await window.idy.authorIds(authorFilter).catch(() => []);
-      if (!ids.length) { toast('当前列表没有可刷新的作者'); return; }
+      if (!ids.length) { toast('当前列表没有可刷新的UP主'); return; }
       const r = await window.idy.dyRefreshProfiles({ ids }).catch((err) => ({ ok: false, error: err.message }));
       if (r && r.running) {
         paintProfileState(await window.idy.dyProfileStatus().catch(() => ({ running: true })));
         return;
       }
       if (!r || r.ok === false) { toast('刷新失败：' + ((r && r.error) || '未知原因')); return; }
-      if (r.noEligible) toast('当前作者都缺少 MID，无法刷新B站资料');
+      if (r.noEligible) toast('当前UP主都缺少 MID，无法刷新B站资料');
       else if (r.riskAbort) toast(`连续失败已熔断：成功 ${r.updated}，失败 ${r.failed}。请冷却后再试`);
       else if (r.cancelled) toast(`已停止：资料成功 ${r.updated}，失败 ${r.failed}`);
       else toast(`B站资料刷新完成：成功 ${r.updated} 位${r.failed ? `，失败 ${r.failed} 位` : ''}`);
@@ -855,13 +855,13 @@ async function renderAuthors() {
         ${avatarHTML(a.name, '', a.id)}
         <div style="min-width:0;flex:1">
           <div style="font-weight:600">${esc(a.name)}${a.group ? ` <span class="badge gray">${esc(a.group)}</span>` : ''}${a.dyNewCount ? ` <span class="badge">+${a.dyNewCount}</span>` : ''}</div>
-          ${a.group ? `<div class="muted author-meta-line" style="font-size:11px">${fmtCount(a.workCount)} 本地作品 · 本地分组${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>` : `<div class="muted author-meta-line" style="font-size:11px">本地作品 <b>${fmtCount(a.workCount)}</b> · B站作品 <b>${dyWorkStat(a)}</b>${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>
+          ${a.group ? `<div class="muted author-meta-line" style="font-size:11px">${fmtCount(a.workCount)} 本地视频 · 本地分组${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>` : `<div class="muted author-meta-line" style="font-size:11px">本地视频 <b>${fmtCount(a.workCount)}</b> · B站视频 <b>${dyWorkStat(a)}</b>${a.lastAt ? ' · ' + fmtDate(a.lastAt) : ''}</div>
           <div class="muted author-meta-line" style="font-size:11px">粉丝 ${profileStat(a, 'dyFollowerCount', 'followerCount')} · 关注 ${profileStat(a, 'dyFollowingCount', 'followingCount')} · 获赞 ${profileStat(a, 'dyLikeCount', 'likeCount')}</div>`}
         </div>
         ${a.group ? '' : `<button class="btn sm ${a.subscribed ? '' : 'ghost'}" data-sub="${a.id}">${a.subscribed ? '已关注' : '关注'}</button>`}
-        <button class="btn sm ghost" data-ahide="${a.id}" title="从库中移除该作者">移除</button>
+        <button class="btn sm ghost" data-ahide="${a.id}" title="从库中移除该UP主">移除</button>
       </div>`;
-  }).join('') : '<div class="empty"><div class="big">◎</div>没有匹配的作者</div>');
+  }).join('') : '<div class="empty"><div class="big">◎</div>没有匹配的UP主</div>');
 
   const paintPick = () => {
     const bar = $('#pickBar');
@@ -897,7 +897,7 @@ async function renderAuthors() {
     authorPickOn = on;
     paintPick();
     mountList();
-    if (on) toast('勾选作者后点「开始采集」，会增量扫描这些作者的最新作品，需要补历史可在采集页全量补漏');
+    if (on) toast('勾选UP主后点「开始采集」，会增量扫描这些UP主的最新视频，需要补历史可在采集页全量补漏');
   };
   const pickLog = (txt, cls) => {
     const box = $('#pickLog');
@@ -918,13 +918,13 @@ async function renderAuthors() {
     const ids = await window.idy.authorIds({ ...authorFilter }).catch(() => []);
     ids.forEach((id) => authorPick.add(id));
     paintPick();
-    toast(`已选中 ${authorPick.size} 位作者`);
+    toast(`已选中 ${authorPick.size} 位UP主`);
   };
   $('#pickCollect').onclick = async () => {
     if (authorCollecting || !authorPick.size) return;
     const ids = [...authorPick];
     const limit = Math.max(0, Number($('#pickLimit').value) || 0);
-    if (!confirm(`增量采集选中的 ${ids.length} 位作者？\n\n· 追到连续已下载页即停，已下载作品自动跳过\n· 采集会放慢请求节奏，连续风控会自动熔断\n· 可随时点「停止」；历史漏采请用采集页「全量补漏」`)) return;
+    if (!confirm(`增量采集选中的 ${ids.length} 位UP主？\n\n· 追到连续已下载页即停，已下载视频自动跳过\n· 采集会放慢请求节奏，连续风控会自动熔断\n· 可随时点「停止」；历史漏采请用采集页「全量补漏」`)) return;
     authorCollecting = true;
     collectStopped = false;
     paintPick();
@@ -938,14 +938,14 @@ async function renderAuthors() {
       else if (p.summary) pickLog(`✓ ${p.author || p.target} ${p.summary}`, 'ok');
       else pickLog(`✓ ${p.author || ''} ${String(p.title || p.target || '').slice(0, 42)}`, 'ok');
     });
-    // 分批发给主进程：一次太多作者会做很久，分批才能让「停止」及时生效
+    // 分批发给主进程：一次太多UP主会做很久，分批才能让「停止」及时生效
     const CHUNK = 150;
     const sum = { downloaded: 0, skipped: 0, failed: 0 };
     const noSec = [];
     let err = '';
     for (let i = 0; i < ids.length && !collectStopped; i += CHUNK) {
       const part = ids.slice(i, i + CHUNK);
-      if (ids.length > CHUNK) pickLog(`— 第 ${Math.floor(i / CHUNK) + 1}/${Math.ceil(ids.length / CHUNK)} 批（${part.length} 位作者）`);
+      if (ids.length > CHUNK) pickLog(`— 第 ${Math.floor(i / CHUNK) + 1}/${Math.ceil(ids.length / CHUNK)} 批（${part.length} 位UP主）`);
       const r = await window.idy.dyCollectAuthors({ authorIds: part, limit, skipExisting: true }).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) {
         err = (r && r.error) || '未知原因';
@@ -963,7 +963,7 @@ async function renderAuthors() {
     }
     authorCollecting = false;
     if (pickCollectOff) { pickCollectOff(); pickCollectOff = null; }
-    if (!$('#pickBar')) {                                   // 采集期间已经离开作者页，只给一句结论
+    if (!$('#pickBar')) {                                   // 采集期间已经离开UP主页，只给一句结论
       toast(`采集结束：下载 ${sum.downloaded} 条`);
       return;
     }
@@ -977,7 +977,7 @@ async function renderAuthors() {
     if (err) pickLog('✕ ' + err, 'bad');
     toast(`采集结束：下载 ${sum.downloaded} 条 · 跳过 ${sum.skipped} 条 · 失败 ${sum.failed} 条`);
     pickLog(`— 完成：下载 ${sum.downloaded} · 跳过 ${sum.skipped} · 失败 ${sum.failed}`, 'ok');
-    if (noSec.length) pickLog(`· 跳过缺 MID 的作者：${noSec.join('、')}`);
+    if (noSec.length) pickLog(`· 跳过缺 MID 的UP主：${noSec.join('、')}`);
     await refreshState();
     mountList();
   };
@@ -989,7 +989,7 @@ async function renderAuthors() {
 
   mountList();
   paintPick();
-  // 关注 = 本地订阅：会统计新作品数并在首页顶部提示
+  // 关注 = 本地订阅：会统计新视频数并在首页顶部提示
   $('#authorList').onclick = async (e) => {
     // 多选模式下整行就是勾选框，不触发关注/移除/进主页
     if (authorPickOn) {
@@ -1010,17 +1010,17 @@ async function renderAuthors() {
       const on = r;
       s.textContent = on ? '已关注' : '关注';
       s.classList.toggle('ghost', !on);
-      toast(on ? '已关注，新作品会在首页提示' : '已取消关注');
+      toast(on ? '已关注，新视频会在首页提示' : '已取消关注');
       return;
     }
     const h = e.target.closest('[data-ahide]');
     if (h) {
       e.preventDefault(); e.stopPropagation();
-      if (!confirm('从关注作者列表移除这位作者？\n\n· 已有作品不会删除或移入回收站，仍可搜索和打开\n· 本地扫描暂时跳过该作者目录\n· 之后可在「作者项目管理 → 显示已删除」里恢复')) return;
+      if (!confirm('从关注UP主列表移除这位UP主？\n\n· 已有视频不会删除或移入回收站，仍可搜索和打开\n· 本地扫描暂时跳过该UP主目录\n· 之后可在「UP主项目管理 → 显示已删除」里恢复')) return;
       const r = await window.idy.authorHide(h.dataset.ahide, true).catch((err) => ({ ok: false, error: err.message }));
       if (!r || !r.ok) return toast('移除失败：' + ((r && r.error) || ''));
       if (!routeAlive(epoch)) return;
-      toast('已从关注列表移除，作品保留；可在作者项目管理恢复');
+      toast('已从关注列表移除，视频保留；可在UP主项目管理恢复');
       renderRoute();
     }
   };
@@ -1030,20 +1030,20 @@ async function renderAuthor(id) {
   const epoch = ROUTE_EPOCH;
   const a = await window.idy.author(id).catch(() => null);
   if (!routeAlive(epoch)) return;
-  if (!a) { toast('作者不存在'); return location.hash = '#/authors'; }
+  if (!a) { toast('UP主不存在'); return location.hash = '#/authors'; }
   const si = $('#searchInput');
-  if (si) si.placeholder = '搜索 ' + a.name + ' 的作品';
+  if (si) si.placeholder = '搜索 ' + a.name + ' 的视频';
   const tl = await window.idy.authorTimeline(id).catch(() => []);
   if (!routeAlive(epoch)) return;   // 读时间线期间已切走
   const page = $('#page');
-  // 我的点赞/收藏是本地分组，不是B站作者，不能拿本地条数冒充「B站作品」
+  // 我的点赞/收藏是本地分组，不是B站UP主，不能拿本地条数冒充「B站视频」
   const group = a.group || '';
   const subHTML = group
-    ? `<div class="author-sub">本地分组 · 作品只保存在本机</div>`
+    ? `<div class="author-sub">本地分组 · 视频只保存在本机</div>`
     : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}UID：${esc(a.uid || a.secUid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}</div>`;
   const statsHTML = group
     ? `<div class="author-stats">
-        <span><b>${fmtCount(a.workCount)}</b><small>本地作品</small></span>
+        <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
         <span><b>${a.mixes.length}</b><small>合集</small></span>
       </div>`
     : `<div class="author-stats">
@@ -1054,7 +1054,7 @@ async function renderAuthor(id) {
       </div>`;
   const actionsHTML = group ? '' : `<div class="author-actions">${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
     <button class="btn sm ghost" id="dySyncOne">${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
-    <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="subBtn">${a.subscribed ? '已关注' : '关注'}</button>
+    <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="authorSubBtn">${a.subscribed ? '已关注' : '关注'}</button>
     ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘主页链接补置顶</button>'}</div>`;
   page.innerHTML = `
     <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}<button class="btn sm ghost back-float" onclick="goBack()">← 返回</button></div>
@@ -1066,23 +1066,24 @@ async function renderAuthor(id) {
         </div>${actionsHTML}</div>
       ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">B站数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
     </div>
-    <div class="author-tabs"><div class="t on" data-atab="works">本地作品 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>
+    <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>
     <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${fmtYmd(t.ts)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
     <div id="authorBody"></div>`;
 
   if (!group) {
     if ($('#dyHomeBtn')) $('#dyHomeBtn').onclick = () => {
-      if (!a.secUid) return toast('这位作者没有 MID');
+      if (!a.secUid) return toast('这位UP主没有 MID');
       window.idy.openExternal('https://space.bilibili.com/' + a.secUid);
     };
-    $('#subBtn').onclick = async () => {
+    const subAuthorBtn = $('#authorSubBtn');
+    if (subAuthorBtn) subAuthorBtn.onclick = async () => {
       const v = await window.idy.subAuthor(a.id).catch((e) => { toast('操作失败：' + e.message); return null; });
       if (v === null || !routeAlive(epoch)) return;
-      toast(v ? '已订阅，首页会提示该作者新作品' : '已取消订阅');
+      toast(v ? '已订阅，首页会提示该UP主新视频' : '已取消订阅');
       renderAuthor(id);
     };
     if ($('#secBtn')) $('#secBtn').onclick = async () => {
-      const url = await askText('粘贴B站主页链接', { placeholder: 'https://space.bilibili.com/123456789', hint: '用来补 MID，补齐后才能拉取置顶与新作品' });
+      const url = await askText('粘贴B站主页链接', { placeholder: 'https://space.bilibili.com/123456789', hint: '用来补 MID，补齐后才能拉取置顶与新视频' });
       if (!url) return;
       const r = await window.idy.dySetSec(a.id, url).catch((e) => ({ error: e.message }));
       if (!r || r.error) return toast(r && r.error ? r.error : '没识别到 MID');
@@ -1162,7 +1163,7 @@ async function renderAuthor(id) {
     const t = tl[Number(el.dataset.tl)];
     if (!curFeed || !t) return;
     markTl(Number(el.dataset.tl));
-    toast(`跳到 ${fmtYmd(t.ts)} 起的作品`);
+    toast(`跳到 ${fmtYmd(t.ts)} 起的视频`);
     await curFeed.jumpToDate(t.year, t.month);
     markTop();
   });
@@ -1194,8 +1195,8 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
   pageQueue = [];
   page.innerHTML = `<div class="search-page">
     <div class="page-back"><button class="btn sm ghost" onclick="goBack()">← 返回</button></div>
-    <div class="search-head">“${esc(query)}” · ${authorId ? `仅在 <b>${esc(authorName || '该作者')}</b> 的作品中搜索 · ` : ''}找到 <b>${fmtCount(res.total || 0)}</b> 条作品${(res.authors || []).length ? `、${res.authors.length} 位作者` : ''}${res.error ? ' · ' + esc(res.error) : ''}${authorId ? ` <span class="tag-pill" data-scope-clear>× 取消限定</span>` : ''}</div>
-    <div class="search-tabs">${[['all', '综合'], ['video', '视频'], ...(authorId ? [] : [['author', '作者']])].map(([k, v]) => `<div class="t ${tab === k ? 'on' : ''}" data-stab="${k}">${v}</div>`).join('')}
+    <div class="search-head">“${esc(query)}” · ${authorId ? `仅在 <b>${esc(authorName || '该UP主')}</b> 的视频中搜索 · ` : ''}找到 <b>${fmtCount(res.total || 0)}</b> 条视频${(res.authors || []).length ? `、${res.authors.length} 位UP主` : ''}${res.error ? ' · ' + esc(res.error) : ''}${authorId ? ` <span class="tag-pill" data-scope-clear>× 取消限定</span>` : ''}</div>
+    <div class="search-tabs">${[['all', '综合'], ['video', '视频'], ...(authorId ? [] : [['author', 'UP主']])].map(([k, v]) => `<div class="t ${tab === k ? 'on' : ''}" data-stab="${k}">${v}</div>`).join('')}
       <span style="flex:1"></span>
       <select class="mini-sel" id="searchSort">
         ${[['new', '最新发布'], ['old', '最早发布'], ['like', '点赞最多'], ['size', '体积最大']].map(([k, v]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${v}</option>`).join('')}
@@ -1204,7 +1205,7 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
     ${tab === 'all' ? `<div class="chips" style="margin:4px 0 8px">
       ${[['', '全部'], ['fav', '已收藏'], ['watched', '看过'], ['pinned', '置顶']].map(([k, v]) => `<div class="chip ${(!only && !k) || only === k ? 'active' : ''}" data-sonly="${k}">${v}</div>`).join('')}
     </div>` : ''}
-    ${tab === 'author' || tab === 'all' ? `<div class="author-list">${(res.authors || []).map((a) => `<div class="author-row-card" data-author="${a.id}">${avatarHTML(a.name, '', a.id)}<div><div style="font-weight:600">${esc(a.name)}</div><div class="muted" style="font-size:11px">${a.workCount} 作品</div></div></div>`).join('')}</div>` : ''}
+    ${tab === 'author' || tab === 'all' ? `<div class="author-list">${(res.authors || []).map((a) => `<div class="author-row-card" data-author="${a.id}">${avatarHTML(a.name, '', a.id)}<div><div style="font-weight:600">${esc(a.name)}</div><div class="muted" style="font-size:11px">${a.workCount} 视频</div></div></div>`).join('')}</div>` : ''}
     ${(res.collections || []).length && tab === 'all' ? `<div class="tag-row" style="margin:8px 0">${res.collections.map((c) => `<span class="tag-pill" data-col="${c.id}">⊞ ${esc(c.name)} ${c.count}</span>`).join('')}</div>` : ''}
     ${tab !== 'author' ? `<div class="grid" id="searchGrid"></div>` : ''}
   </div>`;
@@ -1226,7 +1227,7 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
   paged = new PagedList(page, $('#searchGrid'),
     (o, l) => window.idy.search(query, { offset: o, limit: l, authorId: authorId || null, kind, sort, only }),
     (arr) => (arr.length ? arr.map(cardHTML).join('')
-      : `<div class="empty" style="grid-column:1/-1"><div class="big">⌕</div>没有匹配的作品${only ? '（当前有筛选条件）' : ''}</div>`),
+      : `<div class="empty" style="grid-column:1/-1"><div class="big">⌕</div>没有匹配的视频${only ? '（当前有筛选条件）' : ''}</div>`),
     { onItems: (arr) => pageQueue.push(...arr) });
 }
 
@@ -1251,14 +1252,14 @@ async function renderMe() {
     <div class="me-head">${head}<div><div style="font-size:22px;font-weight:600">${esc(name)}</div>
       <div class="muted" style="font-size:12px">${me ? `B站号：${esc(me.douyinId || '--')}${me.signature ? ' · ' + esc(me.signature.slice(0, 34)) : ''}` : (dy.loggedIn ? 'B站已登录' : '未登录 · 数据仅保存在本机')}</div></div></div>
     <div class="login-card">${avatarHTML('B', '')}<div><div class="lc-t">${dy.loggedIn ? 'B站账号已登录' : '登录B站，同步关注列表'}</div>
-      <div class="lc-d">${dy.loggedIn ? '关注列表实时取自B站' : '扫码登录后可拉取关注列表；不登录也能同步作者公开数据'}</div></div>
+      <div class="lc-d">${dy.loggedIn ? '关注列表实时取自B站' : '扫码登录后可拉取关注列表；不登录也能同步UP主公开数据'}</div></div>
       ${dy.loggedIn ? `<button class="btn ghost" id="meLogout">退出登录</button><button class="btn" id="meLogin">重新登录</button>` : `<button class="btn" id="meLogin">登录</button>`}</div>
     <div class="stat-grid">
       ${me ? `<div class="stat-cell" data-dylist="following"><b>${fmtCount(me.followingCount)}</b><span>关注</span></div>
       <div class="stat-cell"><b>${fmtCount(me.followerCount)}</b><span>粉丝</span></div>` : ''}
       <div class="stat-cell"><b>${fmtCount(hisTotal)}</b><span>观看过</span></div><div class="stat-cell"><b>${fmtCount(favsTotal)}</b><span>本地收藏</span></div>
-      <div class="stat-cell"><b>${fmtCount(stats.works)}</b><span>本地视频</span></div><div class="stat-cell"><b>${fmtCount(stats.authors)}</b><span>作者</span></div></div>
-    <div class="panel" style="margin-top:20px"><div class="panel-row"><span class="k">B站数据同步</span><span class="v" id="dySyncVal">${dy.syncedAt ? '上次 ' + new Date(dy.syncedAt).toLocaleString() : '尚未同步'} · ${dy.authors} 位作者可用</span><button class="btn sm" id="meDySync">同步</button></div>
+      <div class="stat-cell"><b>${fmtCount(stats.works)}</b><span>本地视频</span></div><div class="stat-cell"><b>${fmtCount(stats.authors)}</b><span>UP主</span></div></div>
+    <div class="panel" style="margin-top:20px"><div class="panel-row"><span class="k">B站数据同步</span><span class="v" id="dySyncVal">${dy.syncedAt ? '上次 ' + new Date(dy.syncedAt).toLocaleString() : '尚未同步'} · ${dy.authors} 位UP主可用</span><button class="btn sm" id="meDySync">同步</button></div>
     <div class="panel-row"><span class="k">继续观看</span><span class="v">${his.length ? esc(his[0].title) : '暂无记录'}</span>${his.length ? `<button class="btn sm" data-work="${his[0].id}">继续</button>` : ''}</div>
     <div class="panel-row"><span class="k">最近收藏</span><span class="v">${favs.length ? esc(favs[0].title) : '暂无收藏'}</span>${favs.length ? `<button class="btn sm ghost" data-work="${favs[0].id}">查看</button>` : ''}</div></div>
   </div>`;
@@ -1371,20 +1372,20 @@ async function renderDyList(kind) {
 
 }
 
-/* ---------- 作者项目管理（对应旧工具“项目管理”独立窗口） ---------- */
+/* ---------- UP主项目管理（对应旧工具“项目管理”独立窗口） ---------- */
 async function renderProjects() {
   const epoch = ROUTE_EPOCH;
   const page = $('#page');
-  page.innerHTML = pageShell('作者项目管理', '新增 / 修改 / 删除 / 彻底删除项目 / 暂时屏蔽 / 迁移目录 / 更新原始昵称 / 查重', '', true) + `
+  page.innerHTML = pageShell('UP主项目管理', '新增 / 修改 / 删除 / 彻底删除项目 / 暂时屏蔽 / 迁移目录 / 更新原始昵称 / 查重', '', true) + `
   <div class="pg">
     <div class="panel pj-card">
       <div class="pj-add-hd">
-        <span>粘贴作者主页链接 / MID（每行一个，可用「链接|自定义名称」），再点击“新增项目”：</span>
+        <span>粘贴UP主主页链接 / MID（每行一个，可用「链接|自定义名称」），再点击“新增项目”：</span>
         <span class="pj-cats"><b>主链接添加项目：</b>
-          <label><input id="pjCatAuthor" type="checkbox" checked> 作者作品</label>
+          <label><input id="pjCatAuthor" type="checkbox" checked> UP主视频</label>
         </span>
       </div>
-      <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：作者主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称"></textarea>
+      <textarea id="pjLinks" class="collect-input pj-links" rows="4" spellcheck="false" placeholder="每行一个：UP主主页链接 / b23.tv 短链 / MID，可用 链接|自定义名称"></textarea>
       <div class="pj-actions">
         <button class="btn sm" id="pjAddBtn">新增项目</button>
         <button class="btn sm ghost" id="pjBackBtn">返回采集列表</button>
@@ -1431,7 +1432,7 @@ async function renderProjects() {
     const r = String(rel || '').replace(/\//g, '\\').replace(/^\\+/, '');
     return root && r ? root + '\\' + r : (root || '');
   };
-  const catOf = (a) => (a.group ? (a.group === '我的点赞' ? '喜欢作品' : '收藏作品') : '作者作品');
+  const catOf = (a) => (a.group ? (a.group === '我的点赞' ? '喜欢视频' : '收藏视频') : 'UP主视频');
   const origName = (a) => a.dyName || a.name || '';
   const statusOf = (a) => {
     if (a.hidden) return ['deleted', '已删除'];
@@ -1445,7 +1446,7 @@ async function renderProjects() {
     return ['need', '需采集'];
   };
   const sRank = { running: 0, wait: 1, need: 2, fail: 3, done: 4, nosec: 5, blocked: 6, group: 7, deleted: 8 };
-  const cRank = { 作者作品: 0, 喜欢作品: 1, 收藏作品: 2 };
+  const cRank = { UP主视频: 0, 喜欢视频: 1, 收藏视频: 2 };
 
   let pjItems = [];
   let pjPick = new Set();
@@ -1566,7 +1567,7 @@ async function renderProjects() {
       if (a.group) return toast('虚拟分组项目不能修改保存位置');
       if (a.hidden) return toast('已删除项目不能修改保存位置');
       const cur = a.absDir || a.dirRel || a.name;
-      const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新作者/作品索引，目录名不能含 \\ / : * ? " < > |' });
+      const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新UP主/视频索引，目录名不能含 \\ / : * ? " < > |' });
       if (v === null || String(v).trim() === cur) return;
       const r = await window.idy.projectsRenameDir(a.id, String(v).trim()).catch((err) => ({ ok: false, error: err.message }));
       if (!r || !r.ok) return toast('修改保存位置失败：' + ((r && r.error) || ''));
@@ -1593,7 +1594,7 @@ async function renderProjects() {
   $('#pjAddBtn').onclick = async () => {
     const cats = ['author'];
     const text = $('#pjLinks').value.trim();
-    if (!text) return toast('请粘贴作者主页链接 / 分享链接 / MID');
+    if (!text) return toast('请粘贴UP主主页链接 / 分享链接 / MID');
     const btn = $('#pjAddBtn');
     const old = btn.textContent; btn.disabled = true; btn.textContent = '新增中…';
     const r = await window.idy.projectsAdd({ text, cats }).catch((e) => ({ ok: false, error: e.message }));
@@ -1640,10 +1641,10 @@ async function renderProjects() {
     if (!ids.length) return toast('先勾选项目');
     if (op === 'del') {
       if (collectRunningGuard()) return;
-      if (!confirm(`删除选中的 ${ids.length} 个采集项目？\n\n· 只是移出采集列表，今后不再自动采集\n· 已有作品不会进回收站，仍可在首页、搜索和作者页正常查看\n· 勾选“显示已删除”后可双击工作状态恢复采集`)) return;
+      if (!confirm(`删除选中的 ${ids.length} 个采集项目？\n\n· 只是移出采集列表，今后不再自动采集\n· 已有视频不会进回收站，仍可在首页、搜索和UP主页正常查看\n· 勾选“显示已删除”后可双击工作状态恢复采集`)) return;
       let ok = 0;
       for (const id of ids) { const r = await window.idy.collectAuthorDelete(id).catch(() => null); if (r && r.ok) ok++; }
-      toast(`已移出采集列表 ${ok} 个项目，本地作品保留`);
+      toast(`已移出采集列表 ${ok} 个项目，本地视频保留`);
       await refreshProjects();
     } else if (op === 'migrate') {
       const good = items.filter((a) => !a.hidden && !a.group);
@@ -1660,7 +1661,7 @@ async function renderProjects() {
       const allBlocked = good.every((a) => a.blocked);
       let ok = 0;
       for (const a of good) { const r = await window.idy.collectAuthorBlock(a.id, !allBlocked).catch(() => null); if (r && r.ok) ok++; }
-      toast(allBlocked ? `已取消屏蔽 ${ok} 个项目（恢复采集）` : `已屏蔽 ${ok} 个项目（暂停采集，保留作品）`);
+      toast(allBlocked ? `已取消屏蔽 ${ok} 个项目（恢复采集）` : `已屏蔽 ${ok} 个项目（暂停采集，保留视频）`);
       await refreshProjects();
     } else if (op === 'refresh') {
       const good = items.filter((a) => !a.group);
@@ -1673,10 +1674,10 @@ async function renderProjects() {
       await refreshProjects();
     } else if (op === 'purge') {
       if (collectRunningGuard()) return;
-      if (!confirm(`彻底删除选中的 ${ids.length} 个采集项目？\n\n· 只从采集列表和项目管理列表移除，不再自动/批量采集\n· 不删除磁盘文件、作品索引和作者资料\n· 作品仍可在首页、搜索、作者页、收藏和历史正常查看，关注页也保留该作者\n· 列表中不再显示；如需恢复采集，请重新添加作者链接/MID`)) return;
+      if (!confirm(`彻底删除选中的 ${ids.length} 个采集项目？\n\n· 只从采集列表和项目管理列表移除，不再自动/批量采集\n· 不删除磁盘文件、视频索引和UP主资料\n· 视频仍可在首页、搜索、UP主页、收藏和历史正常查看，关注页也保留该UP主\n· 列表中不再显示；如需恢复采集，请重新添加UP主链接/MID`)) return;
       const r = await window.idy.projectsPurge(ids, false).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast('彻底删除项目失败：' + ((r && r.error) || ''));
-      toast(`已从采集列表彻底移除 ${r.removed} 个项目，作品和关注页均保留${r.failed ? `，失败 ${r.failed}：${r.errors[0] || ''}` : ''}`);
+      toast(`已从采集列表彻底移除 ${r.removed} 个项目，视频和关注页均保留${r.failed ? `，失败 ${r.failed}：${r.errors[0] || ''}` : ''}`);
       pjDupIds = new Set();
       await refreshProjects();
     } else if (op === 'clear') {

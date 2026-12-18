@@ -55,7 +55,7 @@ class PagedList {
 
 /* ---------- 任务中心 ---------- */
 const TASK_LABEL = {
-  scan: '扫描', dySync: 'B站同步', pins: '置顶补齐', music: '音乐采集',
+  scan: '扫描', dySync: 'B站同步', pins: '置顶补齐',
   thumbs: '缩略图预热', dedup: '重复检测', backup: '备份', backupAuto: '自动备份',
   restore: '恢复备份', health: '体检修复', dyDownload: 'B站下载', dyCatchUp: '追更检查',
   collect: '批量采集',
@@ -136,7 +136,7 @@ window.idy.onLibraryReloaded((p) => {
   if (!playerWork) renderRoute();
   if (p && p.reason === 'cache') toast('缓存已清理，正在重新加载');
   else if (p && p.reason === 'reconcile' && p.auto) {
-    toast(p.missing ? `已自动隐藏 ${p.missing} 条外部删除或移动的作品` : '文件状态已自动恢复');
+    toast(p.missing ? `已自动隐藏 ${p.missing} 条外部删除或移动的视频` : '文件状态已自动恢复');
   } else if (p && p.snapshot) toast('已恢复备份，当前库已存为 ' + p.snapshot);
   else if (p && p.reason !== 'reconcile') toast('数据已重新加载');
 });

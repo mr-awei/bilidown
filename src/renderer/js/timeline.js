@@ -37,7 +37,7 @@ function grabFrame(v, mime = 'image/jpeg') {
 
 async function openTimeline(mode) {
   const w = playerWork;
-  if (!w || w.kind === 'album') return;
+  if (!w) return;
   const v = $('#vid');
   const durMs = Math.round((v.duration || 0) * 1000);
   if (!durMs) return toast('视频还没加载完，稍等一下');
@@ -103,7 +103,7 @@ async function refreshTlPreview() {
     if (r && r.dataUrl) url = r.dataUrl;
     else errText = (r && r.error === 'no-ffmpeg') ? '没检测到 ffmpeg：预览不可用，但仍可按时间保存' : '预览不可用';
   }
-  if (seq !== tlPreviewSeq || tl !== token) return;   // 已切时间/关闭/换作品，旧帧不能覆盖
+  if (seq !== tlPreviewSeq || tl !== token) return;   // 已切时间/关闭/换视频，旧帧不能覆盖
   if (url) {
     $('#tlImg').src = url;
     $('#tlImg').classList.remove('hidden');
@@ -179,7 +179,7 @@ $('#tlOk').onclick = async () => {
     btn.disabled = true;
     $('#tlNote').textContent = '正在生成…';
     const r = await window.idy.gifRange(id, start, end).catch((e) => ({ error: e.message }));
-    if (tl !== token) return;   // 期间关了或换了别的作品，别误关新弹窗
+    if (tl !== token) return;   // 期间关了或换了别的视频，别误关新弹窗
     btn.disabled = false;
     if (!r) return closeTimeline();
     if (r.error) { $('#tlNote').textContent = r.error === 'no-ffmpeg' ? '需要 ffmpeg：请把 ffmpeg 放进 PATH 或 D:\\ffmpeg\\bin' : '生成失败：' + r.error; return; }
@@ -228,7 +228,7 @@ function renderPlayerInfo(w) {
   // 头像和「进主页」都去掉了，名字本身就是入口
   $('#pInfoName').onclick = () => {
     const aid = (playerWork && playerWork.authorId) || w.authorId;
-    if (!aid) return toast('这条没有作者信息');
+    if (!aid) return toast('这条没有UP主信息');
     closePlayer();
     location.hash = '#/author/' + aid;
   };
@@ -259,7 +259,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   document.body.classList.add('playing');
   $('#queuePanel').classList.add('hidden');
   $('#dyJumpBtn').classList.toggle('hidden', !w.dyId);
-  // 在线播放（点赞/收藏里还没下载的作品）没有本地文件，截帧/GIF/小窗都用不了
+  // 在线播放（点赞/收藏里还没下载的视频）没有本地文件，截帧/GIF/小窗都用不了
   $('#gifBtn').classList.toggle('hidden', !!w.remote);
   $('#shotBtn').classList.toggle('hidden', !!w.remote);
   for (const sel of ['#favBtn', '#likeBtn', '#shareBtn', '#colBtn']) $(sel).classList.toggle('hidden', !!w.remote);
@@ -269,7 +269,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   renderPlayerInfo(w);
   $('#pAuthorName').textContent = w.author;
   $('#pAvatar').innerHTML = w.author ? `<img src="idy://avatar/${w.authorId}" onerror="this.textContent='${esc(w.author[0] || 'A')}'">` : 'A';
-  $('#pAvatar').onclick = () => { if (!w.authorId) return toast('这条没有作者信息'); closePlayer(); location.hash = '#/author/' + w.authorId; };
+  $('#pAvatar').onclick = () => { if (!w.authorId) return toast('这条没有UP主信息'); closePlayer(); location.hash = '#/author/' + w.authorId; };
   $('#likeCount').textContent = '--';
   $('#likeBtn').classList.remove('on');
   if (!w.remote) window.idy.isLiked(w.id).then((v) => { if (playerWork && playerWork.id === w.id) $('#likeBtn').classList.toggle('on', v); }).catch(() => {});
@@ -308,8 +308,8 @@ function openPlayer(w, keepPos = false, refetched = false) {
   const descEl = $('#pInfoDesc');
   if (descEl) {
     descEl.style.cursor = 'pointer';
-    descEl.title = '点击复制文案';
-    descEl.onclick = () => copyText(playerWork.desc || playerWork.title || '', '已复制文案');
+    descEl.title = '点击复制标题';
+    descEl.onclick = () => copyText(playerWork.desc || playerWork.title || '', '已复制标题');
   }
   $('#vid').onerror = async () => {
     if (!playerWork || playerWork.kind !== 'video' || transcoding) return;

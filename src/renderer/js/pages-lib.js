@@ -28,7 +28,7 @@ async function renderHistory() {
     `<div class="vwrap"><div id="histList"></div></div>`;
   const row = (w) => `<div class="panel-row" style="cursor:pointer" data-work="${w.id}">
       <div style="width:72px;height:96px;border-radius:5px;overflow:hidden;background:var(--card);flex:0 0 72px"><img src="idy://thumb/${w.id}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'"></div>
-      <div style="flex:1;min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.title || w.desc || w.filename || '未命名作品')}</div>
+      <div style="flex:1;min-width:0"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(w.title || w.desc || w.filename || '未命名视频')}</div>
       <div class="muted" style="font-size:12px;margin-top:4px">${esc(w.author)} · ${fmtTime(w.posMs / 1000)} / ${fmtTime(w.durMs / 1000)}</div></div>
       <button class="btn sm" data-hist-play="${w.id}">继续播放</button>
       <button class="btn sm ghost" data-hist-del="${w.id}" title="从历史中删除">✕</button></div>`;
@@ -102,7 +102,7 @@ async function renderSettings() {
       <div class="set-sec-head"><h3>${title}</h3><p>${sub}</p></div>${body}</section>`;
   const nav = [
     ['look', '通用', '◐'], ['data', '素材与索引', '▤'], ['collect', '采集设置', '⇩'],
-    ['dy', 'B站与作者', '◎'], ['store', '存储与备份', '◫'], ['adv', '维护与诊断', '☰']
+    ['dy', 'B站与UP主', '◎'], ['store', '存储与备份', '◫'], ['adv', '维护与诊断', '☰']
   ];
   $('#page').innerHTML = pageShell('设置', '按用途分组，改动即时生效', '') + `<div class="pg">
     <div class="set-layout">
@@ -121,7 +121,7 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">系统托盘<small>托盘图标常驻；单击恢复主界面，右键可打开各页面或退出 bilidown</small></span><span class="v">${trayCfg.available === false ? '<span class="pill bad">未就绪</span>' : '<span class="pill ok">常驻中</span>'}<span class="muted">退出请用托盘右键菜单（或关闭「关闭窗口时」后点关闭）</span></span></div>
           <div class="panel-row"><span class="k">快捷键<small>可自定义，按 ? 随时查看</small></span><span class="v muted">播放器快捷键</span><span class="acts"><button class="btn sm ghost" id="shortcutBtn">打开面板</button></span></div>
           <div class="panel-row"><span class="k">播放内核<small>缺失或损坏时自动从国内镜像修复</small></span><span class="v" id="compVal">${compText}<span class="muted">${esc(engine)}</span></span><span class="acts"><button class="btn sm ghost" id="compCheckBtn">校验并修复</button></span></div>
-          <div class="panel-row"><span class="k">版本</span><span class="v muted">${esc(appVersion)} · schema v1</span></div>
+          <div class="panel-row"><span class="k">版本</span><span class="v muted">${esc(appVersion)}</span></div>
         </div>`)}
       ${sec('data', '素材与索引', '素材根目录、索引扫描与文件监听', `
         <div class="set-group-t">素材目录</div>
@@ -129,34 +129,34 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">素材根目录<small>只读扫描，不修改原素材</small></span><span class="v"><span class="path">${esc(STATE.sourceRoot || '未设置')}</span>${s.rootExists === false ? '<span class="pill bad">不可读</span>' : '<span class="pill ok">可读</span>'}</span><span class="acts"><button class="btn sm" id="rootBtn">选择目录</button></span></div>
           <div class="panel-row"><span class="k">数据目录<small>数据库 / 缓存 / 备份</small></span><span class="v"><span class="path">${esc(STATE.dataDir)}</span></span><span class="acts"><button class="btn sm ghost" id="dataDirBtn">打开</button></span></div>
           <div class="panel-row"><span class="k">数据库</span><span class="v"><span class="path">${esc(s.dbPath || '')}</span></span></div>
-          <div class="panel-row"><span class="k">索引概况</span><span class="v">${s.authors} 位作者 · ${fmtCount(s.works)} 视频 · ${s.mixes} 合集 · 素材 ${fmtBytes(s.bytes || 0)}</span></div>
+          <div class="panel-row"><span class="k">索引概况</span><span class="v">${s.authors} 位UP主 · ${fmtCount(s.works)} 视频 · ${s.mixes} 合集 · 素材 ${fmtBytes(s.bytes || 0)}</span></div>
         </div>
         <div class="set-group-t">扫描与监听</div>
         <div class="panel">
           <div class="panel-row"><span class="k">扫描进度</span><span class="v" id="scanProgVal">空闲</span><span class="acts"><button class="btn sm" id="scanIncBtn">增量更新</button><button class="btn sm ghost" id="rebuildBtn">全量重建</button><button class="btn sm ghost hidden" id="scanCancelBtn">取消扫描</button></span></div>
-          <div class="panel-row"><span class="k">文件对账<small>资源管理器删除或移动后，隐藏失效作品；切回窗口也会自动校对</small></span><span class="v" id="reconcileVal">${s.missing ? `${fmtCount(s.missing)} 条失效已隐藏` : '无失效记录'}${s.lastReconcile ? ` · 上次 ${new Date(s.lastReconcile).toLocaleString()}` : ''}</span><span class="acts"><button class="btn sm ghost" id="reconcileBtn">刷新文件状态</button></span></div>
+          <div class="panel-row"><span class="k">文件对账<small>资源管理器删除或移动后，隐藏失效视频；切回窗口也会自动校对</small></span><span class="v" id="reconcileVal">${s.missing ? `${fmtCount(s.missing)} 条失效已隐藏` : '无失效记录'}${s.lastReconcile ? ` · 上次 ${new Date(s.lastReconcile).toLocaleString()}` : ''}</span><span class="acts"><button class="btn sm ghost" id="reconcileBtn">刷新文件状态</button></span></div>
           <div class="panel-row"><span class="k">自动重扫<small>每 30 分钟增量检查新文件</small></span><span class="v" id="autoVal">--</span><span class="acts">${sw('autoBtn', false)}</span></div>
           <div class="panel-row"><span class="k">文件监听<small>素材变化后 2.5 秒内增量入库</small></span><span class="v" id="watchVal">--</span><span class="acts">${sw('watchBtn', false)}</span></div>
           <div class="panel-row"><span class="k">缩略图预热<small>给缺封面的视频补抽帧封面</small></span><span class="v" id="thumbVal">未运行</span><span class="acts"><button class="btn sm ghost" id="thumbBtn">开始预热</button><button class="btn sm ghost hidden" id="thumbStopBtn">停止</button></span></div>
           <div class="panel-row"><span class="k">数据目录迁移<small>整体搬到别的盘，完成后自动重启</small></span><span class="v muted">数据库 / 缓存 / 备份会一起复制</span><span class="acts"><button class="btn sm ghost" id="migrateBtn">迁移</button></span></div>
         </div>`)}
-      ${sec('collect', '采集设置', '批量采集作者作品时的范围、保存方式与节奏', `
+      ${sec('collect', '采集设置', '批量采集UP主视频时的范围、保存方式与节奏', `
         <div class="set-group-t">采集范围</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">每位作者最多新采<small>已下载的不计数，0 = 不限</small></span><span class="v"><input id="csMaxNew" type="number" min="0" step="1" value="${Number(cs.maxNew) || 0}" style="width:90px"><span class="muted">条</span></span></div>
+          <div class="panel-row"><span class="k">每位UP主最多新采<small>已下载的不计数，0 = 不限</small></span><span class="v"><input id="csMaxNew" type="number" min="0" step="1" value="${Number(cs.maxNew) || 0}" style="width:90px"><span class="muted">条</span></span></div>
           <div class="panel-row"><span class="k">发布时间范围<small>留空不限 · 翻到起始日期之前自动停</small></span><span class="v"><input id="csStart" type="date" value="${esc(cs.startDate || '')}"><span class="muted">至</span><input id="csEnd" type="date" value="${esc(cs.endDate || '')}"></span></div>
           <div class="panel-row"><span class="k">视频最长时长<small>0 = 不限</small></span><span class="v"><input id="csMaxDur" type="number" min="0" value="${Number(cs.maxDur) || 0}" style="width:90px"><span class="muted">秒</span></span></div>
         </div>
         <div class="set-group-t">内容过滤</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">最低点赞数<small>低于该点赞数的作品跳过，0 = 不限</small></span><span class="v"><input id="csMinLikes" type="number" min="0" step="100" value="${Number(cs.minLikes) || 0}" style="width:100px"><span class="muted">赞</span></span></div>
-<div class="panel-row"><span class="k">最低播放量<small>低于该播放量的作品跳过，0 = 不限</small></span><span class="v"><input id="csMinPlays" type="number" min="0" step="1000" value="${Number(cs.minPlays) || 0}" style="width:110px"><span class="muted">播放</span></span></div>
-          <div class="panel-row"><span class="k">文案排除关键词<small>文案里含任一关键词就跳过，多个用逗号或空格分隔</small></span><span class="v"><input id="csExWords" value="${esc(cs.excludeWords || '')}" placeholder="例如：广告, 直播预告" style="width:240px"></span></div>
-          <div class="panel-row"><span class="k">置顶作品</span><span class="v"><label><input id="csSkipTop" type="checkbox" ${ck('skipTop')}> 跳过置顶作品（不下载）</label></span></div>
+          <div class="panel-row"><span class="k">最低点赞数<small>低于该点赞数的视频跳过，0 = 不限</small></span><span class="v"><input id="csMinLikes" type="number" min="0" step="100" value="${Number(cs.minLikes) || 0}" style="width:100px"><span class="muted">赞</span></span></div>
+<div class="panel-row"><span class="k">最低播放量<small>低于该播放量的视频跳过，0 = 不限</small></span><span class="v"><input id="csMinPlays" type="number" min="0" step="1000" value="${Number(cs.minPlays) || 0}" style="width:110px"><span class="muted">播放</span></span></div>
+          <div class="panel-row"><span class="k">标题排除关键词<small>标题里含任一关键词就跳过，多个用逗号或空格分隔</small></span><span class="v"><input id="csExWords" value="${esc(cs.excludeWords || '')}" placeholder="例如：广告, 直播预告" style="width:240px"></span></div>
+          <div class="panel-row"><span class="k">置顶视频</span><span class="v"><label><input id="csSkipTop" type="checkbox" ${ck('skipTop')}> 跳过置顶视频（不下载）</label></span></div>
         </div>
         <div class="set-group-t">保存与命名</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">目录结构</span><span class="v"><label><input id="csByYear" type="checkbox" ${ck('byYear')}> 分年度（2026年）</label><label><input id="csByQuarter" type="checkbox" ${ck('byQuarter')}> 分季度（第4季度）</label><span class="muted">存进作者现有目录</span></span></div>
+          <div class="panel-row"><span class="k">目录结构</span><span class="v"><label><input id="csByYear" type="checkbox" ${ck('byYear')}> 分年度（2026年）</label><label><input id="csByQuarter" type="checkbox" ${ck('byQuarter')}> 分季度（第4季度）</label><span class="muted">存进UP主现有目录</span></span></div>
           <div class="panel-row"><span class="k">附加保存</span><span class="v"><label><input id="csSetTime" type="checkbox" ${ck('setFileTime')}> 文件时间 = 发布时间</label></span></div>
           <div class="panel-row"><span class="k">文件名模板</span><span class="v"><input id="csTpl" value="${esc(cs.tpl || '%ID_%Desc')}" style="width:210px"><span class="muted">标题保留</span><input id="csDescLen" type="number" min="0" max="200" value="${cs.descLen === undefined ? 88 : Number(cs.descLen) || 0}" style="width:70px"><span class="muted">字</span></span></div>
         </div>
@@ -168,14 +168,14 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">编码优先级<small>同分辨率下优先选择的编码</small></span><span class="v"><select class="ipt" id="csCodec"><option value="avc">AVC / H.264（兼容最好）</option><option value="hevc">HEVC / H.265</option><option value="av1">AV1</option></select></span></div>
           <div class="panel-row"><span class="k">下载内容<small>全量=音视频；也可只下视频、音频或封面</small></span><span class="v"><select class="ipt" id="csMediaMode"><option value="all">视频 + 音频（完整 MP4）</option><option value="video">仅视频（无音轨）</option><option value="audio">仅音频（M4A）</option><option value="cover">仅封面（JPG）</option></select></span></div>
           <div class="panel-row"><span class="k">音频优先级<small>同视频下优先选择的音轨；Hi-Res / 杜比失败自动回退 AAC</small></span><span class="v"><select class="ipt" id="csAudioPrefer"><option value="aac">AAC（兼容最好）</option><option value="hires">Hi-Res 无损（FLAC）</option><option value="dolby">杜比全景声（EC-3）</option></select></span></div>
-<div class="panel-row"><span class="k">封面处理<small>缓存不落素材目录；嵌入会把封面写入 MP4</small></span><span class="v"><select class="ipt" id="csCoverMode"><option value="none">不保存</option><option value="cache">仅缓存（列表缩略图）</option><option value="save">保存原图到作品旁</option><option value="embed">保存并嵌入视频</option></select></span></div>
+<div class="panel-row"><span class="k">封面处理<small>缓存不落素材目录；嵌入会把封面写入 MP4</small></span><span class="v"><select class="ipt" id="csCoverMode"><option value="none">不保存</option><option value="cache">仅缓存（列表缩略图）</option><option value="save">保存原图到视频旁</option><option value="embed">保存并嵌入视频</option></select></span></div>
         </div>
         <div class="set-group-t">附加内容</div>
         <div class="panel">
           <div class="panel-row"><span class="k">字幕下载<small>拉取 CC / AI 字幕并转换格式</small></span><span class="v"><label><input id="csSubtitles" type="checkbox" ${ck('subtitles')}> 下载字幕</label><select class="ipt" id="csSubFormat"><option value="srt">SRT</option><option value="ass">ASS</option><option value="lrc">LRC</option><option value="txt">TXT</option><option value="json">JSON</option></select></span></div>
           <div class="panel-row"><span class="k">弹幕下载<small>保存 B 站弹幕并支持转 ASS / JSON</small></span><span class="v"><label><input id="csDanmaku" type="checkbox" ${ck('danmaku')}> 下载弹幕</label><select class="ipt" id="csDmFormat"><option value="xml">XML</option><option value="ass">ASS</option><option value="json">JSON</option></select></span></div>
           <div class="panel-row"><span class="k">弹幕样式<small>ASS 弹幕的字体 / 字号 / 透明度 / 颜色 / 显示区域（垂直占比）</small></span><span class="v"><input id="csDmFont" value="${esc(cs.dmFont || 'Microsoft YaHei')}" placeholder="Microsoft YaHei" style="width:130px"><input id="csDmFontSize" type="number" min="14" max="96" value="${Number(cs.dmFontSize) || 36}" style="width:60px"><span class="muted">号</span><input id="csDmOpacity" type="number" min="0" max="100" value="${cs.dmOpacity === undefined ? 85 : Number(cs.dmOpacity)}" style="width:60px"><span class="muted">%</span><input id="csDmArea" type="number" min="20" max="100" value="${Number(cs.dmArea) || 100}" style="width:60px"><span class="muted">%区域</span><input id="csDmColor" type="color" value="${esc(cs.dmColor || '#ffffff')}"></span></div>
-          <div class="panel-row"><span class="k">B站水印<small>下载后烧录右上角 B站 logo + bilibili 水印；需重新编码，耗时较长；作者右键可单独设不加水印</small></span><span class="v"><label><input id="csWatermark" type="checkbox" ${ck('watermark')}> 添加 B站水印</label></span></div>
+          <div class="panel-row"><span class="k">B站水印<small>下载后烧录右上角 B站 logo + bilibili 水印；需重新编码，耗时较长；UP主右键可单独设不加水印</small></span><span class="v"><label><input id="csWatermark" type="checkbox" ${ck('watermark')}> 添加 B站水印</label></span></div>
           <div class="panel-row"><span class="k">章节与元数据<small>章节写入 MP4；NFO 供 Kodi / Jellyfin / Emby 刮削</small></span><span class="v"><label><input id="csChapters" type="checkbox" ${ck('chapters')}> 章节信息</label><label><input id="csNfo" type="checkbox" ${ck('nfo')}> NFO 元数据</label></span></div>
         </div>
         <div class="set-group-t">网络与限速</div>
@@ -191,24 +191,24 @@ async function renderSettings() {
         <div class="set-group-t">节奏与去重</div>
         <div class="panel">
           <div class="panel-row"><span class="k">请求间隔<small>越大越慢越稳，建议 ≥1200 毫秒</small></span><span class="v"><input id="csGap" type="number" min="300" max="8000" step="100" value="${Number(cs.gap) || 1200}" style="width:90px"><span class="muted">毫秒</span></span></div>
-          <div class="panel-row"><span class="k">每位作者最多翻页<small>0 = 不限制；日常增量通常追到已下载页即停</small></span><span class="v"><input id="csMaxPages" type="number" min="0" max="100000" step="1" value="${Number(cs.maxPages) || 0}" style="width:90px"><span class="muted">页（约 18 条/页）</span></span></div>
+          <div class="panel-row"><span class="k">每位UP主最多翻页<small>0 = 不限制；日常增量通常追到已下载页即停</small></span><span class="v"><input id="csMaxPages" type="number" min="0" max="100000" step="1" value="${Number(cs.maxPages) || 0}" style="width:90px"><span class="muted">页（约 18 条/页）</span></span></div>
           <div class="panel-row"><span class="k">下载失败重试<small>网络抖动时单条重试次数</small></span><span class="v"><input id="csRetries" type="number" min="1" max="8" step="1" value="${Number(cs.retries) || 3}" style="width:70px"><span class="muted">次</span></span></div>
-            <div class="panel-row"><span class="k">同时采集作者数<small>默认 3 个作者并行采集；遇到风控/连续失败自动降并发，稳定后自动回升</small></span><span class="v"><input id="csConcurrency" type="number" min="1" max="8" step="1" value="${Number(cs.concurrency) || 3}" style="width:70px"><span class="muted">个（动态调整范围 1～max(设定,5)）</span></span></div>
+            <div class="panel-row"><span class="k">同时采集UP主数<small>默认 3 个UP主并行采集；遇到风控/连续失败自动降并发，稳定后自动回升</small></span><span class="v"><input id="csConcurrency" type="number" min="1" max="8" step="1" value="${Number(cs.concurrency) || 3}" style="width:70px"><span class="muted">个（动态调整范围 1～max(设定,5)）</span></span></div>
           <div class="panel-row"><span class="k">去重与翻页</span><span class="v"><label><input id="csSkip" type="checkbox" ${ck('skipExisting')}> 已下载跳过</label><label><input id="csForce" type="checkbox" ${ck('forceAll')}> 日常也全量翻页（慢、风控风险高）</label></span></div>
-          <div class="set-foot">模板标签：%ID %Desc %Author %Date %Year %Month %Day %Time %Ratio %Digg %Comment %Collect %Share · 分年/季目录：作者/2026年/第4季度/BV号_标题.mp4 · 改动即保存，采集页生效</div>
+          <div class="set-foot">模板标签：%ID %Desc %Author %Date %Year %Month %Day %Time %Ratio %Digg %Comment %Collect %Share · 分年/季目录：UP主/2026年/第4季度/BV号_标题.mp4 · 改动即保存，采集页生效</div>
         </div>`)}
-      ${sec('dy', 'B站与作者', '账号登录、作者资料、置顶补齐与接口自检', `
+      ${sec('dy', 'B站与UP主', '账号登录、UP主资料、置顶补齐与接口自检', `
         <div class="set-group-t">账号与同步</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">账号登录<small>登录窗内支持扫码 / 密码登录；也可用 Cookie 快速切换账号</small></span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取关注 / 收藏 / 稍后再看 / 历史</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setCookieExport">导出 Cookie</button><button class="btn sm ghost" id="setCookieImport">从剪贴板导入</button><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
-          <div class="panel-row"><span class="k">多账号切换<small>登录不同账号后自动保存 Cookie 快照，点击账号即可切换</small></span><span class="v">${(accInfo.accounts && accInfo.accounts.length) ? accInfo.accounts.slice(0, 6).map((a) => `<span style="display:inline-flex;gap:4px;align-items:center;margin:2px"><button class="btn sm ${a.uid === accInfo.current ? '' : 'ghost'}" data-acc-switch="${esc(a.uid)}">${esc(a.uid)}${a.uid === accInfo.current ? '（当前）' : ''}</button><button class="btn sm ghost" data-acc-del="${esc(a.uid)}" title="删除快照">×</button></span>`).join('') : '<span class="muted">暂无快照：登录后自动保存</span>'}</span></div>
-          <div class="panel-row"><span class="k">作者资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
-          <div class="panel-row"><span class="k">自动追更下载<small>检查关注作者更新时自动下新作品（最多 5 条/作者）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
+          <div class="panel-row"><span class="k">账号登录<small>登录窗内支持扫码 / 密码登录；也可用 Cookie 快速切换账号</small></span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取关注 / 收藏 / 稍后再看 / 历史</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步UP主公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setCookieExport">导出 Cookie</button><button class="btn sm ghost" id="setCookieImport">从剪贴板导入</button><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
+          <div class="panel-row"><span class="k">多账号切换<small>登录不同账号后自动保存 Cookie 快照，点击账号即可切换</small></span><span class="v">${(accInfo.accounts && accInfo.accounts.length) ? accInfo.accounts.slice(0, 6).map((a) => `<span style="display:inline-flex;gap:4px;align-items:center;margin:2px"><button class="btn sm ${a.uid === accInfo.current ? '' : 'ghost'}" data-acc-switch="${esc(a.uid)}" title="UID ${esc(a.uid)}">${esc(a.nickname || a.uid)}${a.uid === accInfo.current ? '（当前）' : ''}</button><button class="btn sm ghost" data-acc-del="${esc(a.uid)}" title="删除快照">×</button></span>`).join('') : '<span class="muted">暂无快照：登录后自动保存</span>'}</span></div>
+          <div class="panel-row"><span class="k">UP主资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
+          <div class="panel-row"><span class="k">自动追更下载<small>检查关注UP主更新时自动下新视频（最多 5 条/UP主）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
         </div>
-        <div class="set-group-t">作者内容</div>
+        <div class="set-group-t">UP主内容</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">作者置顶补齐<small>慢速逐位作者拉取，失败会给出原因</small></span><span class="v" id="pinsVal">等待操作</span><span class="acts"><button class="btn sm" id="pinsBtn">补齐置顶</button><button class="btn sm ghost hidden" id="pinsStop">停止</button><button class="btn sm ghost" id="pinsBulk">批量粘链接</button></span></div>
-          <div class="panel-row"><span class="k">账号修复中心<small>缺 MID / 缺头像 / 置顶未同步，集中处理</small></span><span class="v muted">按作者列出问题并给出修复动作</span><span class="acts"><button class="btn sm ghost" id="repairBtn">打开</button></span></div>
+          <div class="panel-row"><span class="k">UP主置顶补齐<small>慢速逐位UP主拉取，失败会给出原因</small></span><span class="v" id="pinsVal">等待操作</span><span class="acts"><button class="btn sm" id="pinsBtn">补齐置顶</button><button class="btn sm ghost hidden" id="pinsStop">停止</button><button class="btn sm ghost" id="pinsBulk">批量粘链接</button></span></div>
+          <div class="panel-row"><span class="k">UP主资料修复<small>缺 MID / 缺头像 / 置顶未同步，集中处理</small></span><span class="v muted">按 UP主 列出问题并给出修复动作</span><span class="acts"><button class="btn sm ghost" id="repairBtn">打开</button></span></div>
         </div>
         <div class="set-group-t">接口诊断</div>
         <div class="panel">
@@ -219,7 +219,7 @@ async function renderSettings() {
       ${sec('store', '存储与备份', '空间分析、缓存、备份恢复与导出', `
         <div class="set-group-t">空间与缓存</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">存储分析<small>按作者 / 类型统计，精确重复与视频指纹查重</small></span><span class="v muted">含深度查重与可释放空间</span><span class="acts"><button class="btn sm" id="storageBtn">查看</button></span></div>
+          <div class="panel-row"><span class="k">存储分析<small>按UP主 / 类型统计，精确重复与视频指纹查重</small></span><span class="v muted">含深度查重与可释放空间</span><span class="acts"><button class="btn sm" id="storageBtn">查看</button></span></div>
           <div class="panel-row"><span class="k">缓存管理</span><span class="v" id="cacheVal">--</span><span class="acts"><button class="btn sm ghost" id="cacheRefresh">刷新</button></span></div>
           <div class="panel-row"><span class="k">清理缓存<small>可重新生成，不影响素材文件</small></span><span class="v"></span><span class="acts">
             <button class="btn sm ghost" data-cache="thumbs">缩略图</button>
@@ -236,8 +236,8 @@ async function renderSettings() {
         <div class="set-group-t">导出与清理</div>
         <div class="panel">
           <div class="panel-row"><span class="k">回收站</span><span class="v" id="trashVal">--</span><span class="acts"><button class="btn sm ghost" id="trashBtn">打开</button></span></div>
-          <div class="panel-row"><span class="k">文案导出</span><span class="v muted">导出全部作品的文案与B站链接</span><span class="acts"><button class="btn sm ghost" id="exportDescBtn">导出</button></span></div>
-          <div class="panel-row"><span class="k">导出 CSV</span><span class="v muted">作品 / 作者 / 观看记录</span><span class="acts"><button class="btn sm ghost" data-csv="works">作品</button><button class="btn sm ghost" data-csv="authors">作者</button><button class="btn sm ghost" data-csv="watch">观看</button></span></div>
+          <div class="panel-row"><span class="k">标题导出</span><span class="v muted">导出全部视频的标题与B站链接</span><span class="acts"><button class="btn sm ghost" id="exportDescBtn">导出</button></span></div>
+          <div class="panel-row"><span class="k">导出 CSV</span><span class="v muted">视频 / UP主 / 观看记录</span><span class="acts"><button class="btn sm ghost" data-csv="works">视频</button><button class="btn sm ghost" data-csv="authors">UP主</button><button class="btn sm ghost" data-csv="watch">观看</button></span></div>
           <div class="panel-row"><span class="k">搜索历史</span><span class="v" id="histVal">--</span><span class="acts"><button class="btn sm ghost" id="histClear">清空</button></span></div>
         </div>`)}
       ${sec('adv', '维护与诊断', '体检、任务、日志与运行错误', `
@@ -420,7 +420,7 @@ async function renderSettings() {
     showScan();
   }, 800);
   onLeave(() => { if (window.__idyScanPoll) { clearInterval(window.__idyScanPoll); window.__idyScanPoll = null; } });
-  $('#scanCancelBtn').onclick = async () => { await window.idy.scanCancel(); toast('已请求取消，处理完当前作者即停'); };
+  $('#scanCancelBtn').onclick = async () => { await window.idy.scanCancel(); toast('已请求取消，处理完当前UP主即停'); };
   const showCache = async () => {
     const c = await window.idy.cacheStats().catch(() => null);
     if (!c || !$('#cacheVal')) return;
@@ -489,6 +489,7 @@ async function renderSettings() {
   };
   $('#setLogin').onclick = async () => {
     if (dy.loggedIn) {
+      if (!confirm('退出B站账号？本地视频、收藏和观看记录不受影响。')) return;
       await window.idy.dyLogout();
       toast('已退出B站账号');
       if (routeAlive(epoch)) renderRoute();
@@ -552,7 +553,7 @@ async function renderSettings() {
   $('#dyStop').onclick = async () => {
     await window.idy.dySyncStop();
     $('#dyStop').classList.add('hidden');
-    toast('已请求停止，处理完当前作者即停');
+    toast('已请求停止，处理完当前UP主即停');
   };
   onLeave(window.idy.onPinsProgress((p) => {
     if ($('#pinsVal')) $('#pinsVal').textContent = `${p.done}/${p.total} · ${p.name || ''}${p.reason ? ' · ' + p.reason : ''} · 已补 ${p.tops} 条置顶${p.failed ? ' · 失败 ' + p.failed : ''}`;
@@ -561,31 +562,31 @@ async function renderSettings() {
     const btn = $('#pinsBtn');
     btn.disabled = true; btn.textContent = '补齐中…';
     $('#pinsStop').classList.remove('hidden');
-    $('#pinsVal').textContent = '准备中…（每位作者间隔 8 秒，已完成的自动跳过）';
+    $('#pinsVal').textContent = '准备中…（每位UP主间隔 8 秒，已完成的自动跳过）';
     const r = await window.idy.dySyncPins().catch((e) => ({ error: e.message }));
     if (!$('#pinsBtn')) return;
     btn.disabled = false; btn.textContent = '补齐置顶';
     $('#pinsStop').classList.add('hidden');
     if (!r || r.error) { $('#pinsVal').textContent = '失败：' + ((r && r.error) || ''); return toast('补齐失败：' + ((r && r.error) || '')); }
     const fails = (r.failures || []).slice(0, 4).map((f) => f.name + '：' + f.reason).join('；');
-    $('#pinsVal').textContent = `完成 ${r.ok}/${r.total} 位作者，共 ${r.tops} 条置顶${r.failed ? `；失败 ${r.failed} 位` : ''}${fails ? '。原因：' + fails : ''}`;
-    toast(r.failed ? `有 ${r.failed} 位作者失败，详情见设置页` : '作者置顶已补齐');
+    $('#pinsVal').textContent = `完成 ${r.ok}/${r.total} 位UP主，共 ${r.tops} 条置顶${r.failed ? `；失败 ${r.failed} 位` : ''}${fails ? '。原因：' + fails : ''}`;
+    toast(r.failed ? `有 ${r.failed} 位UP主失败，详情见设置页` : 'UP主置顶已补齐');
     await refreshState();
   };
   $('#pinsBulk').onclick = async () => {
-    const txt = await askText('批量粘贴作者主页链接', {
+    const txt = await askText('批量粘贴UP主主页链接', {
       multiline: true, placeholder: '一行一个链接或昵称＋链接',
-      hint: 'B站 App 里作者主页 → 分享 → 复制链接；Ctrl+Enter 提交'
+      hint: 'B站 App 里UP主主页 → 分享 → 复制链接；Ctrl+Enter 提交'
     });
     if (!txt) return;
     $('#pinsVal').textContent = '正在按昵称对号入座…';
     const r = await window.idy.dySetSecBulk(txt).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) return toast((r && r.error) || '没识别到链接');
     const un = (r.unmatched || []).map((x) => x.nick).join('、');
-    if ($('#pinsVal')) $('#pinsVal').textContent = `已认领 ${r.matched.length} 位作者${un ? '，对不上名字：' + un : ''}。点了「补齐置顶」才会写入。`;
+    if ($('#pinsVal')) $('#pinsVal').textContent = `已认领 ${r.matched.length} 位UP主${un ? '，对不上名字：' + un : ''}。点了「补齐置顶」才会写入。`;
     toast(`认领 ${r.matched.length} 位`);
   };
-  $('#pinsStop').onclick = async () => { await window.idy.dyPinsStop(); toast('已请求停止，当前作者处理完即停'); };
+  $('#pinsStop').onclick = async () => { await window.idy.dyPinsStop(); toast('已请求停止，当前UP主处理完即停'); };
   // 扫描类动作：主进程会跑完整段扫描，界面不能 await 卡住，进度由全局扫描条显示
   $('#rebuildBtn').onclick = () => {
     if (scanBusy) return;
@@ -666,7 +667,7 @@ async function renderSettings() {
     $('#backupVal').textContent = list.length ? `已有 ${list.length} 份，最新 ${new Date(list[0].at).toLocaleString()}` : '暂无备份';
   };
   showBackups();
-  // 备份时间线：每份备份的体积/作者数/作品数 + 单表回滚
+  // 备份时间线：每份备份的体积/UP主数/视频数 + 单表回滚
   $('#backupTimeline').onclick = async () => {
     const box = $('#backupList');
     box.innerHTML = '<div class="muted" style="padding:6px 0">正在读取备份内容…</div>';
@@ -680,7 +681,7 @@ async function renderSettings() {
         <div class="bkp-main">
           <b>${esc(b.name)}</b>
           <span class="muted">${fmtBytes(b.size)} · ${new Date(b.at).toLocaleString()} · ${b.kind === 'auto' ? '自动' : b.kind === 'pre-restore' ? '恢复前快照' : '手动'}</span>
-          ${info && info.ok !== false ? `<span class="muted">${info.authors} 作者 / ${info.works} 作品 / ${info.images} 图${
+          ${info && info.ok !== false ? `<span class="muted">${info.authors} 位 UP主 / ${info.works} 条视频${
             (() => {
               const cur = STATE.stats.works || 0;
               const diff = info.works - cur;
@@ -693,7 +694,7 @@ async function renderSettings() {
           <button class="btn sm ghost" data-bkp-restore="${esc(b.path)}">整库恢复</button>
           <select class="mini-sel" data-bkp-table="${esc(b.path)}">
             <option value="">单表回滚…</option>
-            ${[['work', '作品'], ['author', '作者'], ['collection', '合集'], ['collection_item', '合集条目'], ['watch', '观看记录'], ['fav', '收藏'], ['comment', '评论']].map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+            ${[['work', '视频'], ['author', 'UP主'], ['collection', '合集'], ['collection_item', '合集条目'], ['watch', '观看记录'], ['fav', '收藏'], ['comment', '评论']].map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
           </select>
         </div>
       </div>`).join('');
@@ -732,7 +733,7 @@ async function renderSettings() {
   const showAutoDl = async () => {
     const r = await window.idy.autoDownload().catch(() => ({ on: false }));
     if (!$('#autoDlVal')) return;
-    $('#autoDlVal').textContent = r.on ? '开启 · 追更时自动下载新作品（最多 5 条/作者）' : '关闭 · 只提示不下载';
+    $('#autoDlVal').textContent = r.on ? '开启 · 追更时自动下载新视频（最多 5 条/UP主）' : '关闭 · 只提示不下载';
     setSw('#autoDlBtn', r.on);
   };
   showAutoDl();
@@ -795,12 +796,12 @@ async function renderSettings() {
       if (location.hash === '#/settings' && $('#scanProgVal')) renderRoute();
     }).catch((e) => toast('重建失败：' + e.message));
   };
-  $('#scanIncBtn').onclick = () => runManualScan('incremental', '已开始增量更新（按目录指纹跳过未变化的作者）');
+  $('#scanIncBtn').onclick = () => runManualScan('incremental', '已开始增量更新（按目录指纹跳过未变化的UP主）');
   $('#repairBtn').onclick = () => { location.hash = '#/repair'; };
   $('#storageBtn').onclick = () => { location.hash = '#/storage'; };
   $('#exportDescBtn').onclick = async () => {
     const r = await window.idy.exportDesc({ type: 'all' }).catch(() => null);
-    toast(r ? `已导出 ${r.n} 条文案` : '已取消导出');
+    toast(r ? `已导出 ${r.n} 条标题` : '已取消导出');
   };
   const showHist = () => {
     try {
@@ -843,7 +844,7 @@ async function renderSource() {
     <div class="panel"><div class="panel-row"><span class="k">状态</span><span class="v">${STATE.scanning ? '<span class="spin"></span> 扫描中' : '已就绪'}</span></div>
     <div class="panel-row"><span class="k">根目录</span><span class="v">${esc(STATE.sourceRoot)}</span></div>
     <div class="panel-row"><span class="k">最近扫描</span><span class="v">${esc(s.lastScan || '尚未扫描')}</span></div>
-    <div class="panel-row"><span class="k">统计</span><span class="v">${s.authors} 作者 / ${fmtCount(s.works)} 视频 / ${s.mixes} 合集 / ${fmtBytes(s.bytes)}</span></div>
+    <div class="panel-row"><span class="k">统计</span><span class="v">${s.authors} UP主 / ${fmtCount(s.works)} 视频 / ${s.mixes} 合集 / ${fmtBytes(s.bytes)}</span></div>
     <div class="panel-row"><span class="k">进度</span><span class="v" id="srcProg">空闲</span><button class="btn sm ghost hidden" id="srcCancel">取消扫描</button></div>
     <div class="panel-row"><span class="k">操作</span><button class="btn sm" id="scanNow">立即扫描</button><button class="btn sm ghost" id="scanInc">增量更新</button></div></div></div>`;
   let srcBusy = false, srcTimer = null;
@@ -886,7 +887,7 @@ async function renderSource() {
     }
   };
   $('#scanNow').onclick = () => runScan('full', '已开始全量扫描');
-  $('#scanInc').onclick = () => runScan('incremental', '已开始增量更新（按目录指纹跳过未变化的作者）');
+  $('#scanInc').onclick = () => runScan('incremental', '已开始增量更新（按目录指纹跳过未变化的UP主）');
   $('#srcCancel').onclick = async () => { await window.idy.scanCancel().catch(() => null); toast('已请求取消'); };
   refresh();
 }

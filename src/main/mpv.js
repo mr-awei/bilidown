@@ -69,7 +69,7 @@ function hwndOf(win) {
 class MpvEngine extends EventEmitter {
   /**
    * @param {object} opt
-   * @param {(id: string) => string} opt.resolveFile 作品 id -> 本地绝对路径
+   * @param {(id: string) => string} opt.resolveFile 视频 id -> 本地绝对路径
    * @param {() => any} opt.getWindow 取主窗口（创建 surface 用）
    * @param {string} opt.surfaceHtml surface 页面路径
    */
@@ -431,7 +431,7 @@ class MpvEngine extends EventEmitter {
 
   // ---------------- 播放控制 ----------------
 
-  /** @param {string} id 作品 id */
+  /** @param {string} id 视频 id */
   async load(id, startMs = 0) {
     const file = this.opt.resolveFile ? this.opt.resolveFile(id) : '';
     if (!file) return { error: '找不到本地文件' };
@@ -439,7 +439,7 @@ class MpvEngine extends EventEmitter {
     return this._loadFile(file, String(id), startMs);
   }
 
-  /** B站点赞/收藏里没有落盘的作品：直接把在线地址交给 mpv，避免浏览器自带播放器卡顿 */
+  /** B站点赞/收藏里没有落盘的视频：直接把在线地址交给 mpv，避免浏览器自带播放器卡顿 */
   async loadUrl(url, startMs = 0) {
     const u = String(url || '');
     if (!/^https?:\/\//i.test(u)) return { error: '不是有效的在线地址' };

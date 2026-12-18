@@ -139,7 +139,7 @@ function selBar() {
     <button data-sa="pin">置顶</button><button data-sa="unpin">取消置顶</button>
     <button data-sa="seen">标记已看过</button><button data-sa="col">加入合集</button>
     <button data-sa="trans">批量转码</button><button data-sa="csv">导出 CSV</button>
-    <button data-sa="archive">按作者归档</button><button data-sa="trash">移入回收站</button>
+    <button data-sa="archive">按UP主归档</button><button data-sa="trash">移入回收站</button>
     <button data-sa="clear">清空</button>`;
   $$('[data-sa]', bar).forEach((b) => b.onclick = () => selAction(b.dataset.sa));
 }
@@ -176,7 +176,7 @@ function selRangeTo(id) {
 async function selAction(act) {
   const ids = [...SEL.ids];
   if (act === 'clear') { SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar(); paintSel(); return; }
-  if (!ids.length) return toast('先选作品');
+  if (!ids.length) return toast('先选视频');
   if (act === 'pin' || act === 'unpin') {
     let ok = 0, fail = 0;
     for (const id of ids) {
@@ -185,12 +185,12 @@ async function selAction(act) {
       const r = await window.idy.pinWork(w.authorId, id, act === 'pin').catch(() => null);
       r && r.ok ? ok++ : fail++;
     }
-    toast(`置顶成功 ${ok}${fail ? ` · 失败 ${fail}（每作者上限 10）` : ''}`);
+    toast(`置顶成功 ${ok}${fail ? ` · 失败 ${fail}（每UP主上限 10）` : ''}`);
   } else if (act === 'seen') {
     for (const id of ids) await window.idy.saveWatch(id, 1000, 1000, true).catch(() => { });
     toast(`已标记 ${ids.length} 条看过，首页会降权`);
   } else if (act === 'col') {
-    const name = await askText('新建合集（选中作品都会加入）', { value: '批量合集' });
+    const name = await askText('新建合集（选中视频都会加入）', { value: '批量合集' });
     if (!name) return;
     const c = await window.idy.colSave(name, null, 'collection');
     if (c) { for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { }); toast(`已加入合集「${name}」`); }
@@ -203,7 +203,7 @@ async function selAction(act) {
     }
     toast(`转码完成 ${ok}/${ids.length}（已存在的直接跳过）`);
   } else if (act === 'archive') {
-    if (!confirm(`把选中的 ${ids.length} 条视频移进「作者/年份」目录并更新索引？`)) return;
+    if (!confirm(`把选中的 ${ids.length} 条视频移进「UP主/年份」目录并更新索引？`)) return;
     const r = await window.idy.archiveWorks(ids).catch((e) => ({ ok: false, error: e.message }));
     toast(r && r.ok ? `已归档 ${r.moved} 条，跳过 ${r.skipped.length} 条` : '归档失败：' + ((r && r.error) || ''));
     await refreshState();
@@ -217,7 +217,7 @@ async function selAction(act) {
     SEL.ids.clear();
     renderRoute();
   } else if (act === 'csv') {
-    const rows = [['id', '作者', '日期', '文案', '路径']];
+    const rows = [['id', 'UP主', '日期', '标题', '路径']];
     for (const id of ids) {
       const w = await window.idy.work(id).catch(() => null);
       if (w) rows.push([w.id, w.author, fmtDate(w.createdAt), (w.desc || w.title || '').replace(/\n/g, ' '), w.absPath]);
@@ -254,7 +254,7 @@ document.addEventListener('contextmenu', async (e) => {
     { label: '播放这一条', run: () => openWork(id) },
     { sep: true },
     { label: '复制完整路径', run: () => copyText(w.absPath || '', '已复制路径') },
-    { label: '复制作品文案', run: () => copyText(w.desc || w.title || '', '已复制文案') },
+    { label: '复制视频标题', run: () => copyText(w.desc || w.title || '', '已复制标题') },
     ...(dyUrl ? [
       { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
       { label: '在浏览器打开B站原片', run: () => window.idy.openExternal(dyUrl) },
@@ -268,19 +268,19 @@ document.addEventListener('contextmenu', async (e) => {
       if (routeAlive(epoch)) renderRoute();
     } }] : []),
     { label: '标记为已看过', hint: '推荐降权', run: async () => { await window.idy.saveWatch(id, 1000, 1000, true); toast('已标记，首页会更少出现'); } },
-    ...(authorId && !inAuthor ? [{ label: '去该作者主页', run: () => { location.hash = '#/author/' + authorId; } }] : []),
+    ...(authorId && !inAuthor ? [{ label: '去该UP主主页', run: () => { location.hash = '#/author/' + authorId; } }] : []),
     { sep: true },
     { label: '查看评论', run: () => showComments(id) },
     { label: '移入回收站', hint: '30 天内可恢复', run: async () => {
-      if (!confirm('把这条作品移入回收站？\n\n磁盘文件不会删除，30 天内可在回收站恢复。')) return;
+      if (!confirm('把这条视频移入回收站？\n\n磁盘文件不会删除，30 天内可在回收站恢复。')) return;
       const r = await window.idy.workTrash([id]).catch((err) => ({ error: err.message }));
       if (r && r.error) return toast('删除失败：' + r.error);
       toast('已移入回收站');
       await refreshState();
       if (routeAlive(epoch)) renderRoute();
     } },
-    { label: '按作者归档到年份目录', run: async () => {
-      if (!confirm('把这条视频移动到作者的年份目录并更新索引？')) return;
+    { label: '按UP主归档到年份目录', run: async () => {
+      if (!confirm('把这条视频移动到UP主的年份目录并更新索引？')) return;
       const r = await window.idy.archiveWorks([id]).catch((e) => ({ ok: false, error: e.message }));
       toast(r && r.ok && r.moved ? '已归档' : '未归档：' + ((r && r.skipped && r.skipped[0] && r.skipped[0].reason) || (r && r.error) || ''));
     } }
@@ -343,7 +343,7 @@ $('#player').addEventListener('contextmenu', (e) => {
       { label: '复制完整路径', run: () => copyText(w.absPath || '', '已复制路径') },
       { sep: true },
     ]),
-    { label: '复制作品文案', run: () => copyText(w.desc || w.title || '', '已复制文案') },
+    { label: '复制视频标题', run: () => copyText(w.desc || w.title || '', '已复制标题') },
     ...(dyUrl ? [
       { label: '复制B站链接', run: () => copyText(dyUrl, '已复制链接') },
       { label: '用浏览器打开B站原视频', run: () => window.idy.openExternal(dyUrl) },
@@ -361,12 +361,12 @@ $('#player').addEventListener('contextmenu', (e) => {
           $('#likeCount').textContent = r.likes ? fmtCount(r.likes) : $('#likeCount').textContent;
           toast('已更新：' + fmtCount(r.likes || 0) + ' 赞');
         } else {
-          toast('刷新失败：' + ((res && res.reason) || '该作品无B站数据（私密或已删）'));
+          toast('刷新失败：' + ((res && res.reason) || '该视频无B站数据（私密或已删）'));
         }
       }
     },
     ...(!w.remote ? [{ label: '切到小窗播放', run: () => $('#miniBtn').click() }] : []),
-    ...(w.authorId ? [{ label: '去作者主页', run: () => { closePlayer(); location.hash = '#/author/' + w.authorId; } }] : [])
+    ...(w.authorId ? [{ label: '去UP主主页', run: () => { closePlayer(); location.hash = '#/author/' + w.authorId; } }] : [])
   ]);
 });
 
@@ -467,7 +467,7 @@ $('#shareBtn').onclick = () => {
 };
 $('#miniBtn').onclick = async () => {
   if (!playerWork) return;
-  if (playerWork.remote) return toast('这条作品不支持小窗播放');
+  if (playerWork.remote) return toast('这条视频不支持小窗播放');
   const id = playerWork.id;
   const r = await window.idy.miniOpen(id).catch((e) => ({ error: e.message }));
   if (!r || r.error) return toast('小窗打开失败：' + ((r && r.error) || ''));

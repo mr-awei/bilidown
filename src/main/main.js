@@ -334,7 +334,7 @@ function createTray() {
       { label: '显示主界面', click: () => showMainWindow() },
       { type: 'separator' },
       { label: '采集列表', click: () => { showMainWindow(); try { if (win && !win.isDestroyed()) win.webContents.send('tray:nav', '#/collect'); } catch { } } },
-      { label: '作者管理', click: () => { showMainWindow(); try { if (win && !win.isDestroyed()) win.webContents.send('tray:nav', '#/projects'); } catch { } } },
+      { label: 'UP主管理', click: () => { showMainWindow(); try { if (win && !win.isDestroyed()) win.webContents.send('tray:nav', '#/projects'); } catch { } } },
       { label: '设置', click: () => { showMainWindow(); try { if (win && !win.isDestroyed()) win.webContents.send('tray:nav', '#/settings'); } catch { } } },
       { type: 'separator' },
       { label: '隐藏到托盘', click: () => hideMainToTray() },
@@ -492,14 +492,14 @@ async function startScan(sender, mode = 'full') {
       const label = p.phase === 'write' ? '写入索引' : p.phase === 'skip' ? '跳过' : p.phase === 'start' ? '准备' : '扫描';
       taskUpdate(task, { percent: p.percent || 0, note: `${label} ${p.current || ''} ${p.done || 0}/${p.total || 0}`.replace(/\s+/g, ' ') });
     }, { incremental: mode === 'incremental' });
-    // 回填作者资料最多等 60 秒：个别文件读不出来（网盘占位符等）时不能把整个扫描任务挂死
+    // 回填UP主资料最多等 60 秒：个别文件读不出来（网盘占位符等）时不能把整个扫描任务挂死
     const n = await Promise.race([
       lib.backfillAuthors().catch((e) => { logError('backfillAuthors', e); return 0; }),
       new Promise((r) => setTimeout(() => r(0), 60000)),
     ]);
     if (n) {
       if (sender && !sender.isDestroyed()) sender.send('scan:progress', { phase: 'backfill', authors: n });
-      taskUpdate(task, { note: `回填作者资料 ${n} 位` });
+      taskUpdate(task, { note: `回填UP主资料 ${n} 位` });
     }
     taskFinish(task, 'done');
     return { started: true };
@@ -562,7 +562,7 @@ async function syncAll(sender) {
       } catch (e) { send({ phase: 'item-error', name: a.name, message: e.message }); }
       if (syncStop) {
         send({ phase: 'done', stopped: true, ...sum });
-        taskFinish(task, 'cancelled', `已同步 ${sum.authors} 位作者`);
+        taskFinish(task, 'cancelled', `已同步 ${sum.authors} 位UP主`);
         return { started: true, stopped: true };
       }
       send({ phase: 'progress', total: authors.length, done: i + 1, current: a.name, works: sum.works });
@@ -570,7 +570,7 @@ async function syncAll(sender) {
     }
     lib.meta('dy_synced_at', Date.now());
     send({ phase: 'done', ...sum });
-    taskFinish(task, 'done', `${sum.authors} 位作者 / ${sum.works} 条作品`);
+    taskFinish(task, 'done', `${sum.authors} 位UP主 / ${sum.works} 条视频`);
     return { started: true };
   } catch (e) {
     send({ phase: 'error', message: e.message });
@@ -612,7 +612,7 @@ app.whenReady().then(async () => {
   });
   components.on('progress', (p) => broadcast('components:progress', p));
   components.on('state', (p) => broadcast('components:state', p));
-  // 老库里作者/合集条数可能是 0（增量扫描只重算扫到的部分），启动自愈一次
+  // 老库里UP主/合集条数可能是 0（增量扫描只重算扫到的部分），启动自愈一次
   try { lib.refreshCounts(); } catch (e) { logError('refreshCounts', e); }
 
   // B 站登录态：cookie 额外备份一份，session 被清/升级后自动回灌
@@ -621,16 +621,18 @@ app.whenReady().then(async () => {
   const readAccounts = () => { try { const j = JSON.parse(fs.readFileSync(ACCOUNT_FILE, 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
   const writeAccounts = (a) => { try { fs.writeFileSync(ACCOUNT_FILE, JSON.stringify(a, null, 2)); } catch { } };
   // 抓取实际跑在 persist:bili 分区，备份/回灌必须对准同一个分区，否则登录态根本没被保存
-  const saveCookies = async () => {
+  const saveCookies = async (nickname = '') => {
     try {
       const cs = await dy.ses.cookies.get({ domain: '.bilibili.com' });
       const list = cs.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, httpOnly: c.httpOnly, expirationDate: c.expirationDate }));
       fs.writeFileSync(COOKIE_FILE, JSON.stringify(list));
-      // 自动快照当前账号，供多账号切换
+      // 自动快照当前账号，供多账号切换；带上网名，切换时不再只显示一串 UID
       const uidC = cs.find((c) => c.name === 'DedeUserID');
       if (uidC && uidC.value) {
         const accs = readAccounts();
-        accs[String(uidC.value)] = { uid: String(uidC.value), cookies: list, updatedAt: Date.now() };
+        const uid = String(uidC.value);
+        const prev = accs[uid] || {};
+        accs[uid] = { uid, nickname: String(nickname || prev.nickname || ''), cookies: list, updatedAt: Date.now() };
         writeAccounts(accs);
       }
     } catch { }
@@ -792,7 +794,7 @@ app.whenReady().then(async () => {
   rpc('settings:sourceRoot', () => ({ sourceRoot: lib.sourceRoot, exists: !!(lib.sourceRoot && fs.existsSync(lib.sourceRoot)) }));
   rpc('settings:chooseSourceRoot', async () => {
     const { dialog } = require('electron');
-    const r = await dialog.showOpenDialog(win, { title: '选择素材根目录（作者作品文件夹）', properties: ['openDirectory'] });
+    const r = await dialog.showOpenDialog(win, { title: '选择素材根目录（UP主视频文件夹）', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
     const dir = r.filePaths[0];
     config.set('sourceRoot', dir);
@@ -871,11 +873,11 @@ app.whenReady().then(async () => {
   });
   rpc('storage:nearDupCancel', () => { nearDupStop = true; return true; });
 
-  // ---------- 文案导出 ----------
+  // ---------- 标题导出 ----------
   rpc('export:desc', async (_e, scope) => {
     const { dialog } = require('electron');
     const rows = lib.exportDescriptions(scope || {});
-    const r = await dialog.showSaveDialog(win, { title: '导出文案', defaultPath: 'bilidown-文案.txt', filters: [{ name: '文本', extensions: ['txt'] }] });
+    const r = await dialog.showSaveDialog(win, { title: '导出标题', defaultPath: 'bilidown-标题.txt', filters: [{ name: '文本', extensions: ['txt'] }] });
     if (r.canceled || !r.filePath) return null;
     const text = rows.map((x) => [x.author, x.title, x.desc, x.url].filter(Boolean).join(' | ')).join('\n');
     await require('node:fs/promises').writeFile(r.filePath, text, 'utf8');
@@ -949,7 +951,7 @@ app.whenReady().then(async () => {
     if (pinsRunning) return { ok: false, error: '置顶补齐已在进行中', running: true };
     pinsRunning = true;
     pinsStop = false;
-    const task = taskStart('pins', '补齐作者置顶', { cancelable: true });
+    const task = taskStart('pins', '补齐UP主置顶', { cancelable: true });
     try {
       const r = await lib.syncPins(dy, {
         delay: 8000,
@@ -960,7 +962,7 @@ app.whenReady().then(async () => {
         },
         shouldStop: () => pinsStop,
       });
-      taskFinish(task, pinsStop ? 'cancelled' : (r && r.failed ? 'done' : 'done'), `${(r && r.ok) || 0}/${(r && r.total) || 0} 位作者`);
+      taskFinish(task, pinsStop ? 'cancelled' : (r && r.failed ? 'done' : 'done'), `${(r && r.ok) || 0}/${(r && r.total) || 0} 位UP主`);
       return r;
     } catch (err) {
       taskFinish(task, 'error', err.message);
@@ -985,7 +987,7 @@ app.whenReady().then(async () => {
     if (r && r.loggedIn) {
       const user = r.user || await dy.self().catch(() => null);
       lib.meta('dy_login_at', String(Date.now()));
-      if (global.__idySaveCookies) await global.__idySaveCookies();
+      if (global.__idySaveCookies) await global.__idySaveCookies(user && user.nickname);
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('dy:login:done', { loggedIn: true, user });
       return { ...r, user };
     }
@@ -1002,7 +1004,7 @@ app.whenReady().then(async () => {
     const cs = await dy.ses.cookies.get({ domain: '.bilibili.com' }).catch(() => []);
     const cur = (cs.find((c) => c.name === 'DedeUserID') || {}).value || '';
     const accs = readAccounts();
-    return { current: String(cur), accounts: Object.values(accs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((a) => ({ uid: a.uid, updatedAt: a.updatedAt || 0, cookies: (a.cookies || []).length })) };
+    return { current: String(cur), accounts: Object.values(accs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((a) => ({ uid: a.uid, nickname: a.nickname || '', updatedAt: a.updatedAt || 0, cookies: (a.cookies || []).length })) };
   });
   rpc('dy:accountSwitch', async (_e, uid) => {
     const accs = readAccounts();
@@ -1011,8 +1013,8 @@ app.whenReady().then(async () => {
     try {
       await dy.ses.clearStorageData({ storages: ['cookies'] }).catch(() => { });
       await dy.restoreCookies(a.cookies);
-      await saveCookies();
       const user = await dy.self().catch(() => null);
+      await saveCookies(user && user.nickname);
       return { ok: true, uid: String(uid), user };
     } catch (e) { return { ok: false, error: e.message }; }
   });
@@ -1037,7 +1039,8 @@ app.whenReady().then(async () => {
       }));
       if (!valid.length) return { ok: false, error: '没有可导入的 Cookie 字段' };
       await dy.restoreCookies(valid);
-      await saveCookies();
+      const user = await dy.self().catch(() => null);
+      await saveCookies(user && user.nickname);
       const st = await dy.loginState().catch(() => ({ loggedIn: false }));
       return { ok: true, count: valid.length, loggedIn: !!st.loggedIn };
     } catch (e) { return { ok: false, error: '导入失败：' + e.message }; }
@@ -1098,7 +1101,7 @@ app.whenReady().then(async () => {
   // ---------- 导出 ----------
   rpc('export:csv', async (_e, kind) => {
     const { dialog } = require('electron');
-    const nameMap = { works: '作品列表', authors: '作者列表', watch: '观看记录' };
+    const nameMap = { works: '视频列表', authors: 'UP主列表', watch: '观看记录' };
     const r = await dialog.showSaveDialog(win, {
       title: '导出 CSV', defaultPath: `bilidown-${nameMap[kind] || kind}.csv`,
       filters: [{ name: 'CSV', extensions: ['csv'] }]
@@ -1449,7 +1452,7 @@ app.whenReady().then(async () => {
   // ---------- B 站稿件下载 ----------
   rpc('dy:download', async (e, items, group) => {
     const list = Array.isArray(items) ? items.filter((x) => x && (x.awemeId || x.dyId)) : [];
-    if (!list.length) return { ok: false, error: '没有可下载的作品' };
+    if (!list.length) return { ok: false, error: '没有可下载的视频' };
     if (downloading) return { ok: false, error: '已有下载任务在进行中' };
     if (!lib.sourceRoot) return { ok: false, error: '尚未设置素材根目录' };
     downloading = true;
@@ -1492,7 +1495,7 @@ app.whenReady().then(async () => {
     return row ? row.id : null;
   });
 
-  // 关注页检查更新：默认检查已订阅；从关注页手动触发时按当前筛选出的作者 ID 检查。
+  // 关注页检查更新：默认检查已订阅；从关注页手动触发时按当前筛选出的UP主 ID 检查。
   rpc('dy:catchUp', async (_e, opt = {}) => {
     const requestedIds = Array.isArray(opt.ids)
       ? [...new Set(opt.ids.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 5000)
@@ -1515,7 +1518,7 @@ app.whenReady().then(async () => {
     }
     const auto = config.get('autoDownload', false);
     catchUpStop = false;
-    const task = taskStart('dyCatchUp', requestedIds.length ? '关注页检查更新' : '关注作者追更', { total: authors.length });
+    const task = taskStart('dyCatchUp', requestedIds.length ? '关注页检查更新' : '关注UP主追更', { total: authors.length });
     let found = 0, downloaded = 0, failed = 0;
     const errors = [];
     try {
@@ -1531,7 +1534,7 @@ app.whenReady().then(async () => {
           try {
             posts = await Promise.race([
               dy.posts(a.sec_uid, 0, 12),
-              new Promise((_, reject) => setTimeout(() => reject(new Error('作品列表请求超时')), 20000)),
+              new Promise((_, reject) => setTimeout(() => reject(new Error('视频列表请求超时')), 20000)),
             ]);
           } catch (err) {
             failed++;
@@ -1561,7 +1564,7 @@ app.whenReady().then(async () => {
         }
         if (i < authors.length - 1) await new Promise((r) => setTimeout(r, 900 + Math.round(Math.random() * 900)));
       }
-      taskFinish(task, catchUpStop ? 'cancelled' : (failed ? 'error' : 'done'), `新作品 ${found} 条 · 下载 ${downloaded} 条 · 失败 ${failed}`);
+      taskFinish(task, catchUpStop ? 'cancelled' : (failed ? 'error' : 'done'), `新视频 ${found} 条 · 下载 ${downloaded} 条 · 失败 ${failed}`);
       if (downloaded) broadcast('library:reloaded', { at: Date.now(), reason: 'catchup' });
       return { ok: true, authors: authors.length, requested: requestedIds.length, found, downloaded, failed, errors, auto, cancelled: catchUpStop };
     } catch (e) {
@@ -1570,12 +1573,12 @@ app.whenReady().then(async () => {
     }
   });
 
-  // 关注页批量刷新资料：只请求用户资料接口，不翻作品列表，避免和采集抢分页额度。
+  // 关注页批量刷新资料：只请求用户资料接口，不翻视频列表，避免和采集抢分页额度。
   rpc('dy:profileStatus', () => profileState);
   rpc('dy:refreshProfiles', async (e, opt = {}) => {
-    if (profileRunning) return { ok: false, error: '作者资料刷新已在进行中', running: true };
+    if (profileRunning) return { ok: false, error: 'UP主资料刷新已在进行中', running: true };
     const collectBusy = [...tasks.values()].some((t) => ['collect', 'dyCatchUp', 'dySync'].includes(t.type) && t.status === 'running');
-    if (collectBusy) return { ok: false, error: '采集/检查更新正在运行，请结束后再刷新作者资料' };
+    if (collectBusy) return { ok: false, error: '采集/检查更新正在运行，请结束后再刷新UP主资料' };
 
     const requestedIds = Array.isArray(opt.ids)
       ? [...new Set(opt.ids.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 5000)
@@ -1654,33 +1657,33 @@ app.whenReady().then(async () => {
     }
   });
 
-  // ---------- 批量采集：作者主页链接 / 单作品链接 ----------
-  // 一行一个链接，支持分享文案里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
+  // ---------- 批量采集：UP主主页链接 / 单视频链接 ----------
+  // 一行一个链接，支持分享标题里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
   const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '' };
   const pauseGate = async () => { while (collectState.paused && !collectState.stop) await new Promise((r) => setTimeout(r, 250)); };
   // 采集设置（对标旧采集工具的 [采集] 设置页）：落 data/config.json，采集/下载共用
   const COLLECT_DEF = {
-    maxNew: 0,          // 每位作者最多采集的新作品数（0 不限）
+    maxNew: 0,          // 每位UP主最多采集的新视频数（0 不限）
     startDate: '',      // 起始日期 YYYY-MM-DD
     endDate: '',        // 结束日期 YYYY-MM-DD
     skipExisting: true, // 已下载的跳过
-    forceAll: false,    // 日常也强制翻完作者全部作品（慢，风控风险更高）
+    forceAll: false,    // 日常也强制翻完UP主全部视频（慢，风控风险更高）
     incrementalPages: 2, // 增量模式连续多少页全部已存在后追到历史位置
     maxDur: 0,          // 视频最大时长（秒，0 不限）
     minPlays: 0,        // 最低播放量（0 = 不限）
     byYear: true,       // 按年度建子目录
     byQuarter: true,    // 按季度建子目录（需先开分年）
     tpl: '%ID_%Desc',   // 文件名模板
-    descLen: 88,        // 文案保留字数
-    setFileTime: true,  // 文件时间 = 作品发布时间
+    descLen: 88,        // 标题保留字数
+    setFileTime: true,  // 文件时间 = 视频发布时间
     cover: false,       // 额外保存封面到缓存目录
     gap: 1200,          // 请求间隔（毫秒，越大越慢越稳）
-    maxPages: 0,        // 每位作者最多翻几页（0 = 不限）
+    maxPages: 0,        // 每位UP主最多翻几页（0 = 不限）
     minLikes: 0,        // 最低点赞数（0 = 不限）
-    excludeWords: '',   // 文案排除关键词（逗号/空格分隔）
-    skipTop: false,     // 跳过置顶作品
+    excludeWords: '',   // 标题排除关键词（逗号/空格分隔）
+    skipTop: false,     // 跳过置顶视频
     retries: 3,         // 单条下载失败重试次数
-    concurrency: 3,     // 同时采集的作者数（运行中按风控/成功率动态调整）
+    concurrency: 3,     // 同时采集的UP主数（运行中按风控/成功率动态调整）
     quality: 127,       // 清晰度：127=8K/最高，120=4K，116=1080P60，80=1080P，64=720P
     codecPriority: 'avc', // 编码优先级：avc / hevc / av1
     mediaMode: 'all',   // all=音视频 / video=仅视频 / audio=仅音频 / cover=仅封面
@@ -1808,7 +1811,7 @@ app.whenReady().then(async () => {
     return true;
   });
 
-  // 失败下载记录重试：按作品 ID 重新拉详情并落回原目录；最多一次 100 条，避免误点后长时间占满请求
+  // 失败下载记录重试：按视频 ID 重新拉详情并落回原目录；最多一次 100 条，避免误点后长时间占满请求
   rpc('collect:retryRecent', async (_e, opt = {}) => {
     if (collectState.running) return { ok: false, error: '采集任务运行中，请停止后再重试失败项' };
     const ridSet = new Set((Array.isArray(opt.rids) ? opt.rids : []).map(String).filter(Boolean));
@@ -1825,7 +1828,7 @@ app.whenReady().then(async () => {
       recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
       try {
         const item = await dy.detail(entry.awemeId);
-        if (!item) throw new Error('拿不到作品详情（可能需要登录、触发风控或作品已删除）');
+        if (!item) throw new Error('拿不到视频详情（可能需要登录、触发风控或视频已删除）');
         if (!entry.desc && item.title) entry.desc = item.title;
         let dirRel = String(entry.dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
         let expectedSecUid = '';
@@ -1875,7 +1878,7 @@ app.whenReady().then(async () => {
     return { ok: true, success, failed, total: rows.length, truncated: !ridSet.size && failedAvailable > rows.length };
   });
 
-  // 采集列表（作者）状态：每位作者上次采集结果，落 data/collect-authors.json，断点续采靠它
+  // 采集列表（UP主）状态：每位UP主上次采集结果，落 data/collect-authors.json，断点续采靠它
   const AUTH_STATE_FILE = path.join(DATA_DIR, 'collect-authors.json');
   let authorStateMap = {};
   try { authorStateMap = JSON.parse(fs.readFileSync(AUTH_STATE_FILE, 'utf8')) || {}; } catch { authorStateMap = {}; }
@@ -1911,7 +1914,7 @@ app.whenReady().then(async () => {
     return true;
   });
 
-  // ---------- 采集列表作者管理：新增 / 修改 / 删除 / 暂时屏蔽 ----------
+  // ---------- 采集列表UP主管理：新增 / 修改 / 删除 / 暂时屏蔽 ----------
   const isSecUid = (s) => /^\d{5,12}$/.test(String(s || '').trim());
   const idOf16 = (t) => crypto.createHash('sha1').update(t).digest('hex').slice(0, 16);
   async function secFromInput(line) {
@@ -1946,16 +1949,16 @@ app.whenReady().then(async () => {
     prof = await Promise.race([dy.profile(sec).catch(() => null), new Promise((r) => setTimeout(() => r(null), 20000))]);
     if (!prof) return { ok: false, secUid: sec, error: '拉取 UP 主资料失败（请检查主页链接或稍后重试）' };
     const nick = String(prof.nickname || '').trim();
-    if (!nick) return { ok: false, secUid: sec, error: '作者昵称为空，无法创建目录' };
+    if (!nick) return { ok: false, secUid: sec, error: 'UP主昵称为空，无法创建目录' };
     const root = lib.sourceRoot;
     const used = (d) => !!lib.db.prepare('SELECT 1 FROM author WHERE dir_rel=? OR name=? LIMIT 1').get(d, d) || fs.existsSync(path.join(root, d));
-    let dir = Library.safeName(nick) || ('作者_' + sec.slice(-6));
+    let dir = Library.safeName(nick) || ('UP主_' + sec.slice(-6));
     if (used(dir)) {
       let base = dir + '_' + sec.slice(-4), i = 2;
       while (used(base)) base = dir + '_' + sec.slice(-4) + '_' + (i++);
       dir = base;
     }
-    try { fs.mkdirSync(path.join(root, dir), { recursive: true }); } catch (e) { return { ok: false, secUid: sec, error: '创建作者目录失败：' + e.message }; }
+    try { fs.mkdirSync(path.join(root, dir), { recursive: true }); } catch (e) { return { ok: false, secUid: sec, error: '创建UP主目录失败：' + e.message }; }
     const id = idOf16('author:' + dir);
     try {
       lib.db.prepare(`INSERT INTO author(id,name,dir_rel,sec_uid,dy_nickname,alias,uid,douyin_id,signature,dy_signature,avatar_url,dy_work_count,dy_follower_count,dy_following_count,dy_like_count,work_count,last_at,hidden,blocked)
@@ -1963,7 +1966,7 @@ app.whenReady().then(async () => {
         id, dir, dir, sec, nick, String(opt.alias || '').trim().slice(0, 40) || null,
         prof.uid || '', prof.douyinId || '', prof.signature || '', prof.signature || '', prof.avatar || '',
         prof.workCount || 0, prof.followerCount || 0, prof.followingCount || 0, prof.likeCount || 0, Date.now());
-    } catch (e) { return { ok: false, secUid: sec, error: '写入作者库失败：' + e.message }; }
+    } catch (e) { return { ok: false, secUid: sec, error: '写入UP主库失败：' + e.message }; }
     lib.ensureAvatar(id).catch(() => null);
     broadcast('library:reloaded', { at: Date.now(), reason: 'authorAdd' });
     return { ok: true, added: true, id, name: opt.alias || nick, secUid: sec, dirRel: dir };
@@ -1971,11 +1974,11 @@ app.whenReady().then(async () => {
   async function authorAddByText(text) {
     const lines = String(text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 100);
     const results = [];
-    if (!lines.length) return { ok: false, error: '请输入作者主页链接或 MID' };
+    if (!lines.length) return { ok: false, error: '请输入UP主主页链接或 MID' };
     for (const line of lines) {
       if (collectState.running) { results.push({ ok: false, input: line, error: '采集中，稍后再新增' }); continue; }
       const sec = await secFromInput(line);
-      if (!sec) { results.push({ ok: false, input: line, error: '没识别到 MID（请粘作者主页链接 / 分享链接 / MID）' }); continue; }
+      if (!sec) { results.push({ ok: false, input: line, error: '没识别到 MID（请粘UP主主页链接 / 分享链接 / MID）' }); continue; }
       let alias = '';
       if (line.includes('|')) alias = line.split('|').slice(1).join('|').trim();
       const r = await addAuthorBySec(sec, { alias });
@@ -1991,13 +1994,13 @@ app.whenReady().then(async () => {
   rpc('collect:authorAdd', (_e, opt = {}) => authorAddByText(opt.text));
   rpc('collect:authorEdit', async (_e, id, patch = {}) => {
     const a = lib.db.prepare('SELECT id,name,alias,sec_uid FROM author WHERE id=?').get(String(id || ''));
-    if (!a) return { ok: false, error: '作者不存在' };
+    if (!a) return { ok: false, error: 'UP主不存在' };
     const alias = patch.alias !== undefined ? String(patch.alias || '').trim().slice(0, 40) : (a.alias || '');
     let sec = a.sec_uid || '';
     if (patch.secUid !== undefined) {
       const input = String(patch.secUid || '').trim();
       if (input) {
-        // 改绑 MID 必须通过联网核验 + 本地作品反查，防止把别的作者挂到这个目录
+        // 改绑 MID 必须通过联网核验 + 本地视频反查，防止把别的UP主挂到这个目录
         const r = await bindAuthorSec(a.id, input, 'author-edit');
         if (!r.ok) return r;
         sec = input;
@@ -2012,7 +2015,7 @@ app.whenReady().then(async () => {
   });
   rpc('collect:authorWatermark', (_e, id, off) => {
     const a = lib.db.prepare('SELECT id,sec_uid FROM author WHERE id=?').get(String(id || ''));
-    if (!a) return { ok: false, error: '作者不存在' };
+    if (!a) return { ok: false, error: 'UP主不存在' };
     const key = String(a.sec_uid || a.id);
     const set = watermarkOffKeys();
     if (off) set.add(key); else set.delete(key);
@@ -2058,7 +2061,7 @@ app.whenReady().then(async () => {
     let text;
     if (fmt === 'json') text = JSON.stringify({ app: 'bilidown', type: 'collect-authors', version: 1, exportedAt: Date.now(), items: rows }, null, 2);
     else if (fmt === 'csv') {
-      text = '\uFEFF' + ['名称,自定义名称,MID,保存目录,作品数,已屏蔽,主页链接',
+      text = '\uFEFF' + ['名称,自定义名称,MID,保存目录,视频数,已屏蔽,主页链接',
         ...rows.map((x) => [x.name, x.alias, x.secUid, x.dirRel, x.workCount, x.blocked ? 1 : 0, x.home].map(csvCell).join(','))].join('\r\n');
     } else text = rows.map((x) => `${x.name}\t${x.alias}\t${x.secUid}\t${x.dirRel}`).join('\r\n');
     try { fs.writeFileSync(r.filePath, text, 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
@@ -2104,7 +2107,7 @@ app.whenReady().then(async () => {
   }
   async function importAuthorEntries(entries) {
     const list = (entries || []).filter((x) => x && x.line).slice(0, 200);
-    if (!list.length) return { ok: false, error: '文件里没有可导入的作者' };
+    if (!list.length) return { ok: false, error: '文件里没有可导入的UP主' };
     const results = [];
     for (const en of list) {
       const sec = await secFromInput(en.line);
@@ -2167,10 +2170,10 @@ app.whenReady().then(async () => {
       saveAuthorState();
     }
   };
-  // 喜欢作品 / 收藏作品：对应旧工具的虚拟分组项目（我的点赞 / 我的收藏）
+  // 喜欢视频 / 收藏视频：对应旧工具的虚拟分组项目（我的点赞 / 我的收藏）
   function ensureGroupProject(kind) {
     const name = kind === 'fav' ? '我的收藏' : '我的点赞';
-    const label = kind === 'fav' ? '收藏作品' : '喜欢作品';
+    const label = kind === 'fav' ? '收藏视频' : '喜欢视频';
     if (!lib.sourceRoot) return { ok: false, error: '尚未设置素材根目录' };
     const ex = lib.db.prepare('SELECT id,name,hidden,collect_removed,collect_dismissed,blocked FROM author WHERE dir_rel=? OR name=? LIMIT 1').get(name, name);
     if (ex) {
@@ -2190,7 +2193,7 @@ app.whenReady().then(async () => {
     try {
       lib.db.prepare('INSERT INTO author(id,name,dir_rel,work_count,like_count,follower_count,following_count,dy_work_count,last_at,hidden,blocked) VALUES(?,?,?,0,0,0,0,0,?,0,0)')
         .run(id, dir, dir, Date.now());
-    } catch (e) { return { ok: false, error: '写入作者库失败：' + e.message }; }
+    } catch (e) { return { ok: false, error: '写入UP主库失败：' + e.message }; }
     broadcast('library:reloaded', { at: Date.now(), reason: 'groupAdd' });
     return { ok: true, added: true, id, name, dir, label };
   }
@@ -2206,7 +2209,7 @@ app.whenReady().then(async () => {
       if (!r.ok) main = { ok: false, error: r.error, added: 0, existing: 0, restored: 0, failed: 0, errors: [r.error] };
       else main = r;
     } else if (cats.includes('author') && !text && !groups.length) {
-      return { ok: false, error: '请粘贴作者主页链接 / 分享链接 / MID' };
+      return { ok: false, error: '请粘贴UP主主页链接 / 分享链接 / MID' };
     }
     const ge = groups.filter((g) => !g.ok);
     return {
@@ -2227,7 +2230,7 @@ app.whenReady().then(async () => {
       const a = lib.db.prepare('SELECT id,name,alias,sec_uid,dy_nickname,douyin_id,uid FROM author WHERE id=?').get(String(id));
       if (!a) { errors.push('项目不存在'); continue; }
       if (!a.sec_uid) { errors.push(`${a.name}：缺 MID`); continue; }
-      // 刷新前先核验绑定，MID 挂错账号时拒绝把错资料写回作者
+      // 刷新前先核验绑定，MID 挂错账号时拒绝把错资料写回UP主
       const chk = await verifyAuthorBinding(a);
       if (!chk.ok) { errors.push(`${a.name}：${chk.reason}`); continue; }
       const prof = chk.profile;
@@ -2325,7 +2328,7 @@ app.whenReady().then(async () => {
           line: (has('sec_uid') && x.sec_uid) || '',
           alias: (has('alias') && x.alias) || ''
         })).filter((x) => x.line);
-        if (!entries.length) return { ok: false, error: '数据库里没有带 MID 的作者记录' };
+        if (!entries.length) return { ok: false, error: '数据库里没有带 MID 的UP主记录' };
         const res = await importAuthorEntries(entries);
         return { ...res, source: file, scanned: rows.length };
       } catch (e) { return { ok: false, error: '读取数据库失败：' + e.message }; }
@@ -2346,7 +2349,7 @@ app.whenReady().then(async () => {
       let dirs = [];
       try { dirs = fs.readdirSync(r.filePaths[0], { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { }
       if (!dirs.length) return { ok: false, error: '所选目录里没有录制主播文件夹' };
-      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 bilidown 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到作者目录后用扫描索引）` };
+      return { ok: false, error: `找到 ${dirs.length} 个旧版录制主播目录，但当前 bilidown 版本不包含直播录制模块，无法导入为录制项目（可把录制文件移到UP主目录后用扫描索引）` };
     }
     const r = await dialog.showOpenDialog(win, { title: '导入旧版本采集项目（JSON / CSV / TXT）', properties: ['openFile'], filters: [{ name: '采集项目列表', extensions: ['json', 'csv', 'txt'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
@@ -2382,7 +2385,7 @@ app.whenReady().then(async () => {
       for (const ln of s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
         const t = parseTarget(ln);
         if (t && t.type === 'video') rows.push({ awemeId: t.awemeId, desc: ln.slice(0, 120), status: 'fail', reason: '导入的历史记录', kind: 'video' });
-        else if (t && t.type === 'author') rows.push({ author: ln.slice(0, 60), desc: '导入的作者主页记录', status: 'fail', reason: '导入的历史记录', kind: 'author', secUid: t.secUid });
+        else if (t && t.type === 'author') rows.push({ author: ln.slice(0, 60), desc: '导入的UP主主页记录', status: 'fail', reason: '导入的历史记录', kind: 'author', secUid: t.secUid });
       }
     }
     if (!Array.isArray(rows) || !rows.length) return { ok: false, error: '文件里没有可导入的下载记录' };
@@ -2416,7 +2419,7 @@ app.whenReady().then(async () => {
     return { ok: true, added: added.length, skipped: rows.length - added.length };
   });
 
-  // 采集列表全部作者的全部作品：后台顺序跑，跳过本地已有，按年/季存进各自现有目录
+  // 采集列表全部UP主的全部视频：后台顺序跑，跳过本地已有，按年/季存进各自现有目录
   rpc('collect:all', (_e, opt = {}) => {
     if (collectState.running) return { ok: false, error: '已有采集任务在进行中' };
     const onlyPending = !!opt.onlyPending;
@@ -2424,7 +2427,7 @@ app.whenReady().then(async () => {
     const list = collectAuthorsList().filter((a) => a.secUid && a.dirRel && !a.blocked && !a.hidden);
     const wanted = allow ? list.filter((a) => allow.has(a.id)) : list;
     const picked = onlyPending ? wanted.filter((a) => a.status !== 'done') : wanted;
-    if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的作者（可点「全部重采」）' : '采集列表里没有带 MID 的作者' };
+    if (!picked.length) return { ok: false, error: onlyPending ? '没有未完成的UP主（可点「全部重采」）' : '采集列表里没有带 MID 的UP主' };
     for (const a of picked) authorStateSet(a.id, { status: 'wait', fresh: 0, skipped: 0, failed: 0, reason: '', page: 0 });
     const targets = picked.map((a) => ({ type: 'author', id: a.id, secUid: a.secUid, name: a.name, dirHint: a.dirRel, raw: a.name }));
     // 日常默认增量追到连续已采集页；手动「全量补漏」或设置里的强制全量才深翻全部历史。
@@ -2471,12 +2474,12 @@ app.whenReady().then(async () => {
     // 旧版合集详情页：collectiondetail?...sid=xxx&mid=xxx
     const cd = url.match(/collectiondetail[^#]*[?&](?:sid|season_id)=(\d+)[^#]*[?&](?:mid|up_mid)=(\d+)/i);
     if (cd) return { type: 'collection', id: 'season:' + cd[2] + ':' + cd[1], mid: cd[2], sid: cd[1], sub: 'season', raw: line, alias };
-    // 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看（必须先于作者空间匹配）
+    // 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看（必须先于UP主空间匹配）
     const fav = url.match(/[?&]fid=(\d+)/i) || url.match(/medialist\/detail\/ml(\d+)/i) || url.match(/bilibili\.com\/list\/ml(\d+)/i);
     if (fav) return { type: 'favlist', id: fav[1], raw: line, alias };
     const favAll = url.match(/space\.bilibili\.com\/(\d{5,12})\/favlist/i);
     if (favAll) return { type: 'favAll', id: favAll[1], raw: line, alias };
-    // 作者空间：space.bilibili.com/123456（可带 /fans /following 等后缀）
+    // UP主空间：space.bilibili.com/123456（可带 /fans /following 等后缀）
     const user = url.match(/space\.bilibili\.com\/(\d{5,12})/i);
     if (user) return { type: 'author', secUid: user[1], raw: line, alias };
     if (/\/watchlater|watchlater/i.test(url)) return { type: 'watchlater', raw: line, alias };
@@ -2521,7 +2524,7 @@ app.whenReady().then(async () => {
       return (res && res.url) || '';
     } catch { return ''; }
   }
-  // 作者在库里已有目录（比如旧工具建的「49」）就沿用它，采集不会另起一个同名目录
+  // UP主在库里已有目录（比如旧工具建的「49」）就沿用它，采集不会另起一个同名目录
   function existingAuthorDir(secUid, nickname) {
     try {
       const row = (secUid && lib.db.prepare("SELECT dir_rel FROM author WHERE sec_uid=? AND COALESCE(dir_rel,'')<>'' LIMIT 1").get(secUid))
@@ -2534,23 +2537,23 @@ app.whenReady().then(async () => {
     try { return require('electron').net.fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }); } catch { return Promise.reject(new Error('net 不可用')); }
   }
 
-  // 采集节奏：B站接口连发很容易被拦，翻页 / 下一条 / 换作者都要留间隔
+  // 采集节奏：B站接口连发很容易被拦，翻页 / 下一条 / 换UP主都要留间隔
   const PACE = { pageMin: 900, pageSpan: 1200, itemMin: 320, itemSpan: 680, authorMin: 2200, authorSpan: 3600 };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const jitter = (min, span) => min + Math.round(Math.random() * span);
-  // 采集/同步前身份核验：实现收在 Library.verifyAuthorIdentity（资料校验 + 改名用本地作品详情确认 + 审计）
+  // 采集/同步前身份核验：实现收在 Library.verifyAuthorIdentity（资料校验 + 改名用本地视频详情确认 + 审计）
   async function verifyAuthorBinding(a) {
     return lib.verifyAuthorIdentity(a, dy);
   }
   const normKey = (s) => String(s || '').replace(/[\s_\-·.．（）()\u{1F300}-\u{1FAFF}]/gu, '').toLowerCase();
-  // 人工改绑 MID 的唯一入口：先联网核验主页 + 本地作品反查，确认是同一作者才允许写入
+  // 人工改绑 MID 的唯一入口：先联网核验主页 + 本地视频反查，确认是同一UP主才允许写入
   async function bindAuthorSec(authorId, sec, source = 'manual') {
     const a = lib.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid,douyin_id,uid FROM author WHERE id=?').get(String(authorId || ''));
-    if (!a) return { ok: false, error: '作者不存在' };
+    if (!a) return { ok: false, error: 'UP主不存在' };
     const s = String(sec || '').trim();
     if (!isSecUid(s)) return { ok: false, error: 'MID 格式不对（应为纯数字，space.bilibili.com/数字）' };
     const dup = lib.db.prepare('SELECT id,name FROM author WHERE sec_uid=? AND id<>? LIMIT 1').get(s, a.id);
-    if (dup) return { ok: false, error: `该 MID 已绑定给作者「${dup.name}」，拒绝重复绑定` };
+    if (dup) return { ok: false, error: `该 MID 已绑定给UP主「${dup.name}」，拒绝重复绑定` };
     const prof = await Promise.race([dy.profile(s).catch(() => null), new Promise((r) => setTimeout(() => r(null), 15000))]);
     if (!prof || !prof.nickname || (prof.secUid && prof.secUid !== s)) return { ok: false, error: '拉取 UP 主主页失败或返回异常，未保存（检查链接/风控后重试）' };
     let actualSec = '', actualNick = '';
@@ -2566,9 +2569,9 @@ app.whenReady().then(async () => {
       lib.auditAuthor(a.id, 'bind-sec', { field: 'sec_uid', old: a.sec_uid || '', next: s, source, result: 'rejected', detail: msg });
       return { ok: false, error: msg };
     };
-    if (actualSec && actualSec !== s) return reject(`拒绝绑定：该链接指向「${prof.nickname}」，但本地作品实际属于「${actualNick || '其他作者'}」`);
+    if (actualSec && actualSec !== s) return reject(`拒绝绑定：该链接指向「${prof.nickname}」，但本地视频实际属于「${actualNick || '其他UP主'}」`);
     const warning = (!match && !actualSec)
-      ? `UP 主昵称「${prof.nickname}」与本地名称不同，且作品详情暂时无法反查；已按你明确提供的 MID 绑定，采集时会继续用稿件数据校验。`
+      ? `UP 主昵称「${prof.nickname}」与本地名称不同，且视频详情暂时无法反查；已按你明确提供的 MID 绑定，采集时会继续用稿件数据校验。`
       : '';
     const r = lib.setAuthorSec(a.id, s, { source, detail: `UP 主昵称「${prof.nickname}」${warning ? '；昵称不一致但人工确认绑定' : ''}` });
     if (!r.ok) return r;
@@ -2589,7 +2592,7 @@ app.whenReady().then(async () => {
     if (opt.incremental !== undefined) st.incremental = !!opt.incremental;
     const fullScan = st.fullScan === true || (st.incremental !== true && !!st.forceAll);
     const incremental = !fullScan;
-    const limit = st.maxNew;        // 0 = 该作者全部
+    const limit = st.maxNew;        // 0 = 该UP主全部
     const skipExisting = st.skipExisting;
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
     collectState.running = true;
@@ -2627,7 +2630,7 @@ app.whenReady().then(async () => {
       else if (status === 'stopped') summary.authors.stopped++;
       else {
         summary.authors.fail++;
-        if (summary.errors.length < 200) summary.errors.push({ author: name || '作者', reason: reason || '未知异常' });
+        if (summary.errors.length < 200) summary.errors.push({ author: name || 'UP主', reason: reason || '未知异常' });
       }
     };
     const finalizeSummary = (errMsg) => {
@@ -2656,7 +2659,7 @@ app.whenReady().then(async () => {
       if (!row || row.status !== 'ok' || !row.abs_path) return false;
       return fs.existsSync(row.abs_path);
     };
-    // 索引可能还没扫到刚下/旧工具刚下的文件：再按作者目录里的「ID_…」文件名/图集目录名查重（含年份/季度子目录）
+    // 索引可能还没扫到刚下/外部工具放进去的文件：再按UP主目录里的「ID_…」文件名查重（含年份/季度子目录）
     const diskIdCache = new Map();
     const diskIdsFor = (authorDirName) => {
       if (diskIdCache.has(authorDirName)) return diskIdCache.get(authorDirName);
@@ -2681,14 +2684,14 @@ app.whenReady().then(async () => {
       const t = Number(it.createTime) || 0;
       if (startMs && t && t < startMs) return '早于起始日期';
       if (endMs && t && t > endMs) return '晚于结束日期';
-      if (st.skipTop && it.isTop) return '设置跳过置顶作品';
+      if (st.skipTop && it.isTop) return '设置跳过置顶视频';
       if (st.minLikes && Number(it.likes || 0) < st.minLikes) return `点赞低于 ${st.minLikes}`;
       if (st.minPlays && Number(it.plays || 0) < st.minPlays) return `播放低于 ${st.minPlays}`;
       if (exWords.length && exWords.some((w) => String(it.desc || '').includes(w))) return '命中排除关键词';
       if (st.maxDur && Number(it.durationMs) > st.maxDur * 1000) return `时长超过 ${st.maxDur} 秒`;
       return '';
     };
-    // 目标目录：作者[/YYYY年][/第N季度]（分年/分季与 scan 的识别规则一致）
+    // 目标目录：UP主[/YYYY年][/第N季度]（分年/分季与 scan 的识别规则一致）
     const dirFor = (authorDirName, it) => {
       const t = Number(it.createTime) || 0;
       const parts = [authorDirName];
@@ -2704,7 +2707,7 @@ app.whenReady().then(async () => {
     // 未登录时B站只给很少的数据，先说清楚，别让用户误以为是采集失败
     const loginState = await dy.loginState().catch(() => null);
     if (loginState && !loginState.loggedIn) {
-      push({ target: '登录状态', ok: true, summary: '未登录 B 站：作品列表大概率拉不全，建议先登录再采集' });
+      push({ target: '登录状态', ok: true, summary: '未登录 B 站：视频列表大概率拉不全，建议先登录再采集' });
     }
 
     // 翻页：网络抖动重试；B站明确空 body/风控时不反复撞接口，换无签名通道试一次后交给上层提示重新登录。
@@ -2739,7 +2742,7 @@ app.whenReady().then(async () => {
       return null;
     };
 
-    // 单条下载：网络抖动重试 N 次；「没有可用地址」这类是作品本身的问题，不重试
+    // 单条下载：网络抖动重试 N 次；「没有可用地址」这类是视频本身的问题，不重试
     const downloadOne = async (item, dir, expectedSecUid = '', requireAuthorMatch = false, onProgress = () => { }, pick = null) => {
       let lastErr = null;
       for (let attempt = 0; attempt < st.retries; attempt++) {
@@ -2758,7 +2761,7 @@ app.whenReady().then(async () => {
           });
         } catch (e) {
           lastErr = e;
-          if (/没有可用的视频地址|缺少作品 ID|图片全部下载失败/.test(e.message)) break;
+          if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;
           if (stopped()) break;
           await sleep(jitter(1200, 1800) * gapK * (attempt + 1));
         }
@@ -2766,7 +2769,7 @@ app.whenReady().then(async () => {
       throw lastErr || new Error('下载失败');
     };
 
-    // —— 动态并发控制：默认按设置并行（默认 3 位作者），稳定自动回升、风控/失败自动降速 ——
+    // —— 动态并发控制：默认按设置并行（默认 3 位UP主），稳定自动回升、风控/失败自动降速 ——
     const baseConc = Math.max(1, Math.min(8, Number(st.concurrency) || 3));
     const maxConc = Math.min(8, Math.max(baseConc, 5));
     let desired = baseConc, healthy = 0, lastAdjust = 0;
@@ -2776,7 +2779,7 @@ app.whenReady().then(async () => {
       completedTargets++;
       taskUpdate(task, { percent: (completedTargets / totalTargets) * 100 });
     };
-    const noteConc = () => taskUpdate(task, { note: `并行 ${desired} 位作者 · 下载 ${downloaded} · 失败 ${failed}` });
+    const noteConc = () => taskUpdate(task, { note: `并行 ${desired} 位UP主 · 下载 ${downloaded} · 失败 ${failed}` });
     const speedUp = () => {
       healthy++;
       const now = Date.now();
@@ -2788,7 +2791,7 @@ app.whenReady().then(async () => {
       healthy = 0; lastAdjust = Date.now();
       if (desired > 1) { desired--; noteConc(); }
     };
-    // 连续多位作者都命中作品接口风控时全局熔断，避免把同一登录态继续往验证页里送。
+    // 连续多位UP主都命中视频接口风控时全局熔断，避免把同一登录态继续往验证页里送。
     let riskStreak = 0;
     const RISK_ABORT_STREAK = 3;
     const tripRiskBreaker = (reason) => {
@@ -2819,7 +2822,7 @@ app.whenReady().then(async () => {
         const authorDirName = dirHint || Library.safeName(authorName || 'B站下载') || 'B站下载';
         const diskIds = skipExisting ? diskIdsFor(authorDirName) : null;
         let profileWorkCount = null;
-        // 先核验作者绑定，MID 挂错人就直接停，绝不把别人的作品下进这个作者目录
+        // 先核验UP主绑定，MID 挂错人就直接停，绝不把别人的视频下进这个UP主目录
         if (t.id && t.secUid) {
           const a = lib.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid,douyin_id,uid FROM author WHERE id=?').get(t.id);
           if (a) {
@@ -2834,7 +2837,7 @@ app.whenReady().then(async () => {
             if (chk.secUid) t.secUid = chk.secUid;
           }
         } else if (dirHint && t.secUid) {
-          // 链接采集落到已有作者目录时，也必须确认链接账号就是这个目录的作者
+          // 链接采集落到已有UP主目录时，也必须确认链接账号就是这个目录的UP主
           const da = lib.db.prepare('SELECT id,name,alias,dy_nickname,sec_uid,douyin_id,uid FROM author WHERE dir_rel=? OR name=? LIMIT 1').get(dirHint, dirHint);
           if (da) {
             const chk = await verifyAuthorBinding(da);
@@ -2853,9 +2856,9 @@ app.whenReady().then(async () => {
           }
         }
         if (t.id) authorStateSet(t.id, { status: 'running', reason: '' });
-        // 风控空响应、作者清空作品和 SEC 失效无法靠单次详情/搜索可靠区分。
-        // 采集期禁止自动改绑 SEC，避免把同名或推荐账号的作品写进当前作者目录；
-        // 明确挂错时由作者页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
+        // 风控空响应、UP主清空视频和 SEC 失效无法靠单次详情/搜索可靠区分。
+        // 采集期禁止自动改绑 SEC，避免把同名或推荐账号的视频写进当前UP主目录；
+        // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
         let knownStreakPages = 0;
@@ -2867,14 +2870,14 @@ app.whenReady().then(async () => {
           if (!p && page === 1 && t.id && !blocked) {
             lib.auditAuthor(t.id, 'sec-repair-suppressed', {
               field: 'sec_uid', old: t.secUid || '', source: 'collect:no-auto-rebind', result: 'blocked',
-              detail: '首页作品拉取失败/空响应；未自动按作品详情或昵称搜索改绑，避免风控响应造成串号。',
+              detail: '首页视频拉取失败/空响应；未自动按视频详情或昵称搜索改绑，避免风控响应造成串号。',
             });
           }
           if (!p) {
             listIncomplete = true;
             incompleteReason = blocked
-              ? `B 站稿件接口拒绝返回列表（${postDiag.error.message || '空响应/风控'}）；账号资料接口仍可访问，通常是登录态被降级或请求被风控。请在设置中重新登录 B 站、降低采集频率或稍后再试。已停止该作者，不会自动改绑 MID。`
-              : '作品列表拉取失败或返回不完整，可能触发风控、需要登录，或该账号已清空/隐藏作品。已停止且不会自动改绑 MID；请稍后重试，或用 Excel/正确主页链接人工核对绑定。';
+              ? `B 站稿件接口拒绝返回列表（${postDiag.error.message || '空响应/风控'}）；账号资料接口仍可访问，通常是登录态被降级或请求被风控。请在设置中重新登录 B 站、降低采集频率或稍后再试。已停止该UP主，不会自动改绑 MID。`
+              : '视频列表拉取失败或返回不完整，可能触发风控、需要登录，或该账号已清空/隐藏视频。已停止且不会自动改绑 MID；请稍后重试，或用 Excel/正确主页链接人工核对绑定。';
             lastErrMsg = incompleteReason;
             logError('collect.posts', postDiag.error || new Error(incompleteReason));
             if (blocked) tripRiskBreaker(incompleteReason);
@@ -2890,8 +2893,8 @@ app.whenReady().then(async () => {
             const targetSec = String(t.secUid || '').trim();
             if (targetSec && (!itemSec || itemSec !== targetSec)) {
               const reason = !itemSec
-                ? '接口作品未返回作者 MID，已停止该作者并拒绝落盘，防止风控异常时下载未知作品'
-                : `接口返回了其他作者的作品（${it.nickname || itemSec.slice(0, 16)}），已停止该作者并拒绝下载`;
+                ? '接口视频未返回UP主 MID，已停止该UP主并拒绝落盘，防止风控异常时下载未知视频'
+                : `接口返回了其他UP主的视频（${it.nickname || itemSec.slice(0, 16)}），已停止该UP主并拒绝下载`;
               failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = reason;
               listIncomplete = true; incompleteReason = reason; stopAuthor = true;
               if (t.id) {
@@ -2905,7 +2908,7 @@ app.whenReady().then(async () => {
             }
             if (limit && fresh >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
-            // 起始日期之前的作品：帖子按发布时间倒序，连续 3 条都早于起始日期就不再往前翻（置顶除外）
+            // 起始日期之前的视频：帖子按发布时间倒序，连续 3 条都早于起始日期就不再往前翻（置顶除外）
             const tms = Number(it.createTime) || 0;
             if (startMs && tms && tms < startMs && !it.isTop) {
               if (++oldStreak >= 3) { stopAuthor = true; break; }
@@ -2941,11 +2944,11 @@ app.whenReady().then(async () => {
               push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
             }
             recentSave();
-            taskUpdate(task, { note: `${full.authorName || t.secUid} · 本次新采 ${fresh}${limit ? '/' + limit : ''} · 累计下载 ${downloaded} · 并行 ${desired} 位作者` });
+            taskUpdate(task, { note: `${full.authorName || t.secUid} · 本次新采 ${fresh}${limit ? '/' + limit : ''} · 累计下载 ${downloaded} · 并行 ${desired} 位UP主` });
             await sleep(jitter(pace.itemMin, pace.itemSpan));
           }
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
-          // 日常增量：作品按时间倒序，连续 N 页全部已在本地，就认为已追到上次采集位置。
+          // 日常增量：视频按时间倒序，连续 N 页全部已在本地，就认为已追到上次采集位置。
           // 这不能证明更老的历史页无遗漏；需要补漏时由手动「全量补漏」深翻。
           if (incremental && skipExisting && !stopAuthor && !pageFailed
             && p.items.length > 0 && pageExisting === p.items.length) {
@@ -2964,14 +2967,14 @@ app.whenReady().then(async () => {
         if (!stopped() && !stopAuthor && lastPage) {
           if (st.maxPages && page >= st.maxPages && lastPage.hasMore) {
             listIncomplete = true;
-            incompleteReason = `达到设置的最大页数 ${st.maxPages}，作者作品可能未扫完`;
+            incompleteReason = `达到设置的最大页数 ${st.maxPages}，UP主视频可能未扫完`;
           } else if (lastPage.hasMore && lastPage.cursor === cursor) {
             listIncomplete = true;
-            incompleteReason = '分页游标未继续前进，作品列表可能未扫完';
+            incompleteReason = '分页游标未继续前进，视频列表可能未扫完';
           }
           if (!listIncomplete && page === 1 && seen === 0 && profileWorkCount > 0) {
             listIncomplete = true;
-            incompleteReason = `账号资料显示约 ${profileWorkCount} 个作品，但作品列表返回 0 条；通常是登录态被降级或触发风控，请重新登录 B 站或稍后再试。`;
+            incompleteReason = `账号资料显示约 ${profileWorkCount} 个视频，但视频列表返回 0 条；通常是登录态被降级或触发风控，请重新登录 B 站或稍后再试。`;
             tripRiskBreaker(incompleteReason);
           }
         }
@@ -2979,7 +2982,7 @@ app.whenReady().then(async () => {
         if (!seen) {
           const reason = interrupted
             ? '已停止，下次继续'
-            : (incompleteReason || '没拉到作品：可能需要先登录 B 站，或触发风控；不会自动改绑 MID，可在作者页用主页链接人工核对。');
+            : (incompleteReason || '没拉到视频：可能需要先登录 B 站，或触发风控；不会自动改绑 MID，可在UP主页用主页链接人工核对。');
           if (!interrupted) failed++;
           if (t.id) authorStateSet(t.id, { status: interrupted ? 'wait' : 'fail', fresh, skipped: 0, failed: authorFailed, reason, dir: authorDirName });
           if (interrupted) push({ target: t.raw || authorName, ok: true, author: authorName, summary: '已停止，下次继续' });
@@ -3003,7 +3006,7 @@ app.whenReady().then(async () => {
           push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
-          else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条作品下载失败：${lastErrMsg || '未知原因'}`);
+          else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条视频下载失败：${lastErrMsg || '未知原因'}`);
           else recordAuthor(authorName, 'ok', '');
         }
       };
@@ -3019,8 +3022,8 @@ app.whenReady().then(async () => {
             const t = authorList[idx];
             failed++;
             if (t && t.id) authorStateSet(t.id, { status: 'fail', reason: err.message });
-            push({ target: t && (t.raw || t.name) || '作者', ok: false, author: t && t.name || '', reason: err.message });
-            recordAuthor((t && t.name) || '作者', 'fail', err.message);
+            push({ target: t && (t.raw || t.name) || 'UP主', ok: false, author: t && t.name || '', reason: err.message });
+            recordAuthor((t && t.name) || 'UP主', 'fail', err.message);
           } finally {
             release();
             finishTarget();
@@ -3032,7 +3035,7 @@ app.whenReady().then(async () => {
     }
 
     try {
-      // 第一遍：处理短链/单作品/未知类型；作者目标收集起来交给并发池
+      // 第一遍：处理短链/单视频/未知类型；UP主目标收集起来交给并发池
       const authorTargets = [];
       for (let ti = 0; ti < targets.length; ti++) {
         if (stopped()) break;
@@ -3043,7 +3046,7 @@ app.whenReady().then(async () => {
           if (!again || again.type === 'short') { push({ target: t.raw, ok: false, reason: '短链解析失败' }); failed++; continue; }
           t = again;
         }
-        if (t.type === 'unknown') { push({ target: t.raw, ok: false, reason: '无法识别为作者或作品链接' }); failed++; continue; }
+        if (t.type === 'unknown') { push({ target: t.raw, ok: false, reason: '无法识别为UP主或视频链接' }); failed++; continue; }
         if (t.type === 'author') { authorTargets.push(t); continue; }
         // 资源列表型：收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 音频 / 番剧 / 课程
         if (['favlist', 'favAll', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'audioAlbum', 'bangumi', 'cheese', 'following', 'bangumiFollow', 'dynamic', 'opus', 'collection'].includes(t.type)) {
@@ -3055,7 +3058,7 @@ app.whenReady().then(async () => {
             push({ target: t.raw, ok: false, reason: '解析列表失败：' + e.message }); failed++; continue;
           }
           if (!list || !list.length) { push({ target: t.raw, ok: false, reason: '列表为空或需要登录' }); failed++; continue; }
-          push({ target: t.raw, ok: true, summary: `识别到 ${list.length} 条作品，开始批量下载` });
+          push({ target: t.raw, ok: true, summary: `识别到 ${list.length} 条视频，开始批量下载` });
           for (const it of list) {
             await pauseGate();
             if (stopped()) break;
@@ -3093,7 +3096,7 @@ app.whenReady().then(async () => {
           continue;
         }
 
-        // 单作品：详情接口拿不到就退回「作者作品列表里翻这一条」
+        // 单视频：详情接口拿不到就退回「UP主视频列表里翻这一条」
         if (t.type === 'video') {
           let item = null;
           try { item = await dy.detail(t.awemeId); } catch { item = null; }
@@ -3112,7 +3115,7 @@ app.whenReady().then(async () => {
               }
             }
           }
-          if (!item) { push({ target: t.raw, ok: false, reason: '拿不到作品详情（可能需要登录或作品已删除）' }); failed++; continue; }
+          if (!item) { push({ target: t.raw, ok: false, reason: '拿不到视频详情（可能需要登录或视频已删除）' }); failed++; continue; }
           worksSeen++;
           const pick = opt.streamPick && opt.streamPick.bvid === item.awemeId ? opt.streamPick : null;
           if (skipExisting && hasLocal(item.awemeId)) { push({ target: t.raw, ok: true, skipped: true, title: item.desc }); skipped++; continue; }
@@ -3185,7 +3188,7 @@ app.whenReady().then(async () => {
           continue;
         }
 
-        // 作者目标由下方并发池统一处理
+        // UP主目标由下方并发池统一处理
       }
       summary.authors.total = authorTargets.length;
       if (authorTargets.length && !stopped()) await runAuthorPool(authorTargets);
@@ -3220,7 +3223,7 @@ app.whenReady().then(async () => {
     if (!/^BV[0-9A-Za-z]{10}$/.test(id)) return { ok: false, error: '仅支持 BV 号探流' };
     const st = collectSettings();
     const d = await dy.detail(id).catch(() => null);
-    if (!d || !d.cid) return { ok: false, error: '拿不到作品详情' };
+    if (!d || !d.cid) return { ok: false, error: '拿不到视频详情' };
     const dash = await dy.playUrl(d.awemeId, d.cid, st.quality, { apiMode: st.apiMode, extra: st.playExtra }).catch((e) => ({ err: e.message }));
     if (!dash || dash.err || !Array.isArray(dash.videos)) return { ok: false, error: (dash && dash.err) || '取流失败（可能需要登录）' };
     const key = (x) => (x.id || 0) + '|' + (x.codecs || '') + '|' + (x.bandwidth || 0);
@@ -3231,10 +3234,10 @@ app.whenReady().then(async () => {
       currentQuality: dash.quality || 0, acceptQuality: dash.acceptQuality || [], acceptDescription: dash.acceptDescription || [],
     };
   });
-  // 作者列表多选批量采集：一次把选中的作者全部作品采下来
+  // UP主列表多选批量采集：一次把选中的UP主全部视频采下来
   rpc('dy:collectAuthors', async (_e, opt = {}) => {
     const ids = Array.isArray(opt.authorIds) ? opt.authorIds.filter(Boolean).slice(0, 500) : [];
-    if (!ids.length) return { ok: false, error: '没有选中作者' };
+    if (!ids.length) return { ok: false, error: '没有选中UP主' };
     const rows = ids
       .map((id) => lib.db.prepare('SELECT id,name,sec_uid,dir_rel,blocked,hidden,collect_removed,collect_dismissed FROM author WHERE id=?').get(id))
       .filter((r) => r && !r.blocked && !r.hidden && !r.collect_removed && !r.collect_dismissed);
@@ -3242,8 +3245,8 @@ app.whenReady().then(async () => {
     const targets = rows.filter((r) => r.sec_uid).map((r) => ({
       type: 'author', id: r.id, secUid: r.sec_uid, name: r.name, dirHint: r.dir_rel || '', raw: r.name,
     }));
-    if (!targets.length) return { ok: false, error: '选中的作者都缺 MID，先在作者页同步一次 UP 主资料' };
-    // 默认增量追新；手动全量补漏时显式传 fullScan/forceAll。去重仍由作品 ID、数据库和磁盘文件名保证。
+    if (!targets.length) return { ok: false, error: '选中的UP主都缺 MID，先在UP主页同步一次 UP 主资料' };
+    // 默认增量追新；手动全量补漏时显式传 fullScan/forceAll。去重仍由视频 ID、数据库和磁盘文件名保证。
     const fullScan = opt.fullScan === true || opt.forceAll === true;
     const r = await runCollect(targets, { ...opt, fullScan, incremental: !fullScan, forceAll: fullScan });
     return { ...r, missingSecUid: noSec };
@@ -3260,9 +3263,9 @@ app.whenReady().then(async () => {
   // ---------- 归档整理 ----------
   rpc('work:archive', async (_e, ids) => {
     const list = Array.isArray(ids) ? ids : [];
-    if (!list.length) return { ok: false, error: '没有选中作品' };
+    if (!list.length) return { ok: false, error: '没有选中视频' };
     archiveStop = false;
-    const task = taskStart('archive', `归档 ${list.length} 条作品`, { total: list.length });
+    const task = taskStart('archive', `归档 ${list.length} 条视频`, { total: list.length });
     try {
       const r = await lib.archiveWorks(list,
         (p) => taskUpdate(task, { percent: (p.done / Math.max(1, p.total)) * 100, note: p.current || '' }),
