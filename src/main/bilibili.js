@@ -29,6 +29,36 @@ function getMixinKey(orig) { return MIXIN_KEY_ENC_TAB.map((n) => orig[n]).join('
 
 function isMid(s) { return /^\d{5,12}$/.test(String(s || '').trim()); }
 
+const http = require('node:http');
+const https = require('node:https');
+const tls = require('node:tls');
+
+// Node https 走 HTTP/HTTPS 代理（CONNECT 隧道）
+class ProxyHttpsAgent extends https.Agent {
+  constructor(proxy) { super({ keepAlive: false }); this.proxy = proxy; }
+  createConnection(options, cb) {
+    let p;
+    try { p = new URL(this.proxy); } catch { return cb(new Error('代理地址格式不正确')); }
+    if (!/^https?:$/.test(p.protocol)) return cb(new Error('目前仅支持 http:// 或 https:// 代理'));
+    const host = options.host || options.hostname;
+    const port = Number(options.port) || 443;
+    const headers = { Host: host + ':' + port };
+    if (p.username || p.password) headers['Proxy-Authorization'] = 'Basic ' + Buffer.from(decodeURIComponent(p.username || '') + ':' + decodeURIComponent(p.password || '')).toString('base64');
+    const req = http.request({ host: p.hostname, port: Number(p.port) || (p.protocol === 'https:' ? 443 : 80), method: 'CONNECT', path: host + ':' + port, headers });
+    req.setTimeout(20000, () => req.destroy(new Error('代理连接超时')));
+    req.once('connect', (res, socket, head) => {
+      if (res.statusCode !== 200) { socket.destroy(); return cb(new Error('代理 CONNECT 失败 HTTP ' + res.statusCode)); }
+      const servername = options.servername || String(host).split(':')[0];
+      const tlsSock = tls.connect({ socket, servername });
+      tlsSock.once('secureConnect', () => cb(null, tlsSock));
+      tlsSock.once('error', (e) => cb(e));
+    });
+    req.once('error', (e) => cb(e));
+    req.end();
+  }
+}
+
+
 class Bilibili {
   constructor() {
     this.chain = Promise.resolve();
@@ -43,10 +73,12 @@ class Bilibili {
     this.keysAt = 0;
     this.win = null;
     this.speedLimitKB = 0; // 0 = 不限速
+    this.proxy = '';
   }
 
   setNetOptions(o = {}) {
     if (o.speedLimitKB !== undefined) this.speedLimitKB = Math.max(0, Math.min(1024 * 200, Number(o.speedLimitKB) || 0));
+    if (o.proxy !== undefined) this.proxy = String(o.proxy || '').trim();
   }
 
   // 主进程启动 / showWindow 前预热：播种指纹 + 取 WBI 密钥（不建后台窗口）
@@ -95,7 +127,9 @@ class Bilibili {
       let u;
       try { u = new URL(url); } catch (e) { return reject(e); }
       const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
-      const req = mod.request(u, { method, headers }, (res) => {
+      const ro = { method, headers };
+      if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
+      const req = mod.request(u, ro, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => { const b = Buffer.concat(chunks); resolve({ status: res.statusCode || 0, headers: res.headers, text: b.toString('utf8'), buf: b }); });
@@ -125,7 +159,9 @@ class Bilibili {
       };
       if (cookie) headers.Cookie = cookie;
       if (resumeAt > 0) headers.Range = 'bytes=' + resumeAt + '-';
-      const req = mod.request(u, { method: 'GET', headers }, (res) => {
+      const ro = { method: 'GET', headers };
+      if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
+      const req = mod.request(u, ro, (res) => {
         const st = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
           res.resume();
@@ -178,6 +214,129 @@ class Bilibili {
       req.on('error', reject);
       req.end();
     });
+  }
+
+  // 单段 Range 请求（自动跟随 302 / 走代理）
+  _rangeOpen(url, start, end, timeoutMs, redirects = 0) {
+    return new Promise(async (resolve, reject) => {
+      let u;
+      try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { return reject(new Error('下载地址无效')); }
+      const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
+      const cookie = await this.cookieHeader(u.href).catch(() => '');
+      const headers = { 'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=' + start + '-' + end };
+      if (cookie) headers.Cookie = cookie;
+      const ro = { method: 'GET', headers };
+      if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
+      const req = mod.request(u, ro, (res) => {
+        const st = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
+          res.resume();
+          const next = new URL(res.headers.location, u).href;
+          this._rangeOpen(next, start, end, timeoutMs, redirects + 1).then(resolve, reject);
+          return;
+        }
+        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); return reject(new Error('CDN Range HTTP ' + st)); }
+        resolve({ res, u });
+      });
+      req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  async _probeRange(url, timeoutMs = 20000) {
+    const { res } = await this._rangeOpen(url, 0, 0, timeoutMs);
+    const st = res.statusCode || 0;
+    const cr = String(res.headers['content-range'] || '').match(/\/(\d+)/);
+    res.resume();
+    if (st === 206 && cr) return Number(cr[1]) || 0;
+    return 0;
+  }
+
+  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes) {
+    const { res } = await this._rangeOpen(url, start, end, timeoutMs);
+    const ws = fs.createWriteStream(outFile);
+    let got = 0;
+    res.on('data', (c) => { got += c.length; if (onBytes) onBytes(c.length); });
+    await pipeline(res, ws);
+    if (got !== end - start + 1) throw new Error('分片长度不完整');
+  }
+
+  // 分块并发多线程下载：Range 探测支持 + 分片并发 + 任一失败自动回退顺序续传下载
+  async downloadParallel(urls, dest, { threads = 4, timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null } = {}) {
+    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
+    if (!list.length) throw new Error('没有可用的下载地址');
+    const n = Math.max(2, Math.min(8, Math.round(Number(threads) || 4)));
+    if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
+    const pathMod = require('node:path');
+    try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
+    // 选第一条支持 Range 的线路探测总大小
+    let url = '', total = 0;
+    for (const u of list) {
+      try { const t = await this._probeRange(u, 20000); if (t >= 2 * 1024 * 1024) { url = u; total = t; break; } } catch { }
+    }
+    if (!url || !total) {
+      try { fs.rmSync(dest + '.part', { force: true }); } catch { }
+      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
+    }
+    const partDir = dest + '.chunks';
+    try { fs.rmSync(partDir, { recursive: true, force: true }); fs.mkdirSync(partDir, { recursive: true }); } catch { }
+    const chunk = Math.ceil(total / n);
+    const sizes = new Array(n).fill(0);
+    let lastEmit = 0;
+    const emit = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastEmit < 150) return;
+      lastEmit = now;
+      const done = sizes.reduce((a, b) => a + b, 0);
+      if (onProgress) { try { onProgress(done, total); } catch { } }
+    };
+    try {
+      const tasks = [];
+      for (let i = 0; i < n; i++) {
+        const start = i * chunk;
+        const end = Math.min(total - 1, start + chunk - 1);
+        if (end < start) continue;
+        const pf = require('node:path').join(partDir, 'p' + i);
+        tasks.push((async () => {
+          let lastErr = null;
+          for (let a = 0; a < 2; a++) {
+            try {
+              sizes[i] = 0;
+              await this._downloadChunk(url, start, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); });
+              return;
+            } catch (e) { lastErr = e; sizes[i] = 0; try { fs.rmSync(pf, { force: true }); } catch { } await sleep(500 + a * 800); }
+          }
+          throw lastErr || new Error('分片下载失败');
+        })());
+      }
+      await Promise.all(tasks);
+      emit(true);
+      // 合并分片 → dest.part → dest
+      const tmp = dest + '.part';
+      try { fs.rmSync(tmp, { force: true }); } catch { }
+      const ws = fs.createWriteStream(tmp);
+      for (let i = 0; i < n; i++) {
+        const pf = require('node:path').join(partDir, 'p' + i);
+        if (!fs.existsSync(pf)) continue;
+        await new Promise((resolve, reject) => {
+          const rs = fs.createReadStream(pf);
+          rs.on('error', reject);
+          rs.on('end', resolve);
+          rs.pipe(ws, { end: false });
+        });
+      }
+      await new Promise((resolve, reject) => ws.end((err) => err ? reject(err) : resolve()));
+      const got = fs.existsSync(tmp) ? fs.statSync(tmp).size : 0;
+      if (got !== total) throw new Error('合并分片大小不一致');
+      try { fs.rmSync(dest, { force: true }); fs.renameSync(tmp, dest); } catch (e) { throw e; }
+      try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
+      return got;
+    } catch (e) {
+      try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
+      try { fs.rmSync(dest + '.part', { force: true }); } catch { }
+      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
+    }
   }
 
   // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
@@ -619,14 +778,76 @@ class Bilibili {
     }
     if (kind === 'cheese') {
       const sid = String(id || '').replace(/\D/g, '');
-      const d = await this.http('/pugv/view/web/season', { season_id: sid });
-      const eps = ((d && d.episodes) || []);
+      const em = String(raw || '').match(/ep(\d+)/i);
+      const epOnly = em ? em[1] : '';
+      const d = await this.http('/pugv/view/web/season', sid ? { season_id: sid } : { ep_id: epOnly });
+      let eps = ((d && d.episodes) || []);
+      if (!sid && epOnly) eps = eps.filter((e) => String(e.id || e.ep_id || e.aid) === epOnly);
       return eps.map((e) => ({
         awemeId: 'ep' + e.id, aid: e.aid || 0, cid: e.cid || 0, epId: e.id || '', pgc: true,
         desc: (d.title ? d.title + ' ' : '') + (e.title || ''), title: e.title || d.title || '',
         nickname: (d.up_info && d.up_info.uname) || '芝士课堂', secUid: (d.up_info && d.up_info.mid) || '',
         coverUrl: e.cover || d.cover || '', durationMs: Number(e.duration || 0) * 1000, createTime: 0,
       }));
+    }
+    if (kind === 'dynamic') {
+      const id = String(id || '').replace(/\D/g, '');
+      const d = await this.http('/x/polymer/web-dynamic/v1/detail', { id });
+      const item = d && d.item;
+      const major = item && item.modules && item.modules.module_dynamic && item.modules.module_dynamic.major;
+      const arc = major && major.archive;
+      if (arc && arc.bvid) return [await this.detail(arc.bvid)].filter(Boolean);
+      return [];
+    }
+    if (kind === 'following') {
+      const me = await this.self().catch(() => null);
+      const mid = String(id || '') || (me && me.uid) || '';
+      if (!mid) throw new Error('关注列表需要登录');
+      const rel = await this._relationOf(mid, 'following', 0, 30).catch(() => null);
+      const users = ((rel && rel.items) || []).slice(0, 20);
+      const out = [];
+      for (const u of users) {
+        try {
+          const p = await this.posts(u.uid, 0, 3);
+          for (const it of (p.items || [])) out.push({ ...it, nickname: it.nickname || u.nickname, secUid: it.secUid || u.uid });
+        } catch { }
+      }
+      return out;
+    }
+    if (kind === 'bangumiFollow') {
+      const me = await this.self().catch(() => null);
+      const mid = String(id || '') || (me && me.uid) || '';
+      if (!mid) throw new Error('追番列表需要登录');
+      const d = await this.http('/x/space/bangumi/follow/list', { type: 1, follow_status: 0, vmid: mid, pn: 1, ps: 30 });
+      const list = (d && d.list) || [];
+      const out = [];
+      for (const b of list.slice(0, 15)) {
+        try { const eps = await this.resource('bangumi', String(b.season_id || ''), ''); for (const e of eps) out.push({ ...e, nickname: b.title || e.nickname }); } catch { }
+        if (out.length > 150) break;
+      }
+      return out;
+    }
+    if (kind === 'audioAlbum') {
+      const aid = String(id || '').replace(/\D/g, '');
+      let songs = [];
+      for (const pth of ['/x/audio/music-service-c/web/album/songs', '/x/audio/music-service-c/web/album/list']) {
+        try {
+          const d = await this.http(pth, { album_id: aid, albumId: aid, page: 1, pageSize: 50 });
+          const arr = Array.isArray(d) ? d : ((d && (d.songs || d.data || d.list)) || []);
+          if (arr.length) { songs = arr; break; }
+        } catch { }
+      }
+      if (!songs.length) return [];
+      const out = [];
+      for (const sg of songs.slice(0, 50)) {
+        try {
+          const sid = String(sg.id || sg.sid || sg.song_id || '');
+          if (!sid) continue;
+          const one = await this.resource('audio', sid, '');
+          out.push(...one);
+        } catch { }
+      }
+      return out;
     }
     return [];
   }

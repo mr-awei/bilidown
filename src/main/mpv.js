@@ -466,6 +466,19 @@ class MpvEngine extends EventEmitter {
     return { ok: true, file };
   }
 
+  // 自动挂载同目录外置字幕与 ASS 弹幕（字幕同名由 mpv sub-auto 自动加载，弹幕 .danmaku.ass 手动挂载）
+  async _loadSidecars() {
+    try {
+      const file = String(this._currentFile || '');
+      if (!file || /^https?:\/\//i.test(file) || !fs.existsSync(file)) return;
+      const base = file.replace(/\.[^.\\/]+$/, '');
+      const dm = base + '.danmaku.ass';
+      if (fs.existsSync(dm) && fs.statSync(dm).size > 0) {
+        await this.command('sub-add', dm, 'select', 'B站弹幕');
+      }
+    } catch { }
+  }
+
   play() {
     this.command('set_property', 'pause', false);
     this.state.paused = false;

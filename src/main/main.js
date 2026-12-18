@@ -1620,7 +1620,8 @@ app.whenReady().then(async () => {
 
   // ---------- 批量采集：作者主页链接 / 单作品链接 ----------
   // 一行一个链接，支持分享文案里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
-  const collectState = { running: false, stop: false, riskAbort: false, riskReason: '' };
+  const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '' };
+  const pauseGate = async () => { while (collectState.paused && !collectState.stop) await new Promise((r) => setTimeout(r, 250)); };
   // 采集设置（对标旧采集工具的 [采集] 设置页）：落 data/config.json，采集/下载共用
   const COLLECT_DEF = {
     maxNew: 0,          // 每位作者最多采集的新作品数（0 不限）
@@ -1652,6 +1653,7 @@ app.whenReady().then(async () => {
     dmFontSize: 36, dmOpacity: 85, dmColor: '#ffffff',
     chapters: false, nfo: false,
     speedLimitKB: 0,    // 单任务限速 KB/s，0=不限
+    threads: 4,         // 分块并发线程数 1-8（1=顺序下载）
     proxy: '',          // HTTP/SOCKS 代理，如 http://127.0.0.1:7890
   };
   function collectSettings() {
@@ -1681,13 +1683,14 @@ app.whenReady().then(async () => {
     o.dmOpacity = Math.max(0, Math.min(100, Math.round(Number(o.dmOpacity) || 85)));
     o.dmColor = /^#[0-9a-fA-F]{6}$/.test(String(o.dmColor || '')) ? String(o.dmColor) : '#ffffff';
     o.speedLimitKB = Math.max(0, Math.min(204800, Math.round(Number(o.speedLimitKB) || 0)));
+    o.threads = Math.max(1, Math.min(8, Math.round(Number(o.threads) || 4)));
     o.proxy = String(o.proxy || '').trim().slice(0, 200);
     for (const k of ['skipExisting', 'forceAll', 'byYear', 'byQuarter', 'setFileTime', 'cover', 'skipTop', 'subtitles', 'danmaku', 'chapters', 'nfo']) o[k] = !!o[k];
     if (o.byQuarter && !o.byYear) o.byQuarter = false;
     return o;
   }
   function applyNetSettings(st) {
-    try { dy.setNetOptions({ speedLimitKB: st.speedLimitKB }); } catch { }
+    try { dy.setNetOptions({ speedLimitKB: st.speedLimitKB, proxy: st.proxy }); } catch { }
     try {
       const proxy = String(st.proxy || '').trim();
       const opt = proxy ? { proxyRules: proxy, proxyBypassRules: '<local>;localhost;127.0.0.1' } : { mode: 'direct' };
@@ -1788,7 +1791,7 @@ app.whenReady().then(async () => {
           subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
           danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
           danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor },
-          chapters: st.chapters, nfo: st.nfo,
+          chapters: st.chapters, nfo: st.nfo, threads: st.threads,
         });
         recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '' });
         success++;
@@ -1829,7 +1832,7 @@ app.whenReady().then(async () => {
       };
     });
   }
-  rpc('collect:list', () => ({ running: collectState.running, items: collectAuthorsList() }));
+  rpc('collect:list', () => ({ running: collectState.running, paused: collectState.paused, items: collectAuthorsList() }));
   rpc('collect:stateReset', (_e, id) => {
     if (id) { delete authorStateMap[id]; broadcast('collect:author', { id }); }
     else authorStateMap = {};
@@ -2340,6 +2343,14 @@ app.whenReady().then(async () => {
   function parseTarget(line) {
     const url = extractUrl(line);
     if (!url) return null;
+    // 关注列表 / 追番列表（空间子页）
+    const fs1 = url.match(/space\.bilibili\.com\/(\d{5,12})\/following/i);
+    if (fs1) return { type: 'following', id: fs1[1], raw: line };
+    const fb1 = url.match(/space\.bilibili\.com\/(\d{5,12})\/bangumi/i);
+    if (fb1) return { type: 'bangumiFollow', id: fb1[1], raw: line };
+    // 动态 / 图文动态里的视频
+    const dyn = url.match(/(?:t\.bilibili\.com|bilibili\.com\/opus)\/(\d{5,20})/i);
+    if (dyn) return { type: 'dynamic', id: dyn[1], raw: line };
     // 作者空间：space.bilibili.com/123456（可带 /fans /following 等后缀）
     const user = url.match(/space\.bilibili\.com\/(\d{5,12})/i);
     if (user) return { type: 'author', secUid: user[1], raw: line };
@@ -2358,6 +2369,9 @@ app.whenReady().then(async () => {
     if (ss) return { type: 'bangumi', id: ss[1], raw: line };
     const cheese = url.match(/\/cheese\/play\/ss(\d+)/i);
     if (cheese) return { type: 'cheese', id: cheese[1], raw: line };
+    // 音乐专辑（am id）
+    const am = url.match(/\/audio\/am(\d+)/i) || url.match(/music\/album\/(\d+)/i) || url.match(/[?&]album_id=(\d+)/i);
+    if (am) return { type: 'audioAlbum', id: am[1], raw: line };
     // 音频 / 歌单 / 音乐专辑（au sid 单曲）
     const au = url.match(/\/audio\/au(\d+)/i) || url.match(/[?&]sid=(\d+)/i);
     if (au && /audio|music/i.test(url)) return { type: 'audio', id: au[1], raw: line };
@@ -2454,6 +2468,7 @@ app.whenReady().then(async () => {
     const skipExisting = st.skipExisting;
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
     collectState.running = true;
+    collectState.paused = false;
     collectState.stop = false;
     collectState.riskAbort = false;
     collectState.riskReason = '';
@@ -2560,6 +2575,7 @@ app.whenReady().then(async () => {
     const fetchPosts = async (secUid, cursor, diag = {}) => {
       let postsError = null;
       for (let attempt = 0; attempt < 3; attempt++) {
+        await pauseGate();
         if (stopped()) return null;
         let p = null;
         try {
@@ -2591,6 +2607,7 @@ app.whenReady().then(async () => {
     const downloadOne = async (item, dir, expectedSecUid = '', requireAuthorMatch = false, onProgress = () => { }) => {
       let lastErr = null;
       for (let attempt = 0; attempt < st.retries; attempt++) {
+        await pauseGate();
         try {
           return await lib.downloadAweme(item, onProgress, {
             group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen,
@@ -2600,7 +2617,7 @@ app.whenReady().then(async () => {
             subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
             danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
             danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor },
-            chapters: st.chapters, nfo: st.nfo,
+            chapters: st.chapters, nfo: st.nfo, threads: st.threads,
           });
         } catch (e) {
           lastErr = e;
@@ -2891,10 +2908,10 @@ app.whenReady().then(async () => {
         if (t.type === 'unknown') { push({ target: t.raw, ok: false, reason: '无法识别为作者或作品链接' }); failed++; continue; }
         if (t.type === 'author') { authorTargets.push(t); continue; }
         // 资源列表型：收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 音频 / 番剧 / 课程
-        if (['favlist', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'bangumi', 'cheese'].includes(t.type)) {
+        if (['favlist', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'audioAlbum', 'bangumi', 'cheese', 'following', 'bangumiFollow', 'dynamic'].includes(t.type)) {
           let list = [];
           try {
-            if ((t.type === 'bangumi' || t.type === 'cheese') && t.epId) list = await dy.resource(t.type, t.id || t.epId, 'ep' + t.epId);
+            if ((t.type === 'bangumi' || t.type === 'cheese') && t.epId) list = await dy.resource(t.type, t.id || '', 'ep' + t.epId);
             else list = await dy.resource(t.type, t.id || '', t.raw || '');
           } catch (e) {
             push({ target: t.raw, ok: false, reason: '解析列表失败：' + e.message }); failed++; continue;
@@ -2902,6 +2919,7 @@ app.whenReady().then(async () => {
           if (!list || !list.length) { push({ target: t.raw, ok: false, reason: '列表为空或需要登录' }); failed++; continue; }
           push({ target: t.raw, ok: true, summary: `识别到 ${list.length} 条作品，开始批量下载` });
           for (const it of list) {
+            await pauseGate();
             if (stopped()) break;
             if (skipExisting && hasLocal(it.awemeId)) { skipped++; continue; }
             worksSeen++;
@@ -3071,7 +3089,12 @@ app.whenReady().then(async () => {
     return { ...r, missingSecUid: noSec };
   });
 
-  rpc('dy:collectStop', () => { collectState.stop = true; return true; });
+  rpc('dy:collectStop', () => { collectState.stop = true; collectState.paused = false; return true; });
+  rpc('dy:collectPause', (_e, on) => {
+    if (!collectState.running) return { ok: false, paused: false };
+    collectState.paused = on !== false;
+    return { ok: true, paused: collectState.paused };
+  });
   rpc('authors:ids', (_e, opt) => lib.authorIds(opt || {}));
 
   // ---------- 归档整理 ----------

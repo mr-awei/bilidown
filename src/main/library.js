@@ -1277,6 +1277,12 @@ class Library {
     const get = async (url, dest, onP = null) => {
       try { return await bili.download([url], dest, { timeoutMs: 180000, attempts: 2, onProgress: onP }); } catch { return 0; }
     };
+    // 分块并发下载（线程数 > 1 时使用，支持 Range 的线路自动并发，失败回退顺序续传）
+    const threads = Math.max(1, Math.min(8, Number(opts.threads) || 1));
+    const dl = async (urls, dest, o = {}) => {
+      if (threads > 1 && typeof bili.downloadParallel === 'function') return bili.downloadParallel(urls, dest, { ...o, threads });
+      return bili.download(urls, dest, o);
+    };
     // 设置文件时间为作品发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
       if (!opts.setFileTime || !item.createTime) return;
@@ -1337,7 +1343,7 @@ class Library {
     const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
-        const n = await get(u, file, timed('download', 0, 95));
+        let n = 0; try { n = await dl(u, file, { timeoutMs: 180000, attempts: 2, onProgress: timed('download', 0, 95) }); } catch { n = 0; }
         if (n) { size = n; usedUrl = u; break; }
       }
       if (!size) throw new Error('视频直链下载失败（已重试备用线路）');
@@ -1388,7 +1394,7 @@ class Library {
           const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
           let vErr = null;
           onProgress({ phase: 'video', percent: 0 });
-          try { vSize = await bili.download(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, 70) }); } catch (e) { vErr = e; }
+          try { vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, 70) }); } catch (e) { vErr = e; }
           if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
         }
         // 音轨：仅视频模式跳过；全量/仅音频必须成功（避免无声视频）
@@ -1401,7 +1407,7 @@ class Library {
             const candFile = path.join(tmpDir, `a-${ai}.m4s`);
             onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70 });
             try {
-              const n = await bili.download(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: timed('audio', mediaMode === 'audio' ? 0 : 70, mediaMode === 'audio' ? 92 : 20) });
+              const n = await dl(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: timed('audio', mediaMode === 'audio' ? 0 : 70, mediaMode === 'audio' ? 92 : 20) });
               if (n > 0) { aFile = candFile; aSize = n; break; }
             } catch (e) { aErr = e; }
           }

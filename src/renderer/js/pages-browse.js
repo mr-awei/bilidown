@@ -16,6 +16,7 @@ async function renderCollect() {
         <button class="btn sm ghost" id="caAll">增量采集全部</button>
         <button class="btn sm ghost" id="caFull">全量补漏</button>
         <button class="btn sm ghost" id="caPending">续采未完成</button>
+        <button class="btn sm ghost" id="caPause" disabled>暂停</button>
         <button class="btn sm ghost" id="caStop" disabled>停止</button>
         <button class="btn sm ghost" id="caReset">重置状态</button>
         <span style="flex:1"></span>
@@ -63,7 +64,7 @@ async function renderCollect() {
 
   // —— 左：采集列表（作者）——
   let caItems = [];
-  let caRunning = false;
+  let caRunning = false, caPaused = false;
   const picked = new Set();
   const dispName = (a) => a.alias || a.name;
   const selectable = (a) => !!(a.secUid && a.dirRel && !a.blocked && !a.hidden);
@@ -139,6 +140,7 @@ async function renderCollect() {
     const first = !caItems.length;
     caItems = r.items || [];
     caRunning = !!r.running;
+    caPaused = !!r.paused;
     if (first) for (const a of caItems) if (selectable(a)) picked.add(a.id);
     const ids = new Set(caItems.filter(selectable).map((a) => a.id));
     for (const id of [...picked]) if (!ids.has(id)) picked.delete(id);
@@ -147,8 +149,9 @@ async function renderCollect() {
     $('#caPending').disabled = caRunning;
     $('#caPick').disabled = caRunning;
     $('#caStop').disabled = !caRunning;
+    if ($('#caPause')) { $('#caPause').disabled = !caRunning; $('#caPause').textContent = caPaused ? '继续' : '暂停'; }
     const cs = $('#colState');
-    if (cs) cs.textContent = caRunning ? '采集中…' : '空闲';
+    if (cs) cs.textContent = caRunning ? (caPaused ? '已暂停' : '采集中…') : '空闲';
     paintAuthors();
   };
   $('#caList').onclick = (e) => {
@@ -475,6 +478,13 @@ async function renderCollect() {
   };
   $('#caPending').onclick = () => startCollect({ onlyPending: true, fullScan: true }, (r) => `继续全量校验 ${r.started} 位未完成作者`);
   $('#caStop').onclick = async () => { await window.idy.dyCollectStop(); toast('已请求停止，当前这条下完就收手'); };
+  $('#caPause').onclick = async () => {
+    const r = await window.idy.dyCollectPause(!caPaused).catch(() => null);
+    if (!r || !r.ok) return toast('当前没有运行中的采集任务');
+    caPaused = !!r.paused;
+    $('#caPause').textContent = caPaused ? '继续' : '暂停';
+    toast(caPaused ? '已暂停：当前条目完成后停在检查点' : '已继续采集');
+  };
   $('#caReset').onclick = async () => {
     if (!confirm('重置所有作者的采集状态？（不会删除已下载作品）')) return;
     await window.idy.collectStateReset().catch(() => { });

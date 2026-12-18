@@ -192,6 +192,7 @@ contextBridge.exposeInMainWorld('idy', {
   dyCollect: (opt) => ipcRenderer.invoke('dy:collect', opt),
   dyCollectAuthors: (opt) => ipcRenderer.invoke('dy:collectAuthors', opt),
   dyCollectStop: () => ipcRenderer.invoke('dy:collectStop'),
+  dyCollectPause: (on) => ipcRenderer.invoke('dy:collectPause', on),
   collectSettings: (next) => ipcRenderer.invoke('collect:settings', next),
   collectRecent: () => ipcRenderer.invoke('collect:recent'),
   collectRecentClear: () => ipcRenderer.invoke('collect:recentClear'),

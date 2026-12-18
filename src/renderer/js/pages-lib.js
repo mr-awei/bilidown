@@ -174,8 +174,9 @@ async function renderSettings() {
         </div>
         <div class="set-group-t">网络与限速</div>
         <div class="panel">
+          <div class="panel-row"><span class="k">分块并发线程<small>1 = 顺序单线程；2-8 = Range 分块并发（不支持 Range 的线路自动回退）</small></span><span class="v"><input id="csThreads" type="number" min="1" max="8" step="1" value="${Number(cs.threads) || 4}" style="width:70px"><span class="muted">线程</span></span></div>
           <div class="panel-row"><span class="k">单任务限速<small>KB/s，0 = 不限速</small></span><span class="v"><input id="csSpeedLimit" type="number" min="0" max="204800" step="128" value="${Number(cs.speedLimitKB) || 0}" style="width:100px"><span class="muted">KB/s</span></span></div>
-          <div class="panel-row"><span class="k">代理设置<small>支持 http:// 或 socks5://，留空=直连；用于登录/播放/页面请求</small></span><span class="v"><input id="csProxy" value="${esc(cs.proxy || '')}" placeholder="http://127.0.0.1:7890" style="width:240px"></span></div>
+          <div class="panel-row"><span class="k">代理设置<small>支持 http:// 或 https://（可带账号密码），留空=直连；同时作用于接口、下载与播放器</small></span><span class="v"><input id="csProxy" value="${esc(cs.proxy || '')}" placeholder="http://127.0.0.1:7890" style="width:240px"></span></div>
         </div>
         <div class="set-group-t">节奏与去重</div>
         <div class="panel">
@@ -282,6 +283,7 @@ async function renderSettings() {
     chapters: $('#csChapters').checked,
     nfo: $('#csNfo').checked,
     speedLimitKB: Math.max(0, Number($('#csSpeedLimit').value) || 0),
+    threads: Math.max(1, Math.min(8, Number($('#csThreads').value) || 4)),
     proxy: $('#csProxy').value.trim().slice(0, 200),
     tpl: $('#csTpl').value.trim() || '%ID_%Desc',
     descLen: Math.max(0, Math.min(200, Number($('#csDescLen').value) || 0)),
