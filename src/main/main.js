@@ -1724,7 +1724,7 @@ app.whenReady().then(async () => {
     o.subtitleFormat = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(o.subtitleFormat)) ? String(o.subtitleFormat) : 'srt';
     o.danmakuFormat = ['xml', 'ass', 'json'].includes(String(o.danmakuFormat)) ? String(o.danmakuFormat) : 'xml';
     o.dmFontSize = Math.max(14, Math.min(96, Math.round(Number(o.dmFontSize) || 36)));
-    o.dmOpacity = Math.max(0, Math.min(100, Math.round(Number(o.dmOpacity) || 85)));
+    o.dmOpacity = (o.dmOpacity === undefined || o.dmOpacity === null || o.dmOpacity === '') ? 85 : Math.max(0, Math.min(100, Math.round(Number(o.dmOpacity) || 0)));
     o.dmColor = /^#[0-9a-fA-F]{6}$/.test(String(o.dmColor || '')) ? String(o.dmColor) : '#ffffff';
     o.dmFont = String(o.dmFont || 'Microsoft YaHei').replace(/[^\w\u4e00-\u9fa5 -]/g, '').trim().slice(0, 40) || 'Microsoft YaHei';
     o.dmArea = Math.max(20, Math.min(100, Math.round(Number(o.dmArea) || 100)));
@@ -2452,8 +2452,8 @@ app.whenReady().then(async () => {
     if (/\/watchlater|watchlater/i.test(url)) return { type: 'watchlater', raw: line, alias };
     if (/history/i.test(url) && /bilibili\.com/i.test(url)) return { type: 'history', raw: line, alias };
     if (/\/popular(?:\/|$|\?)/i.test(url) && !/series/i.test(url)) return { type: 'popular', raw: line, alias };
-    const weekly = url.match(/popular\/series\/(?:one|list)?[^#]*?number=(\d+)/i) || url.match(/weekly(\d*)/i);
-    if (/\/popular\/series(?:\/|$|\?)/i.test(url) || /bilibili\.com\/v\/popular\/weekly/i.test(url)) return { type: 'weekly', id: (weekly && weekly[1]) || '1', raw: line, alias };
+    const wn = url.match(/[?&](?:number|num)=(\d+)/i);
+    if (/\/popular\/series(?:\/|$|\?)/i.test(url) || /bilibili\.com\/v\/popular\/weekly/i.test(url)) return { type: 'weekly', id: (wn && wn[1]) || '1', raw: line, alias };
     // 番剧 / 课程（PGV）
     const ep = url.match(/\/bangumi\/play\/ep(\d+)/i) || url.match(/\/cheese\/play\/ep(\d+)/i);
     if (ep) return { type: /bangumi/i.test(url) ? 'bangumi' : 'cheese', id: '', epId: ep[1], raw: line, alias };
