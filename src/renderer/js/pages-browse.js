@@ -549,6 +549,10 @@ async function renderCollect() {
       { label: '定位采集项目', run: () => { if (author) locateAuthor(author.id); else toast('左侧列表里没有这位UP主'); } },
       { sep: true },
       { label: '打开视频网页', run: () => { if (url) window.idy.openExternal(url); else toast('没有视频 ID'); } },
+      { label: '找无水印源', hint: '按标题搜原版/无水印', run: () => {
+        if (!r.awemeId) return toast('没有视频 ID，无法按标题搜无水印源');
+        findCleanSource({ bvid: r.awemeId, title: r.desc || '', author: r.author || '' });
+      } },
       { label: '打开对应UP主B站主页', run: () => { if (author && author.secUid) window.idy.openExternal('https://space.bilibili.com/' + author.secUid); else toast('这位UP主没有 MID'); } },
       { label: '查看UP主主页', run: () => { if (author) location.hash = '#/author/' + encodeURIComponent(author.id); else toast('左侧列表里没有这位UP主'); } },
       { sep: true },

@@ -197,6 +197,7 @@ contextBridge.exposeInMainWorld('idy', {
   dyLocalWork: (awemeId) => ipcRenderer.invoke('dy:localWork', awemeId),
   dyCollect: (opt) => ipcRenderer.invoke('dy:collect', opt),
   inspectStream: (bvid) => ipcRenderer.invoke('dy:inspectStream', bvid),
+  findCleanSource: (opt) => ipcRenderer.invoke('source:findClean', opt),
   dyCollectAuthors: (opt) => ipcRenderer.invoke('dy:collectAuthors', opt),
   dyCollectStop: () => ipcRenderer.invoke('dy:collectStop'),
   dyCollectPause: (on) => ipcRenderer.invoke('dy:collectPause', on),
