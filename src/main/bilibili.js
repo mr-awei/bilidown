@@ -430,10 +430,10 @@ class Bilibili {
   }
 
   // 播放流（DASH，音视频分离）。返回最高清晰度的视频/音频候选。
-  playUrl(bvid, cid, qn = 120) {
+  playUrl(bvid, cid, qn = 127) {
     return this.enqueue(async () => {
       const data = await this.http('/x/player/wbi/playurl', {
-        bvid, cid, qn, fnval: 16, fnver: 0, fourk: 1, otype: 'json',
+        bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json',
       }, { signed: true });
       if (!data) return null;
       const dash = data.dash;
@@ -605,7 +605,7 @@ function normalizeUser(c) {
 function normalizeSpaceItem(v) {
   return {
     awemeId: v.bvid, aid: v.aid, cid: 0,
-    desc: v.description || v.title || '', title: v.title || v.description || '',
+    desc: v.title || v.description || '', title: v.title || v.description || '',
     createTime: (v.pubdate || v.created || 0) * 1000,
     durationMs: parseBiliDuration(v.length || v.duration) * 1000,
     width: 0, height: 0,
@@ -625,7 +625,7 @@ function normalizeVideo(v) {
   const dim = v.dimension || {};
   return {
     awemeId: v.bvid, aid: v.aid, cid: v.cid || (v.pages && v.pages[0] && v.pages[0].cid) || 0,
-    desc: v.desc || v.title || '', title: v.title || v.desc || '',
+    desc: v.title || v.desc || '', title: v.title || v.desc || '',
     createTime: v.pubdate ? v.pubdate * 1000 : (v.created ? v.created * 1000 : 0),
     durationMs: (v.duration || 0) * 1000,
     width: Number(dim.width || 0), height: Number(dim.height || 0),
@@ -645,7 +645,7 @@ function normalizeVideo(v) {
 function normalizeSearchItem(v) {
   return {
     awemeId: v.bvid, aid: v.aid, cid: 0,
-    desc: v.description || v.title || '', title: v.title || v.description || '',
+    desc: v.title || v.description || '', title: v.title || v.description || '',
     createTime: (v.pubdate || v.created || 0) * 1000,
     durationMs: parseBiliDuration(v.length || v.duration) * 1000,
     width: 0, height: 0, coverUrl: httpsUrl(v.pic),

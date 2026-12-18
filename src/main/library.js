@@ -1258,9 +1258,10 @@ class Library {
       const vList = (dash.videos || []).slice().sort((a, b) => {
         const ha = Number(a.height) || 0, hb = Number(b.height) || 0;
         if (hb !== ha) return hb - ha;
+        const ba = Number(a.bandwidth) || 0, bb = Number(b.bandwidth) || 0;
+        if (bb !== ba) return bb - ba;
         const aa = /^avc1/i.test(String(a.codecs || '')) ? 1 : 0, ab = /^avc1/i.test(String(b.codecs || '')) ? 1 : 0;
-        if (ab !== aa) return ab - aa;
-        return (Number(b.bandwidth) || 0) - (Number(a.bandwidth) || 0);
+        return ab - aa;
       });
       // 音频优先选 AAC（mp4a），尽量避开 FLAC / 杜比（部分播放器无声或容器不兼容）
       const aList = (dash.audios || []).slice().sort((a, b) => {
