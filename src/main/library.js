@@ -1105,7 +1105,9 @@ class Library {
     if (!hasA) return false;
     const aacArgs = [...base, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
       '-map', '0:v:0', '-map', '1:a:0', '-movflags', '+faststart', outFile];
-    return await run(aacArgs) && await this._hasAudio(outFile, true);
+    const aacOk = await run(aacArgs) && await this._hasAudio(outFile, true);
+    if (!aacOk) { try { fs.rmSync(outFile, { force: true }); } catch { } }
+    return aacOk;
   }
 
   // 用 ffmpeg 读输出文件，确认音频流存在
@@ -1305,18 +1307,18 @@ class Library {
       try { const d = new Date(item.createTime); await fsp.utimes(file, d, d); } catch { }
     };
     // 封面：cache=仅缓存；save=原图保存到视频旁；embed=保存并嵌入视频（图片不会被扫描当视频）
-    const saveCover = async (near = null) => {
-      if (coverMode === 'none' || !item.coverUrl) return null;
+    const saveCover = async (near = null, forceDir = null) => {
+      if ((!forceDir && coverMode === 'none') || !item.coverUrl) return null;
       try {
-        const dir = coverMode === 'cache' ? path.join(this.dataDir, 'cache', 'covers') : outDir;
+        const dir = forceDir || (coverMode === 'cache' ? path.join(this.dataDir, 'cache', 'covers') : outDir);
         await fsp.mkdir(dir, { recursive: true });
         const dest = path.join(dir, (near || (coverMode === 'cache' ? awemeId : base)) + '.jpg');
         return (await get(item.coverUrl, dest)) ? dest : null;
       } catch { return null; }
     };
-    // 仅封面模式
+    // 仅封面模式：必须落到 UP主目录，不能受 coverMode=none/cache 影响
     if (mediaMode === 'cover') {
-      const cv = await saveCover(base + '_封面');
+      const cv = await saveCover(base + '_封面', outDir);
       if (!cv) throw new Error('封面下载失败');
       await fixTime(cv);
       onProgress({ phase: 'done', percent: 100 });
@@ -1373,7 +1375,10 @@ class Library {
         detail = await bili.detail(awemeId).catch(() => null);
         if (detail) { cid = cid || Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
       }
-      const qn = Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127;
+      const pickKey = (x) => `${x.id || 0}|${x.codecs || ''}|${x.bandwidth || 0}`;
+      const usePick = opts.streamPick && (opts.streamPick.bvid === awemeId || opts.streamPick.inputId === awemeId) ? opts.streamPick : null;
+      // 用户明确探流选定的流：必须按最高档向B站要全量流，避免被设置里的低画质截断
+      const qn = usePick && usePick.videoKey ? 127 : (Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127);
       const dash = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra }).catch(() => null);
       if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
       const codecPref = String(opts.codecPriority || 'avc').toLowerCase();
@@ -1383,7 +1388,7 @@ class Library {
         if (codecPref === 'av1' || codecPref === 'av01') return /av01/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
         return /^avc|avc1/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
       };
-      const qWant = Number(opts.quality) || 127;
+      const qWant = (usePick && usePick.videoKey) ? 127 : (Number(opts.quality) || 127);
       // 同等分辨率下优先更高的 B 站清晰度等级（8K>杜比>HDR>4K>1080P60>1080P+>1080P），
       // 再按用户选择的编码偏好与码率挑选，避免默认编码偏好把 HDR/高码率流压掉
       const qScore = (x) => {
@@ -1416,8 +1421,6 @@ class Library {
         if (cb !== ca) return cb - ca;
         return (Number(b.bandwidth) || 0) - (Number(a.bandwidth) || 0);
       });
-      const pickKey = (x) => `${x.id || 0}|${x.codecs || ''}|${x.bandwidth || 0}`;
-      const usePick = opts.streamPick && opts.streamPick.bvid === awemeId ? opts.streamPick : null;
       const aMode = String(opts.audioPrefer || 'aac');
       const aList = (dash.audios || []).slice().sort((a, b) => {
         const sc = (x) => {
@@ -1436,7 +1439,9 @@ class Library {
         const ai = aList.findIndex((x) => pickKey(x) === usePick.audioKey);
         if (ai > 0) aList.unshift(aList.splice(ai, 1)[0]);
       }
-      const v = (usePick && usePick.videoKey && vList.find((x) => pickKey(x) === usePick.videoKey)) || vList[0];
+      // 显式探流选择：直接按 key 从全量流里取，绕过画质上限过滤
+      const v = (usePick && usePick.videoKey && vAll.find((x) => pickKey(x) === usePick.videoKey))
+        || (usePick && usePick.videoKey && vList.find((x) => pickKey(x) === usePick.videoKey)) || vList[0];
       if (mediaMode !== 'audio' && (!v || !v.url)) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
       pickedQuality = Number((v && v.id) || dash.quality || 0);
       pickedWidth = Number((v && v.width) || item.width || 0);
@@ -1483,11 +1488,18 @@ class Library {
           }
         } else {
           const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file);
-          if (!merged) throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
+          if (!merged) {
+            try { fs.rmSync(file, { force: true }); } catch { }
+            throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
+          }
           if (opts.watermark) {
             onProgress({ phase: 'watermark', percent: 95 });
             const wmOk = await this._watermarkVideo(file, pickedWidth, pickedHeight);
-            if (!wmOk) throw new Error('B站水印添加失败（请检查 ffmpeg 是否支持 libx264）');
+            if (!wmOk) {
+              // 不留下未加水印的半成品，避免被扫描当成已下载视频
+              try { fs.rmSync(file, { force: true }); } catch { }
+              throw new Error('B站水印添加失败（请检查 ffmpeg 是否支持 libx264）');
+            }
             onProgress({ phase: 'watermark', percent: 99 });
           }
         }

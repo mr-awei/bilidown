@@ -108,6 +108,15 @@ class VirtualFeed {
       return;
     }
     const width = vspace.clientWidth || 900;
+    if (!this.items.length && this.done) {
+      vspace.style.height = '260px';
+      vgrid.style.top = '0px';
+      vgrid.style.gridTemplateColumns = '1fr';
+      vgrid.style.rowGap = '0';
+      vgrid.style.columnGap = '0';
+      vgrid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="big">▤</div>${this.opt.kind ? '当前分类下还没有本地视频' : '还没有本地视频，先去采集或选择素材目录'}</div>`;
+      return;
+    }
     let cols = width >= 1120 ? 4 : width >= 820 ? 3 : 2;
     const d = density();
     if (d === 'dense') cols = Math.min(5, cols + 1);
@@ -205,16 +214,24 @@ async function renderHome(mode) {
     const btn = $('#onboardPick');
     if (btn) btn.onclick = async () => {
       if (btn.disabled) return;
+      const epoch = ROUTE_EPOCH;
       btn.disabled = true; btn.textContent = '选择中…';
       try {
         const r = await window.idy.chooseSourceRoot().catch((e) => ({ ok: false, error: e.message }));
         if (!r || r.canceled) return;
-        if (!r.ok) return toast('设置失败：' + (r.error || ''));
+        if (!r.ok) { if (routeAlive(epoch)) toast('设置失败：' + (r.error || '')); return; }
         await refreshState();
+        if (!routeAlive(epoch) || !btn.isConnected) {
+          // 选择目录期间已切走：索引仍要后台建好，但不要 toast/重绘用户当前页面
+          window.idy.scan('full').catch(() => { });
+          return;
+        }
         toast('目录已更新，正在建立索引');
         btn.textContent = '正在建立索引…';
         const sr = await window.idy.scan('full').catch((e) => ({ error: e.message }));
+        if (!routeAlive(epoch) || !btn.isConnected) return;
         if (sr && sr.error) return toast('扫描失败：' + sr.error);
+        if (sr && sr.started === false) toast(sr.reason || '扫描已在进行中，进度见页头');
         if (typeof renderRoute === 'function') renderRoute();
       } finally {
         if (btn.isConnected) { btn.disabled = false; btn.textContent = '选择素材目录'; }

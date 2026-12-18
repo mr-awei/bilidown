@@ -508,6 +508,7 @@ async function renderSettings() {
     btn.disabled = true; btn.textContent = '等待扫码…';
     try {
       const r = await window.idy.dyLogin().catch((e) => ({ loggedIn: false, error: e.message }));
+      if (!routeAlive(epoch)) return;
       if (r.error) toast('登录失败：' + r.error);
       else toast(r.loggedIn ? `登录成功：${(r.user && r.user.nickname) || ''}` : (r.cancelled ? '已取消登录' : '未完成登录'));
     } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = '登录'; } }
@@ -521,12 +522,19 @@ async function renderSettings() {
   showDyState();
   $('#dyStateBtn').onclick = showDyState;
   $('#probeBtn').onclick = async () => {
+    const epoch = ROUTE_EPOCH;
     const btn = $('#probeBtn');
     btn.disabled = true; btn.textContent = '检测中…';
     $('#probeVal').textContent = '正在逐项请求B站接口';
     try {
-      const rows = await window.idy.dyProbe().catch((e) => { toast('检测失败：' + e.message); return null; });
-      if (!rows) { $('#probeVal').textContent = '检测失败，请稍后重试'; return; }
+      let probeErr = null;
+      const rows = await window.idy.dyProbe().catch((e) => { probeErr = e; return null; });
+      if (!routeAlive(epoch) || !$('#probeVal')) return;   // 检测期间已切走，别在别的页面报错/改空节点
+      if (!rows) {
+        toast('检测失败：' + ((probeErr && probeErr.message) || '未知错误'));
+        $('#probeVal').textContent = '检测失败，请稍后重试';
+        return;
+      }
       const okN = rows.filter((r) => r.ok).length;
       $('#probeVal').textContent = `${okN} / ${rows.length} 可用`;
       $('#probeList').innerHTML = rows.map((r) => `<div class="hc-row">
@@ -552,7 +560,7 @@ async function renderSettings() {
     $('#dyStop').classList.remove('hidden');
     if ($('#setDyVal')) $('#setDyVal').textContent = '准备同步…';
     const r = await window.idy.dySync().catch((e) => ({ error: e.message }));
-    if (!$('#dySyncAll')) return;
+    if (!routeAlive(epoch) || !btn.isConnected) return;
     btn.disabled = false; btn.textContent = '采集/更新';
     $('#dyStop').classList.add('hidden');
     if (r && r.error) toast('同步失败：' + r.error);
@@ -561,6 +569,7 @@ async function renderSettings() {
   };
   $('#dyStop').onclick = async () => {
     await window.idy.dySyncStop();
+    if (!routeAlive(epoch) || !$('#dyStop')) return;
     $('#dyStop').classList.add('hidden');
     toast('已请求停止，处理完当前UP主即停');
   };
@@ -573,7 +582,7 @@ async function renderSettings() {
     $('#pinsStop').classList.remove('hidden');
     $('#pinsVal').textContent = '准备中…（每位UP主间隔 8 秒，已完成的自动跳过）';
     const r = await window.idy.dySyncPins().catch((e) => ({ error: e.message }));
-    if (!$('#pinsBtn')) return;
+    if (!routeAlive(epoch) || !btn.isConnected) return;
     btn.disabled = false; btn.textContent = '补齐置顶';
     $('#pinsStop').classList.add('hidden');
     if (!r || r.error) { $('#pinsVal').textContent = '失败：' + ((r && r.error) || ''); return toast('补齐失败：' + ((r && r.error) || '')); }
@@ -596,7 +605,11 @@ async function renderSettings() {
     if ($('#pinsVal')) $('#pinsVal').textContent = `已认领 ${r.matched.length} 位UP主${un ? '，对不上名字：' + un : ''}。点了「补齐置顶」才会写入。`;
     toast(`认领 ${r.matched.length} 位`);
   };
-  $('#pinsStop').onclick = async () => { await window.idy.dyPinsStop(); toast('已请求停止，当前UP主处理完即停'); };
+  $('#pinsStop').onclick = async () => {
+    await window.idy.dyPinsStop();
+    if (!routeAlive(epoch)) return;
+    toast('已请求停止，当前UP主处理完即停');
+  };
   // 扫描类动作：主进程会跑完整段扫描，界面不能 await 卡住，进度由全局扫描条显示
   $('#rebuildBtn').onclick = () => {
     if (scanBusy) return;
@@ -612,6 +625,11 @@ async function renderSettings() {
     let r = null;
     try {
       r = await window.idy.reconcileFiles();
+      if (!routeAlive(epoch)) {
+        // 校对期间已切走：文件仍需增量刷新，但不要再弹提示/重绘当前页
+        if (r && r.ok !== false && !r.skipped && !scanBusy) window.idy.scan('incremental').catch(() => { });
+        return;
+      }
       if (r && r.ok === false) {
         toast(r.error || '文件校对未执行');
         return;
@@ -622,11 +640,12 @@ async function renderSettings() {
       }
       toast(`文件校对完成：检查 ${fmtCount(r.checked || 0)} 条，隐藏失效 ${fmtCount(r.missing || 0)} 条，恢复 ${fmtCount(r.restored || 0)} 条`);
       await refreshState();
+      if (!routeAlive(epoch)) return;
       // 移动/改名后的文件需要重新走增量扫描建立新路径；删除记录已先被隐藏。
       if (!scanBusy) runManualScan('incremental', '正在增量刷新移动或新增的文件…');
       else if (location.hash === '#/settings' && $('#scanProgVal')) renderRoute();
     } catch (e) {
-      toast('文件校对失败：' + e.message);
+      if (routeAlive(epoch)) toast('文件校对失败：' + e.message);
     } finally {
       if (btn.isConnected) {
         btn.disabled = false;
@@ -643,20 +662,24 @@ async function renderSettings() {
   };
   showAuto();
   $('#autoBtn').onclick = async () => {
+    const epoch = ROUTE_EPOCH;
     autoScan = await window.idy.setAutoScan(!autoScan);
     await showAuto();
-    toast(autoScan ? '已开启自动重扫' : '已关闭自动重扫');
+    if (routeAlive(epoch)) toast(autoScan ? '已开启自动重扫' : '已关闭自动重扫');
   };
   $('#thumbBtn').onclick = async () => {
     $('#thumbVal').textContent = '预热中…';
     $('#thumbStopBtn').classList.remove('hidden');
     const r = await window.idy.prewarmThumbs().catch(() => null);
-    if (!$('#thumbBtn')) return;
+    if (!routeAlive(epoch) || !$('#thumbBtn')) return;
     $('#thumbStopBtn').classList.add('hidden');
     if (r && r.running) { toast('封面预热已在运行，进度见页头'); return; }
     if (r) $('#thumbVal').textContent = r.total ? `本轮完成 ${r.done} / ${r.total}` : '已完成（无缺失封面）';
   };
-  $('#thumbStopBtn').onclick = async () => { await window.idy.thumbsStop(); toast('已请求停止预热'); };
+  $('#thumbStopBtn').onclick = async () => {
+    await window.idy.thumbsStop();
+    if (routeAlive(epoch)) toast('已请求停止预热');
+  };
   $$('[data-csv]').forEach((b) => b.onclick = async () => {
     const r = await window.idy.exportCsv(b.dataset.csv);
     toast(!r ? '已取消导出' : '已导出 ' + r.n + ' 条：' + r.path);
@@ -740,6 +763,7 @@ async function renderSettings() {
   $('#watchBtn').onclick = async () => {
     if ($('#watchBtn').disabled) return;
     const on = await window.idy.watchFiles(!((await window.idy.watchFilesGet()).on)).catch(() => false);
+    if (!routeAlive(epoch)) return;
     toast(on ? '已开启文件监听' : '已关闭文件监听');
     showWatch();
   };
@@ -753,7 +777,9 @@ async function renderSettings() {
   showAutoDl();
   $('#autoDlBtn').onclick = async () => {
     const cur = await window.idy.autoDownload().catch(() => ({ on: false }));
-    const r = await window.idy.autoDownload(!cur.on);
+    const r = await window.idy.autoDownload(!cur.on).catch(() => null);
+    if (!r) return toast('保存自动下载设置失败');
+    if (!routeAlive(epoch)) return;
     toast(r.on ? '已开启自动下载' : '已关闭自动下载');
     showAutoDl();
   };
@@ -836,8 +862,9 @@ async function renderSettings() {
   showAutoplay();
   const saveTray = async (next) => {
     const r = await window.idy.traySet(next).catch(() => null);
-    if (!r) return toast('托盘设置保存失败');
+    if (!r) return routeAlive(epoch) && toast('托盘设置保存失败');
     trayState.onClose = r.onClose !== false; trayState.onMin = r.onMin === true;
+    if (!routeAlive(epoch) || !$('#trayCloseVal') || !$('#trayMinVal')) return;
     setSw('#trayCloseSw', trayState.onClose); setSw('#trayMinSw', trayState.onMin);
     $('#trayCloseVal').textContent = trayState.onClose ? '隐藏到托盘' : '退出程序';
     $('#trayMinVal').textContent = trayState.onMin ? '隐藏到托盘' : '最小化到任务栏';
@@ -846,8 +873,10 @@ async function renderSettings() {
   $('#trayCloseSw').onclick = () => saveTray({ onClose: !trayState.onClose });
   $('#trayMinSw').onclick = () => saveTray({ onMin: !trayState.onMin });
   $('#autoPlayBtn').onclick = async () => {
-    const r = await window.idy.autoplay(!AUTOPLAY);
+    const r = await window.idy.autoplay(!AUTOPLAY).catch(() => null);
+    if (!r) return routeAlive(epoch) && toast('保存自动连播设置失败');
     AUTOPLAY = !!(r && r.on);
+    if (!routeAlive(epoch) || !$('#autoPlayVal')) return;
     $('#autoPlayVal').textContent = AUTOPLAY ? '开启（播完自动下一条）' : '已关闭';
     setSw('#autoPlayBtn', AUTOPLAY);
     toast(AUTOPLAY ? '已开启自动连播' : '已关闭自动连播');

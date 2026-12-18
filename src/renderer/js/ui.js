@@ -192,11 +192,11 @@ function selRangeTo(id) {
   selBar();
 }
 async function selAction(act) {
+  const epoch = ROUTE_EPOCH;
   const ids = [...SEL.ids];
   if (act === 'clear') { SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar(); paintSel(); return; }
   if (!ids.length) return toast('先选视频');
   if (act === 'pin' || act === 'unpin') {
-    const epoch = ROUTE_EPOCH;
     let ok = 0, fail = 0;
     for (const id of ids) {
       const w = await window.idy.work(id).catch(() => null);
@@ -204,44 +204,50 @@ async function selAction(act) {
       const r = await window.idy.pinWork(w.authorId, id, act === 'pin').catch(() => null);
       r && r.ok ? ok++ : fail++;
     }
-    toast(`置顶成功 ${ok}${fail ? ` · 失败 ${fail}（每UP主上限 10）` : ''}`);
-    SEL.ids.clear(); lastSelId = null; selBar();
+    if (routeAlive(epoch)) toast(`置顶成功 ${ok}${fail ? ` · 失败 ${fail}（每UP主上限 10）` : ''}`);
+    SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar();
     await refreshState();
     if (routeAlive(epoch)) renderRoute();   // 卡片置顶角标立即更新，别让用户以为没生效
   } else if (act === 'seen') {
-    for (const id of ids) await window.idy.saveWatch(id, 1000, 1000, true).catch(() => { });
-    toast(`已标记 ${ids.length} 条看过，首页会降权`);
+    for (const id of ids) {
+      const w = await window.idy.work(id).catch(() => null);
+      const dur = Math.max(1000, Number(w && w.durationMs) || 0);
+      await window.idy.saveWatch(id, dur, dur, true).catch(() => { });
+    }
+    SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar();
+    if (routeAlive(epoch)) toast(`已标记 ${ids.length} 条看过，首页会降权`);
   } else if (act === 'col') {
     const name = await askText('新建合集（选中视频都会加入）', { value: '批量合集' });
     if (!name) return;
     try {
       const c = await window.idy.colSave(name, null, 'collection');
-      if (!c) return toast('创建失败：名称为空');
+      if (!c) return routeAlive(epoch) && toast('创建失败：名称为空');
       for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { });
-      toast(`已加入合集「${name}」`);
-    } catch (e) { toast('创建失败：' + ((e && e.message) || '未知错误')); }
+      SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar();
+      if (routeAlive(epoch)) toast(`已加入合集「${name}」`);
+    } catch (e) { if (routeAlive(epoch)) toast('创建失败：' + ((e && e.message) || '未知错误')); }
   } else if (act === 'trans') {
     let ok = 0;
     for (let i = 0; i < ids.length; i++) {
-      toast(`批量转码 ${i + 1}/${ids.length}…`);
+      if (routeAlive(epoch)) toast(`批量转码 ${i + 1}/${ids.length}…`);
       const r = await window.idy.transcode(ids[i]).catch(() => null);
       if (r && r.url) ok++;
     }
-    toast(`转码完成 ${ok}/${ids.length}（已存在的直接跳过）`);
+    if (routeAlive(epoch)) toast(`转码完成 ${ok}/${ids.length}（已存在的直接跳过）`);
   } else if (act === 'archive') {
     if (!confirm(`把选中的 ${ids.length} 条视频移进「UP主/年份」目录并更新索引？`)) return;
     const r = await window.idy.archiveWorks(ids).catch((e) => ({ ok: false, error: e.message }));
-    toast(r && r.ok ? `已归档 ${r.moved} 条，跳过 ${r.skipped.length} 条` : '归档失败：' + ((r && r.error) || ''));
+    if (routeAlive(epoch)) toast(r && r.ok ? `已归档 ${r.moved} 条，跳过 ${r.skipped.length} 条` : '归档失败：' + ((r && r.error) || ''));
     await refreshState();
-    SEL.ids.clear();
-    renderRoute();
+    SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar();
+    if (routeAlive(epoch)) renderRoute();
   } else if (act === 'trash') {
     if (!confirm(`把选中的 ${ids.length} 条移入回收站？磁盘文件不会删除，30 天内可恢复。`)) return;
-    await window.idy.workTrash(ids);
-    toast(`已移入回收站 ${ids.length} 条`);
+    await window.idy.workTrash(ids).catch(() => null);
+    if (routeAlive(epoch)) toast(`已移入回收站 ${ids.length} 条`);
     await refreshState();
-    SEL.ids.clear();
-    renderRoute();
+    SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar();
+    if (routeAlive(epoch)) renderRoute();
   } else if (act === 'csv') {
     const rows = [['id', 'UP主', '日期', '标题', '路径']];
     for (const id of ids) {
@@ -254,7 +260,7 @@ async function selAction(act) {
     a.download = `BILIDOWN_选中_${ids.length}条.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast('已导出 CSV');
+    if (routeAlive(epoch)) toast('已导出 CSV');
   }
 }
 
@@ -293,7 +299,11 @@ document.addEventListener('contextmenu', async (e) => {
       toast(r.pinned ? `已置顶（${r.count}/10）` : '已取消置顶');
       if (routeAlive(epoch)) renderRoute();
     } }] : []),
-    { label: '标记为已看过', hint: '推荐降权', run: async () => { await window.idy.saveWatch(id, 1000, 1000, true); toast('已标记，首页会更少出现'); } },
+    { label: '标记为已看过', hint: '推荐降权', run: async () => {
+      const dur = Math.max(1000, Number(w.durationMs) || 0);
+      await window.idy.saveWatch(id, dur, dur, true).catch(() => { });
+      if (routeAlive(epoch)) toast('已标记，首页会更少出现');
+    } },
     ...(authorId && !inAuthor ? [{ label: '去该UP主主页', run: () => { location.hash = '#/author/' + authorId; } }] : []),
     { sep: true },
     { label: '查看评论', run: () => showComments(id) },

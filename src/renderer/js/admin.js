@@ -531,10 +531,13 @@ async function renderHealth() {
 }
 
 /* ---------- 候选选择弹窗：替代 prompt 选候选 ---------- */
+let pickModalActive = null;
 function pickModal(title, items) {
   return new Promise((resolve) => {
     const m = $('#pickModal');
     if (!m) return resolve(-1);
+    // 已有候选弹窗未关又触发新的：旧 Promise 先按取消收尾，避免永久挂起与事件覆盖
+    if (pickModalActive) pickModalActive(-1);
     $('#pickTitle').textContent = title;
     $('#pickList').innerHTML = items.length
       ? items.map((it, i) => `<div class="pick-item" data-pick="${i}">
@@ -543,7 +546,19 @@ function pickModal(title, items) {
         </div>`).join('')
       : '<div class="muted">没有可选项</div>';
     m.classList.remove('hidden');
-    const done = (v) => { m.classList.add('hidden'); $('#pickList').innerHTML = ''; resolve(v); };
+    let settled = false, onKey = null;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      if (pickModalActive === done) pickModalActive = null;
+      if (onKey) window.removeEventListener('keydown', onKey, true);
+      m.classList.add('hidden'); $('#pickList').innerHTML = ''; resolve(v);
+    };
+    pickModalActive = done;
+    onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(-1); }
+    };
+    window.addEventListener('keydown', onKey, true);
     $$('#pickList [data-pick]').forEach((el) => el.onclick = () => done(Number(el.dataset.pick)));
     $('#pickClose').onclick = () => done(-1);
     m.onclick = (e) => { if (e.target === m) done(-1); };
@@ -551,10 +566,13 @@ function pickModal(title, items) {
 }
 
 /* ---------- 通用输入弹窗：替代原生 prompt（支持多行、粘贴多链接） ---------- */
+let inputModalCancel = null;
 function askText(title, opt = {}) {
   return new Promise((resolve) => {
     const m = $('#inputModal');
     if (!m) return resolve(null);
+    // 重复呼出先取消旧弹窗，防止旧 Promise 永不 resolve、监听器泄漏
+    if (inputModalCancel) inputModalCancel(null);
     $('#inputTitle').textContent = title || '输入';
     const area = $('#inputArea');
     area.value = opt.value || '';
@@ -562,8 +580,15 @@ function askText(title, opt = {}) {
     area.placeholder = opt.placeholder || '';
     $('#inputHint').textContent = opt.hint || '';
     m.classList.remove('hidden');
-    setTimeout(() => { area.focus(); area.select(); }, 30);
-    const done = (v) => { m.classList.add('hidden'); cleanup(); resolve(v); };
+    setTimeout(() => { if (!$('#inputModal').classList.contains('hidden')) { area.focus(); area.select(); } }, 30);
+    let settled = false;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      if (inputModalCancel === cancel) inputModalCancel = null;
+      m.classList.add('hidden'); cleanup(); resolve(v);
+    };
+    const cancel = () => done(null);
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
       if (e.key === 'Enter' && !opt.multiline && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); done(area.value.trim()); }
@@ -575,6 +600,7 @@ function askText(title, opt = {}) {
       m.removeEventListener('pointerdown', onMask);
       $('#inputOk').onclick = null; $('#inputCancel').onclick = null; $('#inputClose').onclick = null;
     }
+    inputModalCancel = cancel;
     window.addEventListener('keydown', onKey, true);
     m.addEventListener('pointerdown', onMask);
     $('#inputOk').onclick = () => done(area.value.trim());
@@ -585,15 +611,27 @@ function askText(title, opt = {}) {
 
 /* ---------- 评论抽屉 ---------- */
 let commentSeq = 0;
+let commentEsc = null;
+function closeComments() {
+  commentSeq++;
+  const m = $('#commentModal');
+  if (m) m.classList.add('hidden');
+  if (commentEsc) { window.removeEventListener('keydown', commentEsc, true); commentEsc = null; }
+}
 async function showComments(workId) {
   const m = $('#commentModal');
   if (!m) return;
+  if (commentEsc) { window.removeEventListener('keydown', commentEsc, true); commentEsc = null; }
   const seq = ++commentSeq;
   $('#cmList').innerHTML = '<div class="muted" style="padding:18px">正在读取评论…</div>';
   $('#cmCount').textContent = '';
   m.classList.remove('hidden');
-  $('#cmClose').onclick = () => { commentSeq++; m.classList.add('hidden'); };
-  m.onclick = (e) => { if (e.target === m) { commentSeq++; m.classList.add('hidden'); } };
+  $('#cmClose').onclick = closeComments;
+  m.onclick = (e) => { if (e.target === m) closeComments(); };
+  commentEsc = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComments(); }
+  };
+  window.addEventListener('keydown', commentEsc, true);
   const r = await window.idy.comments(workId, { limit: 60 }).catch((e) => ({ error: e.message }));
   // 期间关了弹窗或点了另一条视频的评论：旧请求作废，不能覆盖新内容
   if (seq !== commentSeq || m.classList.contains('hidden')) return;

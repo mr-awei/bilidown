@@ -682,13 +682,14 @@ class Bilibili {
   // 稿件搜索（WBI）
   search(keyword, offset = 0, count = 10) {
     return this.enqueue(async () => {
-      const pn = Math.max(1, Math.floor(Number(offset) / 20) + 1);
+      const size = Math.max(1, Math.min(20, Number(count) || 10));
+      const pn = Math.max(1, Math.floor(Math.max(0, Number(offset) || 0) / size) + 1);
       const data = await this.http('/x/web-interface/wbi/search/type', {
-        search_type: 'video', keyword, page: pn, page_size: Math.min(20, count),
+        search_type: 'video', keyword, page: pn, page_size: size,
       }, { signed: true }).catch(() => null);
       if (!data) return { needVerify: true, items: [], hasMore: false };
       const items = (data.result || []).map(normalizeSearchItem);
-      return { items, hasMore: items.length >= count, cursor: pn };
+      return { items, hasMore: items.length >= size, cursor: pn };
     });
   }
 
@@ -722,7 +723,12 @@ class Bilibili {
         if (!data) return null;
         const dash = data.dash;
         if (!dash) {
-          const durl = (data.durl || []).map((x) => ({ url: x.url, bandwidth: x.size || 0, width: 0, height: 0, codecs: '' }));
+          const durlMs = Number((data.durl && data.durl[0] && data.durl[0].length) || 0);
+          const durl = (data.durl || []).map((x) => {
+            const ms = Number(x.length) || durlMs;
+            // size 是字节数不是码率：按 duration 估算 bit/s，避免界面把字节当 Mbps
+            return { url: x.url, bandwidth: (x.size && ms > 0) ? Math.round(Number(x.size) * 8 / (ms / 1000)) : 0, width: 0, height: 0, codecs: '' };
+          });
           return { videos: durl, audios: [], quality: data.quality, acceptQuality: data.accept_quality || [], acceptDescription: data.accept_description || [], format: data.format };
         }
         const pick = (arr) => (arr || []).map((x) => ({

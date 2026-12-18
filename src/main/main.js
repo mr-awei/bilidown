@@ -3124,7 +3124,7 @@ app.whenReady().then(async () => {
           }
           if (!item) { push({ target: t.raw, ok: false, reason: '拿不到视频详情（可能需要登录或视频已删除）' }); failed++; continue; }
           worksSeen++;
-          const pick = opt.streamPick && opt.streamPick.bvid === item.awemeId ? opt.streamPick : null;
+          const pick = opt.streamPick && (opt.streamPick.bvid === item.awemeId || opt.streamPick.inputId === item.awemeId || opt.streamPick.inputId === t.awemeId) ? opt.streamPick : null;
           if (skipExisting && hasLocal(item.awemeId)) { push({ target: t.raw, ok: true, skipped: true, title: item.desc }); skipped++; continue; }
           const singleDir = dirFor(t.alias || existingAuthorDir(item.secUid, item.nickname) || Library.safeName(item.nickname || 'B站下载') || 'B站下载', item);
           const sEntry = recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: item.desc || item.title || '', durationMs: item.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: singleDir.dirRel });
@@ -3224,18 +3224,19 @@ app.whenReady().then(async () => {
     return runCollect(targets, opt);
   });
 
-  // 交互式探流：返回该 BV 当前可用的视频/音频流，供前端选择后随 dy:collect 传入
-  rpc('dy:inspectStream', async (_e, bvid) => {
-    const id = String(bvid || '').trim();
-    if (!/^BV[0-9A-Za-z]{10}$/.test(id)) return { ok: false, error: '仅支持 BV 号探流' };
-    const st = collectSettings();
-    const d = await dy.detail(id).catch(() => null);
+  // 交互式探流：支持 BV / av / b23.tv / 视频链接；固定按最高档取全量流，不受设置里低画质限制
+  rpc('dy:inspectStream', async (_e, raw) => {
+    let t = parseTarget(String(raw || '').trim());
+    if (t && t.type === 'short') { const real = await resolveShort(t.url); t = real ? parseTarget(real) : null; }
+    const inputId = t && t.type === 'video' ? String(t.awemeId || '') : '';
+    if (!inputId) return { ok: false, error: '请输入B站视频链接、b23短链、BV号或av号' };
+    const d = await dy.detail(inputId).catch(() => null);
     if (!d || !d.cid) return { ok: false, error: '拿不到视频详情' };
-    const dash = await dy.playUrl(d.awemeId, d.cid, st.quality, { apiMode: st.apiMode, extra: st.playExtra }).catch((e) => ({ err: e.message }));
+    const dash = await dy.playUrl(d.awemeId, d.cid, 127, { apiMode: collectSettings().apiMode, extra: collectSettings().playExtra }).catch((e) => ({ err: e.message }));
     if (!dash || dash.err || !Array.isArray(dash.videos)) return { ok: false, error: (dash && dash.err) || '取流失败（可能需要登录）' };
     const key = (x) => (x.id || 0) + '|' + (x.codecs || '') + '|' + (x.bandwidth || 0);
     return {
-      ok: true, bvid: d.awemeId, title: d.desc || d.title || '', pages: (d.pages || []).map((p) => ({ page: p.page, part: p.part || '', duration: p.duration || 0 })),
+      ok: true, bvid: d.awemeId, inputId, title: d.desc || d.title || '', pages: (d.pages || []).map((p) => ({ page: p.page, part: p.part || '', duration: p.duration || 0 })),
       videos: dash.videos.map((x) => ({ key: key(x), id: x.id || 0, height: x.height || 0, width: x.width || 0, codecs: x.codecs || '', bandwidth: x.bandwidth || 0 })),
       audios: (dash.audios || []).map((x) => ({ key: key(x), id: x.id || 0, codecs: x.codecs || '', bandwidth: x.bandwidth || 0 })),
       currentQuality: dash.quality || 0, acceptQuality: dash.acceptQuality || [], acceptDescription: dash.acceptDescription || [],

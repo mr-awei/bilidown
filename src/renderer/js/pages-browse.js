@@ -337,8 +337,8 @@ async function renderCollect() {
       cb.checked = dlFailed(r) && dlPicked.has(r.rid);
       const nm = document.createElement('div'); nm.className = 'nm2'; nm.textContent = r.author || '';
       const ds = document.createElement('div'); ds.className = 'ds';
-      ds.textContent = r.desc || `（${r.awemeId ? '视频' : '视频'} ${r.awemeId || ''}）`;
-      ds.title = r.desc || '';
+      ds.textContent = r.desc || (r.awemeId ? `（视频 ${r.awemeId}）` : '（无标题）');
+      ds.title = r.desc || r.awemeId || '';
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
       const st = document.createElement('div');
       let txt = '准备下载…', cls = 'cl-st-run';
@@ -618,11 +618,11 @@ async function renderCollect() {
     const epoch = ROUTE_EPOCH;
     const input = $('#collectInput');
     const text = input ? input.value.trim() : '';
-    const m = text.match(/BV[0-9A-Za-z]{10}/);
-    if (!m) return toast('输入框里先放一个 BV 号');
+    const first = (text.split(/\r?\n/).map((x) => x.trim()).find(Boolean)) || '';
+    if (!first) return toast('输入框里先放一个 B站视频链接 / BV号 / av号');
     const btn = $('#probeStreamBtn'); if (!btn || btn.disabled) return;
     btn.disabled = true; btn.textContent = '探流中…';
-    const r = await window.idy.inspectStream(m[0]).catch((e) => ({ ok: false, error: e.message }));
+    const r = await window.idy.inspectStream(first).catch((e) => ({ ok: false, error: e.message }));
     if (!routeAlive(epoch) || !btn.isConnected) return;   // 已离开采集页，别再弹窗/改旧按钮
     btn.disabled = false; btn.textContent = '探流选择';
     if (!r || !r.ok) return toast('探流失败：' + ((r && r.error) || '未知错误'));
@@ -646,8 +646,8 @@ async function renderCollect() {
       if (pi >= 0) partNo = Number(pgs[pi].page) || 0;
     }
     if (!routeAlive(epoch) || !$('#collectSum')) return;
-    streamPick = { bvid: r.bvid, videoKey: vs[vi].key, audioKey: aKey, part: partNo };
-    $('#collectSum').textContent = `已选流：${vs[vi].height}P ${vs[vi].codecs}${partNo ? ' · P' + partNo : (pgs.length > 1 ? ' · 全部分P' : '')}，点「采集链接」生效`;
+    streamPick = { bvid: r.bvid, inputId: r.inputId || '', videoKey: vs[vi].key, audioKey: aKey, part: partNo };
+    $('#collectSum').textContent = `已选流：${vs[vi].height ? vs[vi].height + 'P' : '清晰度 ' + vs[vi].id} ${vs[vi].codecs}${partNo ? ' · P' + partNo : (pgs.length > 1 ? ' · 全部分P' : '')}，点「采集链接」生效`;
     toast('已选择流');
   };
   $('#taskExportBtn').onclick = async () => {
@@ -1194,6 +1194,7 @@ async function renderAuthor(id) {
     markTl(Number(el.dataset.tl));
     toast(`跳到 ${monLabel(t)} 起的视频`);
     await curFeed.jumpToDate(t.year, t.month);
+    if (!routeAlive(epoch) || curFeed !== feed || !body.isConnected) return;
     markTop();
   });
   showWorks();
@@ -1227,14 +1228,17 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
     .catch((e) => ({ total: 0, items: [], authors: [], collections: [], error: e.message }));
   if (seq !== searchSeq || !routeAlive(epoch)) return;
   pageQueue = [];
+  const aCount = (res.authors || []).length;
+  const foundTxt = tab === 'author' ? `找到 <b>${aCount}</b> 位UP主`
+    : `找到 <b>${fmtCount(res.total || 0)}</b> 条视频${tab === 'all' && aCount ? `、${aCount} 位UP主` : ''}`;
   page.innerHTML = `<div class="search-page">
     <div class="page-back"><button class="btn sm ghost" onclick="goBack()">← 返回</button></div>
-    <div class="search-head">“${esc(query)}” · ${authorId ? `仅在 <b>${esc(authorName || '该UP主')}</b> 的视频中搜索 · ` : ''}找到 <b>${fmtCount(res.total || 0)}</b> 条视频${(res.authors || []).length ? `、${res.authors.length} 位UP主` : ''}${res.error ? ' · ' + esc(res.error) : ''}${authorId ? ` <span class="tag-pill" data-scope-clear>× 取消限定</span>` : ''}</div>
+    <div class="search-head">“${esc(query)}” · ${authorId ? `仅在 <b>${esc(authorName || '该UP主')}</b> 的视频中搜索 · ` : ''}${foundTxt}${res.error ? ' · ' + esc(res.error) : ''}${authorId ? ` <span class="tag-pill" data-scope-clear>× 取消限定</span>` : ''}</div>
     <div class="search-tabs">${[['all', '综合'], ['video', '视频'], ...(authorId ? [] : [['author', 'UP主']])].map(([k, v]) => `<div class="t ${tab === k ? 'on' : ''}" data-stab="${k}">${v}</div>`).join('')}
       <span style="flex:1"></span>
-      <select class="mini-sel" id="searchSort">
+      ${tab === 'author' ? '' : `<select class="mini-sel" id="searchSort">
         ${[['new', '最新发布'], ['old', '最早发布'], ['like', '点赞最多'], ['size', '体积最大']].map(([k, v]) => `<option value="${k}" ${sort === k ? 'selected' : ''}>${v}</option>`).join('')}
-      </select>
+      </select>`}
     </div>
     ${tab === 'all' ? `<div class="chips" style="margin:4px 0 8px">
       ${[['', '全部'], ['fav', '已收藏'], ['watched', '看过'], ['pinned', '置顶']].map(([k, v]) => `<div class="chip ${(!only && !k) || only === k ? 'active' : ''}" data-sonly="${k}">${v}</div>`).join('')}
@@ -1304,6 +1308,7 @@ async function renderMe() {
     toast('请在弹出的窗口扫码登录B站');
     try {
       const r = await window.idy.dyLogin().catch((e) => ({ loggedIn: false, error: e.message }));
+      if (!routeAlive(epoch)) return;
       if (r.error) toast('登录失败：' + r.error);
       else toast(r.loggedIn ? `登录成功：${(r.user && r.user.nickname) || ''}` : (r.cancelled ? '已取消登录' : '未完成登录'));
     } finally {
@@ -1315,10 +1320,17 @@ async function renderMe() {
   const lo = $('#meLogout');
   if (lo) lo.onclick = async () => {
     if (!confirm('退出B站账号？本地素材、收藏和观看记录不受影响。')) return;
-    await window.idy.dyLogout();
+    lo.disabled = true;
+    try {
+      await window.idy.dyLogout();
+    } catch (e) {
+      lo.disabled = false;
+      return toast('退出失败：' + ((e && e.message) || '未知错误'));
+    }
     paintLoginBtn(null, false);
+    if (!routeAlive(epoch)) return;
     toast('已退出B站账号，本地数据不受影响');
-    if (routeAlive(epoch)) renderRoute();
+    renderRoute();
   };
   $$('[data-dylist]').forEach((c) => {
     c.style.cursor = 'pointer';
@@ -1339,6 +1351,7 @@ async function renderMe() {
       if (!b.isConnected) return;
       b.disabled = false; b.textContent = '同步';
       if (r && r.error) toast('同步失败：' + r.error);
+      else if (r && r.started === false) toast(r.reason || 'B站数据正在同步中，请稍候');
       refreshState();
     }).catch((e) => { if (b.isConnected) { b.disabled = false; b.textContent = '同步'; } toast('同步失败：' + e.message); });
   };
@@ -1361,6 +1374,7 @@ async function renderDyList(kind) {
       btn.disabled = true; btn.textContent = '等待扫码…';
       try {
         const r = await window.idy.dyLogin().catch((e) => ({ loggedIn: false, error: e.message }));
+        if (!routeAlive(epoch)) return;
         if (r.error) toast('登录失败：' + r.error);
         else if (r.loggedIn) { toast('登录成功'); renderRoute(); return; }
         else toast(r.cancelled ? '已取消登录' : '未完成登录');
@@ -1371,6 +1385,11 @@ async function renderDyList(kind) {
   }
   if (kind === 'following') {
     let offset = 0, total = 0;
+    const bindMore = (box) => {
+      if (!box || box.querySelector('#dyFollowMore')) return;
+      box.insertAdjacentHTML('beforeend', '<div id="dyMoreWrap" style="padding:10px 0"><button class="btn ghost" id="dyFollowMore" style="width:100%">加载更多</button></div>');
+      $('#dyFollowMore').onclick = (ev) => { const w = ev.currentTarget.closest('#dyMoreWrap'); if (w) w.remove(); load(false); };
+    };
     const load = async (reset) => {
       const r = await window.idy.dyFollowing(offset, 40).catch(() => null);
       if (!routeAlive(epoch) || !$('#dyListBody')) return;
@@ -1379,7 +1398,10 @@ async function renderDyList(kind) {
           $('#dyListCount').textContent = '加载失败';
           $('#dyListBody').innerHTML = `<div class="empty"><div class="big">!</div>关注列表加载失败<div style="margin-top:12px"><button class="btn" id="dyListRetry">重试</button></div></div>`;
           $('#dyListRetry').onclick = () => renderRoute();
-        } else toast('加载更多失败，请重试');
+        } else {
+          toast('加载更多失败，请重试');
+          bindMore($('#dyFollowList'));
+        }
         return;
       }
       const items = (r && r.items) || [];
@@ -1403,11 +1425,10 @@ async function renderDyList(kind) {
       $$('.author-row-card[data-sec]', box).forEach((el) => {
         el.onclick = () => window.idy.openExternal('https://space.bilibili.com/' + el.dataset.sec);
       });
-      const more = $('#dyFollowMore');
+      const more = $('#dyMoreWrap');
       if (more) more.remove();
       if (!r || !r.hasMore) return;
-      box.insertAdjacentHTML('beforeend', '<div style="padding:10px 0"><button class="btn ghost" id="dyFollowMore" style="width:100%">加载更多</button></div>');
-      $('#dyFollowMore').onclick = (ev) => { ev.currentTarget.remove(); load(false); };
+      bindMore(box);
     };
     await load(true);
     return;

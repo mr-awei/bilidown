@@ -56,6 +56,7 @@ async function openTimeline(mode) {
   $('#tlSingle').classList.toggle('hidden', gif);
   $('#tlRangeBox').classList.toggle('hidden', !gif);
   $('#tlOk').textContent = gif ? '生成 GIF' : '保存这一帧';
+  $('#tlOk').disabled = false;
   $('#tlDur').textContent = '/ ' + fmtMs(durMs);
   $('#tlNote').textContent = '';
   $('#tlImg').classList.add('hidden');
@@ -166,6 +167,7 @@ function closeTimeline() {
   tl = null;
   $('#tlModal').classList.add('hidden');
   $('#tlImg').removeAttribute('src');
+  if ($('#tlOk')) $('#tlOk').disabled = false;   // 生成/保存中途关掉，不能把按钮永久锁死
 }
 $('#tlClose').onclick = closeTimeline;
 $('#tlCancel').onclick = closeTimeline;
@@ -270,7 +272,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   renderQueue();
   renderPlayerInfo(w);
   $('#pAuthorName').textContent = w.author;
-  $('#pAvatar').innerHTML = w.author ? `<img src="idy://avatar/${w.authorId}" onerror="this.textContent='${esc(w.author[0] || 'A')}'">` : 'A';
+  $('#pAvatar').innerHTML = w.author ? `<img src="idy://avatar/${w.authorId}" data-fallback="${esc(w.author[0] || 'A')}" onerror="this.style.display='none';this.parentElement.textContent=this.dataset.fallback">` : 'A';
   $('#pAvatar').onclick = () => { if (!w.authorId) return toast('这条没有UP主信息'); closePlayer(); location.hash = '#/author/' + w.authorId; };
   $('#likeCount').textContent = '--';
   $('#likeBtn').classList.remove('on');
@@ -301,7 +303,9 @@ function openPlayer(w, keepPos = false, refetched = false) {
     else $('#vid').addEventListener('loadedmetadata', seekResume, { once: true });
     toast('已恢复上次进度 ' + fmtTime(st.pos_ms / 1000));
   }).catch(() => {});
-  $('#vid').play().catch(() => toast('点击播放开始'));
+  $('#vid').play().catch(() => {
+    if (playerWork && playerWork.id === w.id && !$('#player').classList.contains('hidden')) toast('点击播放开始');
+  });
   // 播完自动下一条，尊重设置里的自动连播开关
   $('#vid').onended = () => {
     saveProgress(true);
