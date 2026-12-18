@@ -5,6 +5,10 @@
 // 对外方法形态对齐原 Douyin 通道，主进程/本地库按同一契约调用。
 const { session, BrowserWindow } = require('electron');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const { pipeline } = require('node:stream/promises');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const REFERER = 'https://www.bilibili.com/';
@@ -97,12 +101,107 @@ class Bilibili {
     });
   }
 
+  // 单条 CDN 下载：Node https 直连 + 分区 Cookie/Referer，跟随 302，先写 .part 再改名
+  async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0) {
+    let u;
+    try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { throw new Error('下载地址无效'); }
+    const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
+    const cookie = await this.cookieHeader(u.href).catch(() => '');
+    return await new Promise((resolve, reject) => {
+      const headers = {
+        'User-Agent': UA, Referer: referer, Origin: 'https://www.bilibili.com',
+        Accept: '*/*', 'Accept-Encoding': 'identity',
+      };
+      if (cookie) headers.Cookie = cookie;
+      const req = mod.request(u, { method: 'GET', headers }, (res) => {
+        const st = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
+          res.resume();
+          const next = new URL(res.headers.location, u).href;
+          this._downloadOnce(next, dest, timeoutMs, referer, redirects + 1).then(resolve, reject);
+          return;
+        }
+        if (st !== 200 && st !== 206) {
+          res.resume();
+          if ([403, 412, 429].includes(st)) this.noteRisk(st);
+          const e = new Error(`CDN HTTP ${st}`);
+          e.biliCode = st; e.biliBlocked = [403, 412, 429].includes(st);
+          return reject(e);
+        }
+        const tmp = dest + '.part';
+        try { fs.mkdirSync(require('node:path').dirname(dest), { recursive: true }); } catch { }
+        const ws = fs.createWriteStream(tmp);
+        let size = 0;
+        res.on('data', (c) => { size += c.length; });
+        pipeline(res, ws).then(() => {
+          if (!size) { try { fs.rmSync(tmp, { force: true }); } catch { } return reject(new Error('下载内容为空')); }
+          try { fs.rmSync(dest, { force: true }); fs.renameSync(tmp, dest); } catch (e) { return reject(e); }
+          resolve(size);
+        }).catch((err) => {
+          try { fs.rmSync(tmp, { force: true }); } catch { }
+          reject(err);
+        });
+      });
+      req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
+  async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1 } = {}) {
+    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
+    if (!list.length) throw new Error('没有可用的下载地址');
+    let lastErr = null;
+    for (const url of list) {
+      for (let a = 0; a < attempts; a++) {
+        try {
+          const size = await this._downloadOnce(url, dest, timeoutMs);
+          if (size >= minSize) return size;
+          lastErr = new Error('下载内容不完整');
+        } catch (e) {
+          lastErr = e;
+        }
+        if (a < attempts - 1 || url !== list[list.length - 1]) {
+          const cool = Math.min(8000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
+          await sleep(Math.max(700 + a * 1200, cool) + Math.round(Math.random() * 500));
+        }
+      }
+    }
+    throw lastErr || new Error('下载失败');
+  }
+
   async cookieHeader(url) {
     const ck = await this.ses.cookies.get({ url }).catch(() => []);
     return ck.map((c) => `${c.name}=${c.value}`).join('; ');
   }
 
   async http(pathName, params = {}, { signed = false, method = 'GET', body = null } = {}) {
+    const attempts = signed ? 3 : 2;
+    let lastErr = null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        return await this._httpOnce(pathName, params, { signed, method, body });
+      } catch (e) {
+        lastErr = e;
+        const code = Number(e && e.biliCode) || 0;
+        const blocked = !!(e && e.biliBlocked);
+        const retryable = (blocked && [412, 429, -352, -509, -799, -412, 0].includes(code))
+          || /HTTP 5\d\d|超时|ECONN|socket|非 JSON/i.test(String(e && e.message || ''));
+        if (!retryable || attempt >= attempts - 1) throw e;
+        if ([412, -352, -412, -799].includes(code)) {
+          // 风控命中：清掉 WBI 密钥和旧冷却，换新指纹/新签名再试
+          this.imgKey = ''; this.subKey = ''; this.keysAt = 0;
+          await this.ensureBuvid().catch(() => { });
+        }
+        const wait = Math.min(15000, Math.max(1200, (this.cooldownUntil || 0) - Date.now())) + Math.round(Math.random() * 800);
+        await sleep(wait);
+      }
+    }
+    throw lastErr || new Error('B站接口请求失败');
+  }
+
+  async _httpOnce(pathName, params = {}, { signed = false, method = 'GET', body = null } = {}) {
     let query = '';
     const merged = { ...params };
     if (signed) {
@@ -340,7 +439,10 @@ class Bilibili {
         return { videos: durl, audios: [], quality: data.quality, format: data.format };
       }
       const pick = (arr) => (arr || []).map((x) => ({
-        url: x.baseUrl || x.base_url, backupUrl: (x.backupUrl || x.backup_url || [])[0] || '',
+        id: x.id || 0,
+        url: x.baseUrl || x.base_url,
+        backupUrl: (x.backupUrl || x.backup_url || [])[0] || '',
+        backupUrls: (x.backupUrl || x.backup_url || []).filter(Boolean),
         bandwidth: x.bandwidth || 0, width: x.width || 0, height: x.height || 0,
         codecs: x.codecs || '', mimeType: x.mimeType || x.mime_type,
       })).sort((a, b) => b.bandwidth - a.bandwidth);

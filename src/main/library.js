@@ -1112,16 +1112,35 @@ class Library {
     }
   }
 
-  // DASH 音视频合并：视频流 + 音频流 → 单个 mp4；copy 流映射，失败返回 false 由上层退化处理
-  _mergeDash(vFile, aFile, outFile, audioMissing = false) {
-    return new Promise((resolve) => {
-      const args = ['-y', '-v', 'error', '-i', vFile];
-      if (aFile && !audioMissing) args.push('-i', aFile);
-      args.push('-c', 'copy', '-map', '0:v:0');
-      if (aFile && !audioMissing) args.push('-map', '1:a:0');
-      args.push(outFile);
-      execFile(ffmpegBinPath(), args, { timeout: 120000, windowsHide: true }, (err) => {
+  // DASH 音视频合并：视频流 + 音频流 → 单个 mp4；合并后校验音轨是否真的写入，失败返回 false
+  async _mergeDash(vFile, aFile, outFile) {
+    const hasA = !!(aFile && fs.existsSync(aFile) && fs.statSync(aFile).size > 0);
+    const run = (args) => new Promise((resolve) => {
+      execFile(ffmpegBinPath(), args, { timeout: 180000, windowsHide: true }, (err) => {
         resolve(!err && fs.existsSync(outFile) && fs.statSync(outFile).size > 0);
+      });
+    });
+    const base = ['-y', '-v', 'error', '-i', vFile];
+    if (hasA) base.push('-i', aFile);
+    // 首选无损拷贝；音轨复制失败再转 AAC 兜底
+    const copyArgs = [...base, '-c:v', 'copy'];
+    if (hasA) copyArgs.push('-c:a', 'copy', '-map', '0:v:0', '-map', '1:a:0');
+    copyArgs.push('-movflags', '+faststart', outFile);
+    if (await run(copyArgs) && await this._hasAudio(outFile, hasA)) return true;
+    try { fs.rmSync(outFile, { force: true }); } catch { }
+    if (!hasA) return false;
+    const aacArgs = [...base, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+      '-map', '0:v:0', '-map', '1:a:0', '-movflags', '+faststart', outFile];
+    return await run(aacArgs) && await this._hasAudio(outFile, true);
+  }
+
+  // 用 ffmpeg 读输出文件，确认音频流存在
+  _hasAudio(file, need = true) {
+    if (!fs.existsSync(file) || fs.statSync(file).size <= 0) return Promise.resolve(false);
+    if (!need) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      execFile(ffmpegBinPath(), ['-hide_banner', '-i', file], { timeout: 20000, windowsHide: true }, (err, so, se) => {
+        resolve(/Stream #\d+:\d+.*Audio:/.test(String(se || '')));
       });
     });
   }
@@ -1199,13 +1218,11 @@ class Library {
       VALUES(?,?,?,0,0,0,0,0,?) ON CONFLICT(id) DO UPDATE SET last_at=excluded.last_at`)
       .run(authorId, authorName, relPrefix + authorName, stamp);
 
-    const net = electronNet();
-    if (!net || !net.fetch) throw new Error('当前环境不支持下载');
+    const bili = require('./bilibili').default;
+    if (!bili || typeof bili.download !== 'function') throw new Error('当前环境不支持下载');
+    // 统一走 Node https 多线路重试下载（带分区 Cookie / Referer），失败返回 0 由上层决定是否中止
     const get = async (url, dest) => {
-      const res = await net.fetch(url, { headers: { 'User-Agent': UA, Referer: 'https://www.bilibili.com/' }, signal: AbortSignal.timeout(180000) });
-      if (!res.ok || !res.body) return 0;
-      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
-      try { return fs.statSync(dest).size; } catch { return 0; }
+      try { return await bili.download([url], dest, { timeoutMs: 180000, attempts: 2 }); } catch { return 0; }
     };
     // 设置文件时间为作品发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
@@ -1285,17 +1302,15 @@ class Library {
     const fileName = base + '.mp4';
     const file = path.join(outDir, fileName);
     onProgress({ phase: 'download', percent: 0 });
-    const bili = require('./bilibili').default;
     let size = 0, usedUrl = '';
     // 直链兜底（极少数已带 videoUrl 的条目）
     const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
-        try {
-          const n = await get(u, file);
-          if (n) { size = n; usedUrl = u; break; }
-        } catch { }
+        const n = await get(u, file);
+        if (n) { size = n; usedUrl = u; break; }
       }
+      if (!size) throw new Error('视频直链下载失败（已重试备用线路）');
     } else {
       // DASH：视频流 + 音频流分别下载，ffmpeg 合并为 mp4
       let cid = Number(item.cid || 0);
@@ -1305,24 +1320,56 @@ class Library {
         if (detail) { cid = Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
       }
       const dash = await bili.playUrl(awemeId, cid).catch(() => null);
-      const v = dash && dash.videos && dash.videos[0];
-      const a = dash && dash.audios && dash.audios[0];
+      if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
+      const vList = (dash.videos || []).slice().sort((a, b) => {
+        const ha = Number(a.height) || 0, hb = Number(b.height) || 0;
+        if (hb !== ha) return hb - ha;
+        const aa = /^avc1/i.test(String(a.codecs || '')) ? 1 : 0, ab = /^avc1/i.test(String(b.codecs || '')) ? 1 : 0;
+        if (ab !== aa) return ab - aa;
+        return (Number(b.bandwidth) || 0) - (Number(a.bandwidth) || 0);
+      });
+      // 音频优先选 AAC（mp4a），尽量避开 FLAC / 杜比（部分播放器无声或容器不兼容）
+      const aList = (dash.audios || []).slice().sort((a, b) => {
+        const sc = (x) => {
+          const c = String(x.codecs || '').toLowerCase();
+          let s = 0;
+          if (c.includes('mp4a') || c.includes('aac')) s += 1e9;
+          if (/flac|ec-3|ac-3|eac3/.test(c)) s -= 1e9;
+          return s + (Number(x.bandwidth) || 0);
+        };
+        return sc(b) - sc(a);
+      });
+      const v = vList[0];
       if (!v || !v.url) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
       const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, ''));
       await fsp.mkdir(tmpDir, { recursive: true });
-      const vFile = path.join(tmpDir, 'v.m4s');
-      const aFile = a ? path.join(tmpDir, 'a.m4s') : '';
-      const vSize = await get(v.url, vFile);
-      if (!vSize) throw new Error('视频流下载失败或为空');
-      let aSize = 0;
-      if (aFile) { aSize = await get(a.url, aFile); }
-      usedUrl = v.url;
-      const merged = await this._mergeDash(vFile, aFile, file, !!aFile && !aSize);
-      if (!merged) {
-        // ffmpeg 合并失败：退化为直接保留视频流（无声），别让整条稿件丢失
-        await fsp.copyFile(vFile, file).catch(() => { });
+      try {
+        const vFile = path.join(tmpDir, 'v.m4s');
+        const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
+        let vSize = 0, vErr = null;
+        try { vSize = await bili.download(vUrls, vFile, { attempts: 3, timeoutMs: 300000 }); } catch (e) { vErr = e; }
+        if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
+        let aFile = '', aSize = 0, aErr = null;
+        // 有音频流就必须下到并合并进去；全部失败直接报错，不再退化保存无声视频
+        for (let ai = 0; ai < aList.length && ai < 3; ai++) {
+          const cand = aList[ai];
+          const candUrls = [cand.url, ...(cand.backupUrls || []), cand.backupUrl].filter(Boolean);
+          if (!candUrls.length) continue;
+          const candFile = path.join(tmpDir, `a-${ai}.m4s`);
+          try {
+            const n = await bili.download(candUrls, candFile, { attempts: 3, timeoutMs: 180000 });
+            if (n > 0) { aFile = candFile; aSize = n; break; }
+          } catch (e) { aErr = e; }
+        }
+        if (aList.length && !aSize) {
+          throw new Error('音频流下载失败（已重试全部备用线路），为避免生成无声视频已中止：' + (aErr && aErr.message || '空文件'));
+        }
+        usedUrl = v.url;
+        const merged = await this._mergeDash(vFile, aFile, file);
+        if (!merged) throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
+      } finally {
+        try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { }
       }
-      try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { }
       size = fs.existsSync(file) ? fs.statSync(file).size : 0;
       if (!size) throw new Error('下载失败或文件为空');
     }
