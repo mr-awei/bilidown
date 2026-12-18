@@ -1,480 +1,259 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bilidown · 哔哩哔哩采集工具功能对标清单</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>bilidown 功能核对清单</title>
 <style>
-  :root{--ink:#111;--muted:#666;--line:#e3e3e3;--soft:#f6f6f6;--mid:#9a9a9a;}
+  :root{ --ink:#111; --sub:#555; --line:#d9d9d9; --soft:#f6f6f6; --pink:#fb7299; --blue:#00aeec; --green:#137333; --amber:#9a6700; --red:#b42318; }
   *{box-sizing:border-box}
-  html,body{margin:0;padding:0;background:#fff;color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,-apple-system,sans-serif;line-height:1.55}
-  button,input,select{font:inherit;color:inherit}
-  a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
-  .wrap{max-width:1240px;margin:0 auto;padding:0 24px}
-  header.top{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid var(--ink)}
-  .top-inner{display:flex;align-items:center;gap:16px;height:58px}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.3px;font-size:16px;white-space:nowrap}
-  .brand .mark{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:2px solid var(--ink);border-radius:8px;font-size:11px;font-weight:900;letter-spacing:-.5px}
-  .top-sub{font-size:12px;color:var(--muted);border-left:1px solid var(--line);padding-left:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .top-right{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
-  .top-right b{font-size:15px}
-  main{padding:34px 0 64px}
-  .hero{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.85fr);gap:28px;align-items:stretch;margin-bottom:30px}
-  h1{font-size:34px;line-height:1.25;margin:0 0 12px;letter-spacing:-.5px}
-  .lead{font-size:14px;color:#333;max-width:720px;margin:0 0 18px}
-  .meta-line{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--muted)}
-  .meta-line span{display:inline-flex;align-items:center;gap:6px}
-  .meta-line i{display:inline-block;width:6px;height:6px;background:var(--ink);border-radius:50%}
-  .stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:20px}
-  .stat{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}
-  .stat .num{font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
-  .stat .lbl{font-size:11px;color:var(--muted);margin-top:5px}
-  .panel{border:1px solid var(--ink);border-radius:12px;background:#fff;padding:20px}
-  .ring-wrap{display:flex;align-items:center;gap:20px;height:100%}
-  .ring{width:132px;height:132px;border-radius:50%;background:conic-gradient(var(--ink) 0 var(--deg,0%),#e8e8e8 var(--deg,0%) 100%);display:grid;place-items:center;flex:0 0 auto;transition:background .25s ease}
-  .ring-inner{width:98px;height:98px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid var(--line)}
-  .ring-inner b{font-size:24px;line-height:1;font-variant-numeric:tabular-nums}
-  .ring-inner span{font-size:10px;color:var(--muted);margin-top:5px}
-  .ring-info h3{margin:0 0 6px;font-size:15px}
-  .ring-info p{margin:0 0 10px;font-size:12px;color:var(--muted)}
-  .tiny-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--ink);background:#fff;color:var(--ink);border-radius:8px;padding:6px 11px;font-size:12px;cursor:pointer;transition:.15s}
-  .tiny-btn:hover{background:var(--ink);color:#fff}
-  .tiny-btn.primary{background:var(--ink);color:#fff}
-  .tiny-btn.primary:hover{background:#333}
-  .tiny-btn:disabled{opacity:.35;cursor:not-allowed}
-  .section{margin-top:32px}
-  .section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:14px}
-  .section-title{font-size:20px;font-weight:800;margin:0;letter-spacing:-.2px}
-  .section-note{font-size:12px;color:var(--muted);margin:0}
-  .legend{display:flex;gap:12px;font-size:11px;color:var(--muted);white-space:nowrap}
-  .legend span{display:inline-flex;align-items:center;gap:5px}
-  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;border:1px solid var(--ink)}
-  .dot.have{background:var(--ink)}
-  .dot.part{background:#8a8a8a}
-  .dot.miss{background:#fff}
-  .cat-bars{border:1px solid var(--line);border-radius:12px;overflow:hidden}
-  .cat-bar{display:grid;grid-template-columns:148px minmax(0,1fr) 112px;align-items:center;gap:14px;padding:11px 16px;border-bottom:1px solid var(--line);cursor:pointer;background:#fff}
-  .cat-bar:last-child{border-bottom:0}
-  .cat-bar:hover{background:var(--soft)}
-  .cat-bar.active{background:#f0f0f0;box-shadow:inset 3px 0 0 var(--ink)}
-  .cb-name{font-size:13px;font-weight:700}
-  .cb-track{height:12px;border:1px solid var(--ink);border-radius:3px;display:flex;overflow:hidden;background:#fff}
-  .cb-seg.have{background:var(--ink)}
-  .cb-seg.part{background:#8a8a8a}
-  .cb-seg.miss{background:#fff}
-  .cb-count{font-size:11px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
-  .projects{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-  .proj{border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px;background:#fff}
-  .proj-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-  .proj h4{margin:0;font-size:14px;font-weight:800}
-  .proj .type{font-size:10px;border:1px solid var(--ink);border-radius:999px;padding:1px 7px;white-space:nowrap}
-  .proj p{margin:0;font-size:11.5px;color:var(--muted);line-height:1.55}
-  .proj .link{margin-top:auto;font-size:11px;word-break:break-all}
-  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
-  .search{flex:1;min-width:200px;height:34px;border:1px solid var(--ink);border-radius:8px;padding:0 11px;font-size:13px;outline:none}
-  .search:focus{box-shadow:0 0 0 2px #cfcfcf}
-  .seg{display:inline-flex;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
-  .seg button{border:0;background:#fff;padding:6px 11px;font-size:12px;cursor:pointer;border-right:1px solid var(--ink)}
-  .seg button:last-child{border-right:0}
-  .seg button.on{background:var(--ink);color:#fff}
-  .check-line{display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;user-select:none}
-  .check-line input{accent-color:#111;width:15px;height:15px}
-  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:16px}
-  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 11px;font-size:12px;cursor:pointer}
-  .chip:hover{border-color:var(--ink)}
-  .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-  .chip small{opacity:.65;margin-left:4px;font-variant-numeric:tabular-nums}
-  .list{border:1px solid var(--ink);border-radius:12px;overflow:hidden}
-  .item{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 16px;border-bottom:1px solid var(--line);background:#fff;transition:background .15s}
-  .item:last-child{border-bottom:0}
-  .item:hover{background:#fafafa}
-  .item.checked{background:#f4f4f4}
-  .item input[type=checkbox]{appearance:none;-webkit-appearance:none;width:18px;height:18px;border:1.5px solid var(--ink);border-radius:4px;margin:2px 0 0;cursor:pointer;display:grid;place-items:center;background:#fff;flex:0 0 auto}
-  .item input[type=checkbox]:checked{background:var(--ink)}
-  .item input[type=checkbox]:checked::after{content:'';width:9px;height:5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translate(1px,-1px)}
-  .it-main{min-width:0}
-  .it-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-  .it-title{font-size:14px;font-weight:700}
-  .badge{font-size:10px;border-radius:999px;padding:1px 8px;border:1px solid var(--ink);white-space:nowrap}
-  .badge.have{background:var(--ink);color:#fff}
-  .badge.part{background:#e8e8e8;color:#111}
-  .badge.miss{background:#fff;color:#111;border-style:dashed}
-  .it-desc{font-size:12px;color:#555;margin-top:3px}
-  .it-src{font-size:10.5px;color:var(--muted);margin-top:5px}
-  .it-src span{display:inline-block;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-right:4px}
-  .it-cat{font-size:10.5px;color:var(--muted);align-self:center;white-space:nowrap}
-  .empty{padding:34px 16px;text-align:center;color:var(--muted);font-size:13px}
-  .foot{margin-top:36px;padding-top:18px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
-  .foot p{margin:4px 0}
-  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:9px 16px;border-radius:8px;font-size:12px;opacity:0;pointer-events:none;transition:.2s;z-index:80}
-  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-  @media(max-width:1000px){.hero{grid-template-columns:1fr}.projects{grid-template-columns:repeat(2,minmax(0,1fr))}}
-  @media(max-width:640px){.wrap{padding:0 14px}h1{font-size:25px}.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.projects{grid-template-columns:1fr}.cat-bar{grid-template-columns:104px minmax(0,1fr)}.cb-count{display:none}.item{grid-template-columns:26px minmax(0,1fr)}.it-cat{display:none}.top-sub{display:none}}
+  html,body{margin:0;background:#fff;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+  header{position:sticky;top:0;z-index:9;background:#fff;border-bottom:2px solid var(--ink);padding:16px 22px 12px}
+  h1{margin:0 0 4px;font-size:21px;letter-spacing:.3px}
+  .sub{color:var(--sub);font-size:12.5px}
+  .stats{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .chip{border:1px solid var(--ink);border-radius:999px;padding:3px 10px;font-size:12px;background:#fff;cursor:pointer;white-space:nowrap}
+  .chip.active{background:var(--ink);color:#fff}
+  .chip b{font-weight:700}
+  main{max-width:1240px;margin:0 auto;padding:16px 22px 60px}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+  input[type=search]{flex:1 1 220px;min-width:200px;padding:8px 10px;border:1px solid var(--ink);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+  button.btn{padding:7px 12px;border:1px solid var(--ink);border-radius:8px;background:#fff;color:var(--ink);font:inherit;cursor:pointer}
+  button.btn:hover{background:var(--soft)}
+  .progress{width:100%;height:8px;border:1px solid var(--ink);border-radius:999px;overflow:hidden;margin:8px 0 14px;background:#fff}
+  .progress>i{display:block;height:100%;background:var(--ink);width:0}
+  .legend{font-size:12px;color:var(--sub);margin-bottom:14px}
+  .cat{margin:18px 0 8px;padding-bottom:5px;border-bottom:1px solid var(--ink);display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+  .cat h2{margin:0;font-size:16px}
+  .cat span{font-size:12px;color:var(--sub)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(350px,1fr));gap:10px}
+  .card{border:1px solid var(--line);border-radius:10px;padding:11px 12px;background:#fff;display:flex;gap:10px;align-items:flex-start;transition:.12s}
+  .card:hover{border-color:var(--ink);box-shadow:0 2px 0 rgba(0,0,0,.08)}
+  .card.done{background:#fafafa}
+  .card.done .title{text-decoration:line-through;text-decoration-color:#999}
+  .card input[type=checkbox]{width:17px;height:17px;margin:2px 0 0;accent-color:#111;flex:0 0 auto}
+  .body{min-width:0;flex:1}
+  .top{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .id{font:600 11px/1.4 ui-monospace,Consolas,monospace;color:var(--sub)}
+  .title{font-weight:700;font-size:14px}
+  .desc{color:var(--sub);font-size:12.5px;margin:4px 0 6px}
+  .note{font-size:12px;color:#222;background:var(--soft);border-left:3px solid #999;padding:4px 7px;margin:5px 0 6px}
+  .badges{display:flex;gap:5px;flex-wrap:wrap}
+  .b{font-size:11px;border:1px solid currentColor;border-radius:999px;padding:1px 8px;white-space:nowrap}
+  .b.have{color:var(--green)} .b.part{color:var(--amber)} .b.miss{color:var(--red)}
+  .src{font-size:11px;color:#666}
+  .empty{padding:50px 0;text-align:center;color:var(--sub)}
+  footer{margin-top:26px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--sub)}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:#111;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:.18s}
+  #toast.show{opacity:1;transform:translateX(-50%)}
+  @media(max-width:560px){header{padding:12px} main{padding:12px} .grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="wrap top-inner">
-    <div class="brand"><span class="mark">bd</span><span>bilidown · 功能规划</span></div>
-    <div class="top-sub">参考 GitHub 开源哔哩哔哩下载 / 采集工具</div>
-    <div class="top-right"><span>已勾选 <b id="topChecked">0</b> / <span id="topTotal">0</span></span></div>
-  </div>
+<header>
+  <h1>bilidown 功能核对清单</h1>
+  <div class="sub">对照真实代码与接口核验 · 2026-12-18 · 白底黑字 · 勾选记录自动保存在本机浏览器</div>
+  <div class="stats" id="stats"></div>
 </header>
-
-<main class="wrap">
-  <section class="hero">
-    <div>
-      <h1>哔哩哔哩采集工具<br>功能对标与可勾选清单</h1>
-      <p class="lead">把当前 <b>bilidown</b> 已具备的能力，与 GitHub 上活跃、口碑较好的 B 站下载 / 采集项目逐项对照。勾选你想要补齐的功能，进度会自动保存在本机浏览器中，可一键复制成需求清单。</p>
-      <div class="meta-line">
-        <span><i></i>参考 7 个开源项目</span>
-        <span><i></i>按 B 站公开功能面整理</span>
-        <span><i></i>纯本地保存 · 可离线打开</span>
-      </div>
-      <div class="stat-grid">
-        <div class="stat"><div class="num" id="statTotal">0</div><div class="lbl">功能项总数</div></div>
-        <div class="stat"><div class="num" id="statHave">0</div><div class="lbl">bilidown 已具备</div></div>
-        <div class="stat"><div class="num" id="statPart">0</div><div class="lbl">已做一半 / 可增强</div></div>
-        <div class="stat"><div class="num" id="statMiss">0</div><div class="lbl">尚未支持</div></div>
-      </div>
-    </div>
-    <div class="panel">
-      <div class="ring-wrap">
-        <div class="ring" id="ring" style="--deg:0%"><div class="ring-inner"><b id="ringPct">0%</b><span>已勾选 / 可补齐</span></div></div>
-        <div class="ring-info">
-          <h3>我的补齐计划</h3>
-          <p id="ringText">勾选下方任意功能，实时统计你想加入 bilidown 的能力。</p>
-          <button class="tiny-btn" id="pickMissing" type="button">一键勾选全部「尚未支持」</button>
-          <button class="tiny-btn" id="clearAll" type="button">清空勾选</button>
-          <button class="tiny-btn primary" id="copyPicked" type="button">复制已勾选清单</button>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="section-head">
-      <div>
-        <h2 class="section-title">能力覆盖总览</h2>
-        <p class="section-note">每行是一条能力分类；点击分类可快速筛选下方清单。</p>
-      </div>
-      <div class="legend">
-        <span><i class="dot have"></i>已具备</span>
-        <span><i class="dot part"></i>部分具备</span>
-        <span><i class="dot miss"></i>未支持</span>
-      </div>
-    </div>
-    <div class="cat-bars" id="catBars"></div>
-  </section>
-
-  <section class="section">
-    <div class="section-head">
-      <div>
-        <h2 class="section-title">GitHub 对标项目</h2>
-        <p class="section-note">选取 B 站垂直下载器与通用下载器中 B 站支持较完整的项目。</p>
-      </div>
-    </div>
-    <div class="projects">
-      <article class="proj">
-        <div class="proj-top"><h4>BBDown</h4><span class="type">.NET · CLI</span></div>
-        <p>能力面最全的 B 站命令行下载器：番剧 / 课程 / 空间 / 收藏夹 / 合集，多接口解析，字幕转 SRT、弹幕、章节、8K / HDR / 杜比 / AVC·HEVC·AV1、多线程与 aria2c。</p>
-        <div class="link"><a href="https://github.com/nilaoda/BBDown" target="_blank" rel="noopener">github.com/nilaoda/BBDown</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>Bili23 Downloader</h4><span class="type">Python · GUI</span></div>
-        <p>桌面端功能标杆：19 种链接类型、关键词筛选与自动勾选、弹幕多格式与样式、字幕多语言、封面原图 / 嵌入、章节、NFO、规则命名、任务暂停恢复。</p>
-        <div class="link"><a href="https://github.com/ScottSloan/Bili23-Downloader" target="_blank" rel="noopener">github.com/ScottSloan/Bili23-Downloader</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>yutto</h4><span class="type">Python · CLI</span></div>
-        <p>bilili 的继任者：协程并发、多镜像源、代理配置、编码 / 仅音频视频选择、路径模板、URL 别名、文件列表批量、UP 主投稿 / 合集 / 收藏夹、延迟解析防风控。</p>
-        <div class="link"><a href="https://github.com/yutto-dev/yutto" target="_blank" rel="noopener">github.com/yutto-dev/yutto</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>bilili</h4><span class="type">Python · CLI</span></div>
-        <p>投稿与番剧下载、多线程分块下载、断点续传、DASH / FLV / MP4 统一转 MP4、自动下载弹幕并转 ASS，适合参考批处理与续传设计。</p>
-        <div class="link"><a href="https://github.com/yutto-dev/bilili" target="_blank" rel="noopener">github.com/yutto-dev/bilili</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>DownKyi（下载姬）</h4><span class="type">C# · GUI</span></div>
-        <p>经典 Windows 桌面下载姬（仓库已停止维护）：扫码登录、4K、番剧 / 课程、收藏 / 订阅 / 稍后再看 / 历史、港澳台、弹幕、封面、断点续传、Aria2c、AV/BV 转换。</p>
-        <div class="link"><a href="https://github.com/leiurayer/downkyi" target="_blank" rel="noopener">github.com/leiurayer/downkyi</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>bilix</h4><span class="type">Python · CLI</span></div>
-        <p>异步高性能下载：系列 / 合集 / 收藏夹 / UP 投稿批量抓取、并发分块与断点续传、字幕与弹幕、灵活输出路径，适合参考下载引擎架构。</p>
-        <div class="link"><a href="https://github.com/HFrost0/bilix" target="_blank" rel="noopener">github.com/HFrost0/bilix</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>lux</h4><span class="type">Go · CLI</span></div>
-        <p>通用多站点下载器中的哔哩哔哩支持：查看全部清晰度流信息、按流下载、播放列表（番剧 / 合集）批量处理，适合参考多流选择交互。</p>
-        <div class="link"><a href="https://github.com/iawia002/lux" target="_blank" rel="noopener">github.com/iawia002/lux</a></div>
-      </article>
-      <article class="proj">
-        <div class="proj-top"><h4>yt-dlp</h4><span class="type">Python · CLI</span></div>
-        <p>通用下载器事实标准，B 站提取器覆盖字幕、cookies、代理、限速、重试、章节与批量播放列表；适合参考稳定的通用下载选项设计。</p>
-        <div class="link"><a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener">github.com/yt-dlp/yt-dlp</a></div>
-      </article>
-    </div>
-  </section>
-
-  <section class="section" id="checklist">
-    <div class="section-head">
-      <div>
-        <h2 class="section-title">可勾选功能清单</h2>
-        <p class="section-note">状态以当前 bilidown 代码能力为准；勾选表示「希望加入」，不是已完成。</p>
-      </div>
-    </div>
-    <div class="controls">
-      <input class="search" id="search" type="search" placeholder="搜索功能名称、说明或来源项目…" autocomplete="off">
-      <div class="seg" id="statusSeg">
-        <button type="button" data-status="all" class="on">全部</button>
-        <button type="button" data-status="miss">未支持</button>
-        <button type="button" data-status="part">部分</button>
-        <button type="button" data-status="have">已具备</button>
-      </div>
-      <label class="check-line"><input type="checkbox" id="onlyPicked"> 仅看已勾选</label>
-    </div>
-    <div class="chips" id="catChips"></div>
-    <div class="list" id="list"></div>
-  </section>
-
-  <div class="foot">
-    <p>说明：功能状态按 bilidown 现有实现粗粒度标注；「部分」表示已有基础但缺少完整交互或扩展能力。项目功能描述整理自各项目公开文档与代码仓库说明，最新能力以对应仓库为准。</p>
-    <p>参考来源：BBDown、Bili23 Downloader、yutto、bilili、DownKyi、bilix、lux、yt-dlp 的公开 README / 文档页面。</p>
+<main>
+  <div class="toolbar">
+    <input id="q" type="search" placeholder="搜索功能 ID / 标题 / 说明…">
+    <button class="btn" id="exportBtn">复制勾选清单</button>
+    <button class="btn" id="showPicked">只看已勾选</button>
+    <button class="btn" id="clearPicked">清空勾选</button>
   </div>
+  <div class="progress"><i id="bar"></i></div>
+  <div class="legend">状态：<b>已具备</b> / <b>部分具备</b> / <b>尚未支持</b>；卡片左侧方框为你的个人核对勾选，不改变功能状态。</div>
+  <div id="list"></div>
+  <footer>生成依据：E:\bilidown 源码、main.js 链接解析与下载链路、bilibili.js 接口自检、library.js 落盘逻辑、页面路由与设置页字段。仅描述当前版本；在线播放、旧音频接口、SOCKS 代理等未实现项已明确标注。</footer>
 </main>
-<div class="toast" id="toast"></div>
-
+<div id="toast"></div>
 <script>
 const CATS = [
-  { id: 'content', name: '内容与链接' },
-  { id: 'stream', name: '画质与流媒体' },
-  { id: 'extra', name: '弹幕字幕与元数据' },
-  { id: 'task', name: '下载与任务管理' },
-  { id: 'naming', name: '命名与目录' },
-  { id: 'account', name: '账号与风控' },
-  { id: 'player', name: '本地播放器与库' },
-  { id: 'misc', name: '体验与其他' }
+  { id: 'content', name: '采集与内容解析' },
+  { id: 'stream', name: '画质、流与网络' },
+  { id: 'extra', name: '字幕、弹幕与元数据' },
+  { id: 'task', name: '下载任务与风控' },
+  { id: 'naming', name: '命名、目录与导入导出' },
+  { id: 'account', name: '账号与鉴权' },
+  { id: 'player', name: '本地库与播放器' },
+  { id: 'misc', name: '系统与体验' }
 ];
+const STATUS = { have: '已具备', part: '部分具备', miss: '尚未支持' };
 const FEATURES = [
-  { id: 'f01', cat: 'content', title: 'UP 主空间全部投稿批量采集', desc: '按 MID 拉取作者全部投稿，支持增量与全量补漏。', status: 'have', src: ['bilidown'] },
-  { id: 'f02', cat: 'content', title: '合集 / 系列批量解析', desc: '解析 UP 主合集、视频列表，一次下载整个系列。', status: 'part', src: ['BBDown','Bili23','yutto','bilix'] },
-  { id: 'f03', cat: 'content', title: '收藏夹（含他人收藏夹）解析', desc: '通过收藏夹链接或 fid 批量下载收藏内容。', status: 'miss', src: ['BBDown','Bili23','yutto','DownKyi','bilix'] },
-  { id: 'f04', cat: 'content', title: '番剧 / 影视（OGV）下载', desc: '支持 ep / ss / md 链接、整季批量与选集。', status: 'miss', src: ['BBDown','Bili23','yutto','bilili','DownKyi','lux'] },
-  { id: 'f05', cat: 'content', title: '课程 / 芝士课堂下载', desc: '解析课程链接并下载已购或可观看的课时。', status: 'miss', src: ['BBDown','Bili23','yutto','DownKyi'] },
-  { id: 'f06', cat: 'content', title: '稍后再看 / 历史记录', desc: '拉取账号稍后再看、观看历史并批量收藏或下载。', status: 'miss', src: ['Bili23','DownKyi'] },
-  { id: 'f07', cat: 'content', title: '关注列表 / 追番 / 订阅合集', desc: '读取账号关注、追番追剧、订阅合集，批量检查更新。', status: 'miss', src: ['Bili23','DownKyi'] },
-  { id: 'f08', cat: 'content', title: '每周必看 / 热门榜单采集', desc: '按榜单或热门入口批量选择视频下载。', status: 'part', src: ['Bili23','bilidown'] },
-  { id: 'f09', cat: 'content', title: '多 P 视频选择（指定分 P / ALL）', desc: '展示所有分 P 标题，支持选择分 P 或下载全部。', status: 'miss', src: ['BBDown','yutto','bilili','bilix'] },
-  { id: 'f10', cat: 'content', title: '音频 / 歌单 / 音乐专辑', desc: '下载音频内容，支持仅音频与音乐区链接。', status: 'miss', src: ['Bili23','yutto'] },
-  { id: 'f11', cat: 'content', title: '动态 / 互动视频 / 单条收藏', desc: '解析动态视频、互动视频与单条收藏链接。', status: 'miss', src: ['Bili23'] },
-  { id: 'f12', cat: 'content', title: '批量链接文本 / 短链解析', desc: '一次粘贴多条链接、BV / av / MID 或 b23 短链。', status: 'have', src: ['bilidown','BBDown','Bili23'] },
+  { id:'f01', cat:'content', title:'UP 主空间全部投稿批量采集', desc:'按 MID 拉取作者投稿，支持增量采集、续采与全量补漏。', status:'have', note:'space.bilibili.com/<MID> 或纯 MID；多作者并发 + 风控退避。', src:'bilidown' },
+  { id:'f02', cat:'content', title:'合集 / 系列批量解析', desc:'解析 UP 主合集与系列并批量下载。', status:'have', note:'支持 season（seasons_archives_list）与 series（/x/series/archives），以及旧 collectiondetail 链接。', src:'bilidown / BBDown / yutto' },
+  { id:'f03', cat:'content', title:'收藏夹（含他人收藏夹）解析', desc:'通过收藏夹链接或 fid 批量下载收藏内容。', status:'have', note:'支持 ?fid=、medialist/detail/ml、/list/ml、/<MID>/favlist（全部公开收藏夹）。', src:'bilidown' },
+  { id:'f04', cat:'content', title:'番剧 / 影视（OGV）下载', desc:'支持 ep / ss / md 链接、整季批量与单集。', status:'have', note:'PGC 接口读取 result 包裹；md 通过媒体页提取 season_id；已实测返回剧集。', src:'bilidown' },
+  { id:'f05', cat:'content', title:'课程 / 芝士课堂下载', desc:'解析课程链接并下载已购或可观看课时。', status:'have', note:'支持 /cheese/play/ep 与 /cheese/play/ss，使用 PGC/课程取流。', src:'bilidown' },
+  { id:'f06', cat:'content', title:'稍后再看 / 历史记录', desc:'拉取账号稍后再看、观看历史并批量下载。', status:'have', note:'稍后再看使用 /x/v2/history/toview；历史使用 history/cursor。', src:'bilidown' },
+  { id:'f07', cat:'content', title:'关注列表 / 追番 / 订阅合集', desc:'读取关注、追番、订阅内容并批量检查更新。', status:'part', note:'关注列表与追番列表可解析；为降风控，关注抽样前 20 位 UP 各约 3 条；无独立「订阅合集更新」订阅中心。', src:'bilidown' },
+  { id:'f08', cat:'content', title:'每周必看 / 热门榜单采集', desc:'按热门榜单或每周必看批量选择下载。', status:'have', note:'支持 /popular、每周必看 number/num 参数解析。', src:'bilidown' },
+  { id:'f09', cat:'content', title:'多 P 视频选择（指定分 P / ALL）', desc:'展示分 P 标题，支持指定分 P 或下载全部。', status:'have', note:'?p=N 指定，p=all/缺省全部分 P；采集页「探流选择」列分 P 与流。', src:'bilidown' },
+  { id:'f10', cat:'content', title:'音频 / 歌单 / 音乐专辑', desc:'下载音频内容，支持仅音频与音乐区链接。', status:'part', note:'视频可「仅音频（M4A）」并支持 AAC/Hi-Res/杜比；B 站旧 au/am 歌单/专辑接口已下线返回 404，仅保留明确报错提示。', src:'bilidown' },
+  { id:'f11', cat:'content', title:'动态 / 互动视频 / 单条收藏', desc:'解析动态视频、互动视频与单条收藏链接。', status:'part', note:'动态/opus 与收藏链接可解析；互动视频仅解析默认分支，未遍历互动树。', src:'bilidown' },
+  { id:'f12', cat:'content', title:'批量链接文本 / 短链解析', desc:'一次粘贴多条链接、BV/av/MID 或 b23 短链。', status:'have', note:'支持每行一条、|别名、b23 重定向、短链/BV/av/纯 ID。', src:'bilidown' },
 
-  { id: 'f13', cat: 'stream', title: '8K / 4K / HDR / 杜比视界', desc: '按画质优先级请求并选择最高可用规格。', status: 'part', src: ['BBDown','Bili23'] },
-  { id: 'f14', cat: 'stream', title: 'Hi-Res 无损 / 杜比全景声', desc: '选择高品质音频流并正确封装。', status: 'miss', src: ['BBDown','Bili23'] },
-  { id: 'f15', cat: 'stream', title: '编码优先级 AVC / HEVC / AV1', desc: '可指定偏好编码及回退顺序。', status: 'part', src: ['BBDown','Bili23','yutto'] },
-  { id: 'f16', cat: 'stream', title: '仅视频 / 仅音频 / 仅封面', desc: '单独导出视频流、音频流或封面文件。', status: 'miss', src: ['BBDown','yutto'] },
-  { id: 'f17', cat: 'stream', title: '清晰度 / 编码交互式选择', desc: '下载前查看全部可用流并手动选择。', status: 'miss', src: ['BBDown','yutto','lux'] },
-  { id: 'f18', cat: 'stream', title: 'TV / APP / 国际版接口', desc: '多端接口解析，部分场景可获无水印片源。', status: 'miss', src: ['BBDown'] },
-  { id: 'f19', cat: 'stream', title: '多 CDN 镜像与主备重试', desc: '主地址失败后自动切换备用镜像线路。', status: 'have', src: ['bilidown','yutto'] },
-  { id: 'f20', cat: 'stream', title: '代理 / 限速 / 自定义请求参数', desc: '支持 HTTP 代理、限速与自定义 UA 等高级网络选项。', status: 'miss', src: ['yutto','yt-dlp','bilix'] },
+  { id:'f13', cat:'stream', title:'8K / 4K / HDR / 杜比视界', desc:'按画质优先级请求并选择最高可用规格。', status:'have', note:'默认 qn=127，支持 125 HDR / 126 杜比视界并按 video.id 加权，按账号权限自动降级。', src:'bilidown' },
+  { id:'f14', cat:'stream', title:'Hi-Res 无损 / 杜比全景声', desc:'选择高品质音频流并正确封装。', status:'have', note:'音频优先级可选 AAC/FLAC(Hi-Res)/EC-3(杜比)，合并校验失败自动回退 AAC。', src:'bilidown' },
+  { id:'f15', cat:'stream', title:'编码优先级 AVC / HEVC / AV1', desc:'指定偏好编码及回退顺序。', status:'have', note:'设置页三选一，按可用流回退。', src:'bilidown' },
+  { id:'f16', cat:'stream', title:'仅视频 / 仅音频 / 仅封面', desc:'单独导出视频流、音频流或封面文件。', status:'have', note:'下载内容：完整 MP4 / 仅视频 / 仅音频 M4A / 仅封面 JPG。', src:'bilidown' },
+  { id:'f17', cat:'stream', title:'清晰度 / 编码交互式选择', desc:'下载前查看全部可用流并手动选择。', status:'have', note:'「探流选择」列出分 P、可用视频/音频流，选中流随 streamPick 传入下载。', src:'bilidown' },
+  { id:'f18', cat:'stream', title:'TV / APP / 国际版接口', desc:'多端接口解析，提升可用片源与清晰度。', status:'part', note:'TV/APP 已实测成功；国际版使用 api.bilibili.tv 正确端点，但大陆 IP 被区域限制（10003003）并自动回退 Web。', src:'bilidown' },
+  { id:'f19', cat:'stream', title:'多 CDN 镜像与主备重试', desc:'主地址失败自动切换备用线路。', status:'have', note:'多地址依次重试 + 冷却退避；下载失败回退备用 CDN。', src:'bilidown' },
+  { id:'f20', cat:'stream', title:'代理 / 限速 / 自定义请求参数', desc:'支持代理、限速、自定义 UA 与 playurl 参数。', status:'have', note:'HTTP/HTTPS 代理、KB/s 限速、自定义 UA、自定义 k=v&k2=v2 播放参数；作用于接口/下载/播放器/登录窗口。', src:'bilidown' },
 
-  { id: 'f21', cat: 'extra', title: '字幕下载与格式转换', desc: '下载 CC / AI 字幕并转 SRT / LRC / TXT / ASS / JSON。', status: 'miss', src: ['BBDown','Bili23','yt-dlp'] },
-  { id: 'f22', cat: 'extra', title: '弹幕下载（XML / ASS / JSON）', desc: '保存原始弹幕或转换成带样式的 ASS。', status: 'miss', src: ['BBDown','Bili23','yutto','bilili','DownKyi'] },
-  { id: 'f23', cat: 'extra', title: '弹幕样式自定义', desc: '设置字体、字号、颜色、透明度、显示区域等。', status: 'miss', src: ['Bili23','DownKyi'] },
-  { id: 'f24', cat: 'extra', title: '封面原图保存 / 嵌入视频', desc: '保存无损封面，并可写入视频作为封面轨。', status: 'part', src: ['BBDown','Bili23','DownKyi'] },
-  { id: 'f25', cat: 'extra', title: '章节信息写入', desc: '把稿件章节写入 MP4 / MKV 章节轨。', status: 'miss', src: ['BBDown','Bili23'] },
-  { id: 'f26', cat: 'extra', title: 'NFO 元数据', desc: '生成兼容 Kodi / Jellyfin / Emby 的刮削文件。', status: 'miss', src: ['Bili23'] },
-  { id: 'f27', cat: 'extra', title: '标题 / 简介 / 文案 Markdown 保存', desc: '长文案另存 Markdown，保留来源与统计信息。', status: 'have', src: ['bilidown','yutto'] },
+  { id:'f21', cat:'extra', title:'字幕下载与格式转换', desc:'下载 CC/AI 字幕并转 SRT/LRC/TXT/ASS/JSON。', status:'have', note:'5 种格式输出已实测。', src:'bilidown' },
+  { id:'f22', cat:'extra', title:'弹幕下载（XML / ASS / JSON）', desc:'保存原始弹幕或转带样式 ASS。', status:'have', note:'解析原始 deflate XML；选 XML/JSON 时额外生成 .danmaku.ass 供播放器挂载。', src:'bilidown' },
+  { id:'f23', cat:'extra', title:'弹幕样式自定义', desc:'设置字体、字号、颜色、透明度、显示区域。', status:'have', note:'透明度 0 等边界值已修复，ASS 样式按设置生成。', src:'bilidown' },
+  { id:'f24', cat:'extra', title:'封面原图保存 / 嵌入视频', desc:'保存无损封面并可作为封面轨写入视频。', status:'have', note:'不保存/仅缓存/保存原图/保存并嵌入 MP4 四选一。', src:'bilidown' },
+  { id:'f25', cat:'extra', title:'章节信息写入', desc:'把稿件章节写入 MP4 章节轨。', status:'have', note:'从 view_points 获取章节，写 .chapters.txt 并嵌入 MP4。', src:'bilidown' },
+  { id:'f26', cat:'extra', title:'NFO 元数据', desc:'生成 Kodi/Jellyfin/Emby 可刮削的 NFO。', status:'have', note:'episodedetails XML，已实测生成。', src:'bilidown' },
+  { id:'f27', cat:'extra', title:'标题 / 简介 / 文案 Markdown 保存', desc:'文案另存 Markdown，保留来源与统计信息。', status:'have', note:'保存标题、作者、简介、播放/弹幕/点赞/评论/收藏/分享与链接。', src:'bilidown' },
 
-  { id: 'f28', cat: 'task', title: '实时下载百分比 / 阶段 / 进度条', desc: '逐条显示视频、音频、合并阶段与百分比。', status: 'have', src: ['bilidown'] },
-  { id: 'f29', cat: 'task', title: '下载速度 / ETA / 剩余时间', desc: '实时显示速度、已下载大小与预计剩余时间。', status: 'miss', src: ['bilix','bilili'] },
-  { id: 'f30', cat: 'task', title: '断点续传', desc: '中断后从已下载位置继续，不重新开始。', status: 'miss', src: ['bilili','DownKyi','bilix'] },
-  { id: 'f31', cat: 'task', title: '分块并发 / 多线程 / aria2c', desc: '分段并行下载或调用 aria2c 加速大文件。', status: 'miss', src: ['BBDown','yutto','bilili','bilix','DownKyi'] },
-  { id: 'f32', cat: 'task', title: '任务暂停 / 恢复 / 取消', desc: '运行中的任务可暂停并稍后继续。', status: 'part', src: ['Bili23','bilix'] },
-  { id: 'f33', cat: 'task', title: '失败队列与重试', desc: '记录失败条目，一键重试选中或全部失败。', status: 'have', src: ['bilidown'] },
-  { id: 'f34', cat: 'task', title: '下载历史持久化', desc: '下载列表与失败原因落盘，重启可恢复。', status: 'have', src: ['bilidown','Bili23','DownKyi'] },
-  { id: 'f35', cat: 'task', title: '本地去重与断点续采', desc: '按作品 ID / 数据库 / 磁盘文件去重跳过。', status: 'have', src: ['bilidown'] },
-  { id: 'f36', cat: 'task', title: '风控熔断与自动退避', desc: '遇到 412 / 429 自动冷却、刷新签名并停止高风险请求。', status: 'have', src: ['bilidown'] },
-  { id: 'f37', cat: 'task', title: '多作者并发采集池', desc: '多位作者并行采集并动态调整节奏。', status: 'have', src: ['bilidown'] },
-  { id: 'f38', cat: 'task', title: '自动归档 / 按年季度整理', desc: '下载完成后按发布时间归档整理目录。', status: 'have', src: ['bilidown'] },
+  { id:'f28', cat:'task', title:'实时下载百分比 / 阶段 / 进度条', desc:'逐条显示视频、音频、合并阶段与百分比。', status:'have', note:'进度含阶段、百分比、已下大小。', src:'bilidown' },
+  { id:'f29', cat:'task', title:'下载速度 / ETA / 剩余时间', desc:'实时显示速度、已下载大小与预计剩余时间。', status:'have', note:'串行/并行/合并阶段均回传速度与 ETA。', src:'bilidown' },
+  { id:'f30', cat:'task', title:'断点续传', desc:'中断后从已下载位置继续，不重新开始。', status:'have', note:'分片 .chunks/meta.json 持久化，单线程支持 Range 续传；实测预置分片后补完。', src:'bilidown' },
+  { id:'f31', cat:'task', title:'分块并发 / 多线程 / aria2c', desc:'分段并行或调用 aria2c 加速。', status:'have', note:'内置 1–16 线程 Range 分块并发（设置默认 4）；外置 aria2c 可配、失败自动回退内置（本机未装 aria2c 未实机验证）。', src:'bilidown' },
+  { id:'f32', cat:'task', title:'任务暂停 / 恢复 / 取消', desc:'运行中的任务可暂停并稍后继续。', status:'part', note:'支持采集任务间暂停/恢复与停止取消；单个文件传输中不支持挂起。', src:'bilidown' },
+  { id:'f33', cat:'task', title:'失败队列与重试', desc:'记录失败条目，一键重试选中或全部失败。', status:'have', note:'最近记录落盘，支持单条/批量/全部重试并显示失败原因。', src:'bilidown' },
+  { id:'f34', cat:'task', title:'下载历史持久化', desc:'下载列表与失败原因落盘，重启可恢复。', status:'have', note:'collect-recent.json 持久化，采集列表 collect-authors.json 持久化。', src:'bilidown' },
+  { id:'f35', cat:'task', title:'本地去重与断点续采', desc:'按作品 ID / 数据库 / 磁盘文件去重跳过。', status:'have', note:'按 BV/入库/文件名/运行期记录去重，已下载可跳过，支持续采与全量补漏。', src:'bilidown' },
+  { id:'f36', cat:'task', title:'风控熔断与自动退避', desc:'412/429 自动冷却、刷新签名并停止高风险请求。', status:'have', note:'冷却/退避/刷新 WBI 密钥与 buvid；连续失败熔断并自动降并发。', src:'bilidown' },
+  { id:'f37', cat:'task', title:'多作者并发采集池', desc:'多位作者并行采集并动态调整节奏。', status:'have', note:'默认 3 并发，风控自动降并发，稳定后回升。', src:'bilidown' },
+  { id:'f38', cat:'task', title:'自动归档 / 按年季度整理', desc:'下载后按发布时间归档整理目录。', status:'have', note:'目录可选作者现有目录 / 按年（2026年）/ 按季度（第4季度），并支持批量归档。', src:'bilidown' },
 
-  { id: 'f39', cat: 'naming', title: '命名模板（ID / 标题 / 作者 / 日期等）', desc: '使用 %ID_%Desc 等占位符自定义文件名。', status: 'have', src: ['bilidown','BBDown','Bili23','yutto'] },
-  { id: 'f40', cat: 'naming', title: '多级目录 / 分类存储模板', desc: '按类型、作者、年份、季度等规则保存。', status: 'have', src: ['bilidown','Bili23','yutto'] },
-  { id: 'f41', cat: 'naming', title: '采集列表 / 下载列表导入导出', desc: 'JSON / CSV / TXT 导入导出，便于迁移和备份。', status: 'have', src: ['bilidown'] },
-  { id: 'f42', cat: 'naming', title: 'URL 别名与任务文件', desc: '将常用链接写入别名或任务文件批量执行。', status: 'miss', src: ['yutto'] },
-  { id: 'f43', cat: 'naming', title: '解析后按条件自动勾选', desc: '按关键词、时长、播放量等自动筛选待下载项。', status: 'part', src: ['Bili23'] },
+  { id:'f39', cat:'naming', title:'命名模板（ID / 标题 / 作者 / 日期等）', desc:'使用 %ID_%Desc 等占位符自定义文件名。', status:'have', note:'支持模板、标题截断、去 #@ 符号，默认 %ID_%Desc。', src:'bilidown' },
+  { id:'f40', cat:'naming', title:'多级目录 / 分类存储模板', desc:'按类型、作者、年份、季度等规则保存。', status:'have', note:'支持分组目录/作者目录/年份/季度；多 P 追加 _P{n}。', src:'bilidown' },
+  { id:'f41', cat:'naming', title:'采集列表 / 下载列表导入导出', desc:'JSON/CSV/TXT 导入导出便于迁移备份。', status:'have', note:'采集列表、最近下载记录、任务文件与采集项目列表均可导入导出。', src:'bilidown' },
+  { id:'f42', cat:'naming', title:'URL 别名与任务文件', desc:'常用链接写入别名或任务文件批量执行。', status:'have', note:'每行支持 链接|别名；任务文件导入/导出 TXT/JSON。', src:'bilidown' },
+  { id:'f43', cat:'naming', title:'解析后按条件自动勾选', desc:'按关键词、时长、播放量等自动筛选待下载项。', status:'part', note:'支持最多新采、发布时间、最长时长、最低点赞/播放、排除词、跳过置顶的自动过滤与跳过；未提供筛选后的图形化自动勾选面板。', src:'bilidown' },
 
-  { id: 'f44', cat: 'account', title: '二维码扫码登录', desc: '内置登录窗口，扫码后自动保存登录态。', status: 'have', src: ['bilidown','BBDown','DownKyi','Bili23'] },
-  { id: 'f45', cat: 'account', title: 'Cookie 导入 / 导出 / 多账号', desc: '手动粘贴 Cookie 或管理多个账号切换。', status: 'part', src: ['BBDown','Bili23'] },
-  { id: 'f46', cat: 'account', title: '短信验证码 / 密码登录', desc: '除扫码外提供短信或密码登录方式。', status: 'miss', src: ['Bili23'] },
-  { id: 'f47', cat: 'account', title: 'WBI 签名与 buvid 自动刷新', desc: '自动获取并刷新 WBI 签名与设备指纹。', status: 'have', src: ['bilidown'] },
-  { id: 'f48', cat: 'account', title: '登录态校验与资料刷新', desc: '检测登录是否有效并同步昵称、头像、粉丝数。', status: 'have', src: ['bilidown'] },
+  { id:'f44', cat:'account', title:'二维码扫码登录', desc:'内置登录窗口，扫码后自动保存登录态。', status:'have', note:'官方登录页窗口轮询 Cookie 自动关闭并保存。', src:'bilidown' },
+  { id:'f45', cat:'account', title:'Cookie 导入 / 导出 / 多账号', desc:'手动粘贴 Cookie 或管理多个账号切换。', status:'have', note:'Cookie 导出/剪贴板导入、账号快照列表/切换/移除、退出登录。', src:'bilidown' },
+  { id:'f46', cat:'account', title:'短信验证码 / 密码登录', desc:'除扫码外提供短信或密码登录方式。', status:'have', note:'由 B 站官方登录页承载（含短信/密码），未自建独立表单。', src:'bilidown' },
+  { id:'f47', cat:'account', title:'WBI 签名与 buvid 自动刷新', desc:'自动获取刷新 WBI 签名与设备指纹。', status:'have', note:'纯 Node MD5 签名，密钥失效自动刷新，buvid3/4 自动播种。', src:'bilidown' },
+  { id:'f48', cat:'account', title:'登录态校验与资料刷新', desc:'检测登录有效性并同步昵称、头像、粉丝数。', status:'have', note:'我的资料/关注/粉丝、作者资料采集、账号修复中心。', src:'bilidown' },
 
-  { id: 'f49', cat: 'player', title: 'B 站 PC 风格界面', desc: '顶栏 / 左栏 / 浅色主题与 B 站粉蓝配色。', status: 'have', src: ['bilidown'] },
-  { id: 'f50', cat: 'player', title: '本地素材库扫描 / 索引 / 搜索', desc: '扫描素材目录，生成作品库并支持全文搜索。', status: 'have', src: ['bilidown'] },
-  { id: 'f51', cat: 'player', title: '内置播放器 / 小窗 / 置顶 / 时间轴', desc: 'mpv 播放引擎，支持小窗、置顶与时间轴定位。', status: 'have', src: ['bilidown'] },
-  { id: 'f52', cat: 'player', title: '在线播放 / 相关推荐 / 评论', desc: '无需下载即可在线播放并浏览相关推荐与评论。', status: 'part', src: ['bilidown'] },
-  { id: 'f53', cat: 'player', title: '弹幕播放渲染', desc: '本地或在线播放时显示可配置弹幕。', status: 'miss', src: ['Bili23','DownKyi'] },
-  { id: 'f54', cat: 'player', title: '字幕加载与切换', desc: '播放器支持外挂字幕加载、语言切换。', status: 'miss', src: ['BBDown','Bili23'] },
-  { id: 'f55', cat: 'player', title: '倍速 / 快捷键 / 截图 / GIF', desc: '播放控制、快捷键、截帧与 GIF 片段导出。', status: 'have', src: ['bilidown','DownKyi'] },
-  { id: 'f56', cat: 'player', title: '本地收藏 / 合集 / 观看历史 / 标签', desc: '本地管理喜欢的作品、合集、历史与标签。', status: 'have', src: ['bilidown'] },
+  { id:'f49', cat:'player', title:'B 站 PC 风格界面', desc:'顶栏/左栏/浅色主题与 B 站粉蓝配色。', status:'have', note:'B站粉 #fb7299、蓝 #00aeec，浅色默认 + 深色主题，自绘标题栏。', src:'bilidown' },
+  { id:'f50', cat:'player', title:'本地素材库扫描 / 索引 / 搜索', desc:'扫描素材目录生成作品库并支持全文搜索。', status:'have', note:'增量/全量/监听/定时扫描、文件对账、FTS 搜索、健康检查。', src:'bilidown' },
+  { id:'f51', cat:'player', title:'内置播放器 / 小窗 / 置顶 / 时间轴', desc:'mpv 播放引擎，支持小窗、置顶与时间轴定位。', status:'have', note:'mpv IPC + 独立画面窗/浮层，<video> 回退，小窗、置顶、时间轴截帧。', src:'bilidown' },
+  { id:'f52', cat:'player', title:'在线播放 / 相关推荐 / 评论', desc:'无需下载即可在线播放并看推荐与评论。', status:'part', note:'相关推荐与评论调用 B 站接口并缓存；在线播放页面/远端播放数据源未实现。', src:'bilidown' },
+  { id:'f53', cat:'player', title:'弹幕播放渲染', desc:'本地或在线播放时显示可配置弹幕。', status:'part', note:'本地播放自动挂载同名 .danmaku.ass；无在线弹幕渲染层。', src:'bilidown' },
+  { id:'f54', cat:'player', title:'字幕加载与切换', desc:'播放器支持外挂字幕加载与语言切换。', status:'have', note:'自动加载同名 srt/ass/vtt 与 .danmaku.ass，控制条「字幕」「音轨」可切换。', src:'bilidown' },
+  { id:'f55', cat:'player', title:'倍速 / 快捷键 / 截图 / GIF', desc:'播放控制、快捷键、截帧与 GIF 片段导出。', status:'have', note:'倍速、音量/静音、循环、全屏、续播、自动连播、截图、时间轴、GIF、转码、自定义快捷键。', src:'bilidown' },
+  { id:'f56', cat:'player', title:'本地收藏 / 合集 / 观看历史 / 标签', desc:'本地管理喜欢的作品、合集、历史与标签。', status:'have', note:'收藏/点赞/合集/历史/标签/回收站/评论缓存。', src:'bilidown' },
 
-  { id: 'f57', cat: 'misc', title: '深 / 浅主题切换', desc: '支持日间与夜间主题。', status: 'have', src: ['bilidown'] },
-  { id: 'f58', cat: 'misc', title: '代理设置', desc: '在软件设置中配置 HTTP / SOCKS 代理。', status: 'miss', src: ['yutto','yt-dlp'] },
-  { id: 'f59', cat: 'misc', title: '自动检查更新', desc: '启动或手动检查新版本并提示下载。', status: 'miss', src: ['DownKyi'] },
-  { id: 'f60', cat: 'misc', title: '便携模式 / 多平台', desc: '绿色便携运行或提供 macOS / Linux 版本。', status: 'miss', src: ['Bili23','bilix'] },
-  { id: 'f61', cat: 'misc', title: '系统托盘 / 窗口记忆 / 备份恢复', desc: '托盘常驻、窗口位置记忆、数据库备份与恢复。', status: 'have', src: ['bilidown'] },
-  { id: 'f62', cat: 'misc', title: '健康检查 / 重复文件检测 / 体检', desc: '检查缺失文件、缩略图失效并清理重复文件。', status: 'have', src: ['bilidown'] }
+  { id:'f57', cat:'misc', title:'深 / 浅主题切换', desc:'支持日间与夜间主题。', status:'have', note:'设置页一键切换，记忆到 config.json。', src:'bilidown' },
+  { id:'f58', cat:'misc', title:'代理设置', desc:'在软件设置中配置 HTTP / SOCKS 代理。', status:'part', note:'支持 http:// / https://（可带账号密码），不支持 SOCKS。', src:'bilidown' },
+  { id:'f59', cat:'misc', title:'自动检查更新', desc:'启动或手动检查新版本并提示下载。', status:'miss', note:'当前未实现 electron-updater 或手动更新检查。', src:'-' },
+  { id:'f60', cat:'misc', title:'便携模式 / 多平台', desc:'绿色便携运行或 macOS / Linux 版本。', status:'miss', note:'仅 Windows x64 NSIS 安装版，无便携包与其他平台。', src:'-' },
+  { id:'f61', cat:'misc', title:'系统托盘 / 窗口记忆 / 备份恢复', desc:'托盘常驻、窗口位置记忆、数据库备份恢复。', status:'have', note:'托盘导航、关闭/最小化到托盘、bounds 记忆、备份/按表恢复/自动备份策略。', src:'bilidown' },
+  { id:'f62', cat:'misc', title:'健康检查 / 重复文件检测 / 体检', desc:'检查缺失文件、缩略图失效并清理重复文件。', status:'have', note:'数据体检、文件对账、精确重复与近似查重、缓存清理、存储分析。', src:'bilidown' }
 ];
-const STATUS_LABEL = { have: '已具备', part: '部分具备', miss: '尚未支持' };
-const STORE_KEY = 'bilidown-feature-checklist-v1';
-
+const KEY = 'bilidown-feature-checklist-v2';
 let picked = new Set();
-try { const s = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); if (Array.isArray(s)) picked = new Set(s.filter((x) => FEATURES.some((f) => f.id === x))); } catch (e) { picked = new Set(); }
-
+try { const arr = JSON.parse(localStorage.getItem(KEY) || '[]'); if (Array.isArray(arr)) picked = new Set(arr); } catch (e) {}
 let state = { status: 'all', cat: 'all', q: '', onlyPicked: false };
 const $ = (s) => document.querySelector(s);
-const $$ = (s) => Array.from(document.querySelectorAll(s));
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let toastTimer = 0;
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1900);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1600); }
+function save() { try { localStorage.setItem(KEY, JSON.stringify([...picked])); } catch (e) {} }
+function counts() {
+  const c = { all: FEATURES.length, have: 0, part: 0, miss: 0, picked: picked.size };
+  FEATURES.forEach((f) => { c[f.status]++; });
+  return c;
 }
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(Array.from(picked))); } catch (e) { } }
-function catName(id) { return (CATS.find((c) => c.id === id) || {}).name || id; }
-
-function renderTop() {
-  const total = FEATURES.length;
-  const have = FEATURES.filter((f) => f.status === 'have').length;
-  const part = FEATURES.filter((f) => f.status === 'part').length;
-  const miss = FEATURES.filter((f) => f.status === 'miss').length;
-  $('#topTotal').textContent = total;
-  $('#topChecked').textContent = picked.size;
-  $('#statTotal').textContent = total;
-  $('#statHave').textContent = have;
-  $('#statPart').textContent = part;
-  $('#statMiss').textContent = miss;
-  const pct = Math.round(picked.size / total * 100);
-  $('#ring').style.setProperty('--deg', pct + '%');
-  $('#ringPct').textContent = pct + '%';
-  $('#ringText').textContent = picked.size ? `已选择 ${picked.size} 项，其中尚未支持 ${Array.from(picked).filter((id) => (FEATURES.find((f) => f.id === id) || {}).status === 'miss').length} 项、部分具备 ${Array.from(picked).filter((id) => (FEATURES.find((f) => f.id === id) || {}).status === 'part').length} 项。` : '勾选下方任意功能，实时统计你想加入 bilidown 的能力。';
-  $('#pickMissing').textContent = `一键勾选全部「尚未支持」（${miss}）`;
-}
-
-function renderBars() {
-  const max = 10;
-  $('#catBars').innerHTML = CATS.map((c) => {
-    const rows = FEATURES.filter((f) => f.cat === c.id);
-    const h = rows.filter((f) => f.status === 'have').length;
-    const p = rows.filter((f) => f.status === 'part').length;
-    const m = rows.filter((f) => f.status === 'miss').length;
-    const total = rows.length || 1;
-    return `<div class="cat-bar ${state.cat === c.id ? 'active' : ''}" data-cat-bar="${c.id}" role="button" tabindex="0">
-      <span class="cb-name">${esc(c.name)}</span>
-      <span class="cb-track" title="已具备 ${h} / 部分 ${p} / 未支持 ${m}">
-        <span class="cb-seg have" style="width:${h / total * 100}%"></span>
-        <span class="cb-seg part" style="width:${p / total * 100}%"></span>
-        <span class="cb-seg miss" style="width:${m / total * 100}%"></span>
-      </span>
-      <span class="cb-count">${h} 已有 · ${p + m} 待补</span>
-    </div>`;
-  }).join('');
-  $$('[data-cat-bar]').forEach((el) => {
-    const go = () => {
-      state.cat = state.cat === el.dataset.catBar ? 'all' : el.dataset.catBar;
-      renderChips(); renderBars(); renderList();
-      $('#checklist').scrollIntoView({ behavior: 'smooth', block: 'start' });
+function renderStats() {
+  const c = counts();
+  const items = [['all','全部',c.all],['have','已具备',c.have],['part','部分具备',c.part],['miss','尚未支持',c.miss],['picked','我已勾选',c.picked]];
+  $('#stats').innerHTML = items.map(([k,label,n]) => {
+    let active = false;
+    if (k === 'picked') active = state.onlyPicked;
+    else active = !state.onlyPicked && state.status === k;
+    return `<button class="chip ${active ? 'active' : ''}" data-stat="${k}">${label} <b>${n}</b></button>`;
+  }).join('') + `<span class="chip" style="border-style:dashed;cursor:default">核对完成 ${Math.round(c.picked / c.all * 100)}%</span>`;
+  $('#bar').style.width = Math.round(c.picked / c.all * 100) + '%';
+  $('#stats').querySelectorAll('[data-stat]').forEach((el) => {
+    el.onclick = () => {
+      const k = el.dataset.stat;
+      if (k === 'picked') { state.onlyPicked = !state.onlyPicked; state.status = 'all'; }
+      else { state.onlyPicked = false; state.status = k; }
+      render();
     };
-    el.addEventListener('click', go);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
-  void max;
+  $('#showPicked').style.background = state.onlyPicked ? '#111' : '#fff';
+  $('#showPicked').style.color = state.onlyPicked ? '#fff' : '#111';
 }
-
-function renderChips() {
-  const counts = {};
-  FEATURES.forEach((f) => { counts[f.cat] = (counts[f.cat] || 0) + 1; });
-  $('#catChips').innerHTML = `<button type="button" class="chip ${state.cat === 'all' ? 'on' : ''}" data-chip="all">全部分类<small>${FEATURES.length}</small></button>` +
-    CATS.map((c) => `<button type="button" class="chip ${state.cat === c.id ? 'on' : ''}" data-chip="${c.id}">${esc(c.name)}<small>${counts[c.id] || 0}</small></button>`).join('');
-  $$('[data-chip]').forEach((b) => b.addEventListener('click', () => { state.cat = b.dataset.chip; renderChips(); renderBars(); renderList(); }));
-}
-
-function filtered() {
+function visible(f) {
+  if (state.onlyPicked && !picked.has(f.id)) return false;
+  if (state.status !== 'all' && f.status !== state.status) return false;
+  if (state.cat !== 'all' && f.cat !== state.cat) return false;
   const q = state.q.trim().toLowerCase();
-  return FEATURES.filter((f) => {
-    if (state.cat !== 'all' && f.cat !== state.cat) return false;
-    if (state.status !== 'all' && f.status !== state.status) return false;
-    if (state.onlyPicked && !picked.has(f.id)) return false;
-    if (q) {
-      const hay = [f.title, f.desc, catName(f.cat), ...(f.src || [])].join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  if (q && !(`${f.id} ${f.title} ${f.desc} ${f.note || ''} ${STATUS[f.status]}`.toLowerCase().includes(q))) return false;
+  return true;
 }
-
-function renderList() {
-  const rows = filtered();
+function render() {
+  renderStats();
   const list = $('#list');
-  if (!rows.length) { list.innerHTML = '<div class="empty">没有符合筛选条件的功能项，试试切换分类或清空搜索。</div>'; return; }
-  list.innerHTML = rows.map((f) => {
-    const checked = picked.has(f.id);
-    const src = (f.src || []).map((s) => `<span>${esc(s)}</span>`).join('');
-    return `<label class="item ${checked ? 'checked' : ''}" data-id="${f.id}">
-      <input type="checkbox" ${checked ? 'checked' : ''} aria-label="${esc(f.title)}">
-      <span class="it-main">
-        <span class="it-title-row">
-          <span class="it-title">${esc(f.title)}</span>
-          <span class="badge ${f.status}">${STATUS_LABEL[f.status]}</span>
-        </span>
-        <span class="it-desc" style="display:block">${esc(f.desc)}</span>
-        <span class="it-src" style="display:block">${src}</span>
-      </span>
-      <span class="it-cat">${esc(catName(f.cat))}</span>
-    </label>`;
-  }).join('');
-  $$('#list .item input').forEach((cb) => {
-    cb.addEventListener('change', () => {
-      const id = cb.closest('.item').dataset.id;
+  const cats = state.cat === 'all' ? CATS : CATS.filter((c) => c.id === state.cat);
+  let html = '';
+  let total = 0;
+  for (const c of cats) {
+    const arr = FEATURES.filter((f) => f.cat === c.id && visible(f));
+    if (!arr.length) continue;
+    total += arr.length;
+    html += `<section><div class="cat"><h2>${esc(c.name)}</h2><span>${arr.filter((f) => picked.has(f.id)).length} / ${arr.length} 已勾选</span></div><div class="grid">`;
+    for (const f of arr) {
+      const on = picked.has(f.id);
+      html += `<article class="card ${on ? 'done' : ''}" data-id="${f.id}">
+        <input type="checkbox" ${on ? 'checked' : ''} aria-label="勾选 ${esc(f.title)}">
+        <div class="body">
+          <div class="top"><span class="id">${f.id}</span><span class="title">${esc(f.title)}</span></div>
+          <div class="desc">${esc(f.desc)}</div>
+          ${f.note ? `<div class="note">${esc(f.note)}</div>` : ''}
+          <div class="badges"><span class="b ${f.status}">${STATUS[f.status]}</span><span class="src">参考：${esc(f.src || 'bilidown')}</span></div>
+        </div>
+      </article>`;
+    }
+    html += '</div></section>';
+  }
+  if (!total) html = `<div class="empty">没有匹配的功能，换个关键词或筛选条件。</div>`;
+  html += `<div class="cat" style="margin-top:28px"><h2>分类筛选</h2><span>${state.cat === 'all' ? '当前：全部' : '当前：' + esc((CATS.find((c) => c.id === state.cat) || {}).name || '')}</span></div>
+  <div class="stats">${[['all','全部'], ...CATS.map((c) => [c.id, c.name])].map(([id, name]) => `<button class="chip ${state.cat === id ? 'active' : ''}" data-cat="${id}">${esc(name)}</button>`).join('')}</div>`;
+  list.innerHTML = html;
+  list.querySelectorAll('[data-cat]').forEach((el) => {
+    el.onclick = () => { state.cat = el.dataset.cat; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  });
+  list.querySelectorAll('.card').forEach((card) => {
+    const cb = card.querySelector('input[type=checkbox]');
+    cb.onchange = () => {
+      const id = card.dataset.id;
       if (cb.checked) picked.add(id); else picked.delete(id);
-      save(); renderTop(); renderList();
-    });
+      save();
+      card.classList.toggle('done', cb.checked);
+      renderStats();
+      toast(cb.checked ? `已勾选 ${id}` : `取消勾选 ${id}`);
+    };
+  });
+  list.querySelectorAll('.card .title').forEach((t) => {
+    t.title = '点击切换勾选';
+    t.style.cursor = 'pointer';
+    t.onclick = () => t.closest('.card').querySelector('input').click();
   });
 }
-
-$('#search').addEventListener('input', (e) => { state.q = e.target.value; renderList(); });
-$$('#statusSeg button').forEach((b) => b.addEventListener('click', () => {
-  state.status = b.dataset.status;
-  $$('#statusSeg button').forEach((x) => x.classList.toggle('on', x === b));
-  renderList();
-}));
-$('#onlyPicked').addEventListener('change', (e) => { state.onlyPicked = e.target.checked; renderList(); });
-$('#pickMissing').addEventListener('click', () => {
-  FEATURES.filter((f) => f.status === 'miss').forEach((f) => picked.add(f.id));
-  save(); renderTop(); renderList(); toast('已勾选全部尚未支持的功能');
-});
-$('#clearAll').addEventListener('click', () => {
-  if (!picked.size) return;
-  picked.clear(); save(); renderTop(); renderList(); toast('已清空勾选');
-});
-$('#copyPicked').addEventListener('click', async () => {
-  if (!picked.size) return toast('还没有勾选任何功能');
-  const rows = FEATURES.filter((f) => picked.has(f.id));
-  const text = ['bilidown 功能需求清单（勾选 ' + rows.length + ' 项）', ''].concat(
-    rows.map((f, i) => `${i + 1}. [${STATUS_LABEL[f.status]}] ${catName(f.cat)} / ${f.title} —— ${f.desc}`)
-  ).join('\n');
-  try { await navigator.clipboard.writeText(text); toast('已复制 ' + rows.length + ' 项到剪贴板'); }
-  catch (e) {
-    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); toast('已复制到剪贴板'); } catch (err) { toast('复制失败，请手动选择文本'); }
-    ta.remove();
-  }
-});
-
-renderTop(); renderBars(); renderChips(); renderList();
+$('#q').oninput = (e) => { state.q = e.target.value; render(); };
+$('#showPicked').onclick = () => { state.onlyPicked = !state.onlyPicked; if (state.onlyPicked) state.status = 'all'; render(); };
+$('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾选'); if (!confirm('清空全部个人勾选？')) return; picked.clear(); save(); render(); toast('已清空勾选'); };
+$('#exportBtn').onclick = async () => {
+  const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `- [x] ${f.id} ${f.title}（${STATUS[f.status]}）`);
+  if (!rows.length) return toast('还没有勾选功能');
+  const text = ['bilidown 功能核对勾选（2026-12-18）', ...rows].join('\n');
+  try { await navigator.clipboard.writeText(text); toast(`已复制 ${rows.length} 项`); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(`已复制 ${rows.length} 项`); }
+};
+render();
 </script>
 </body>
 </html>

@@ -1,123 +1,138 @@
-# bilidown — 哔哩哔哩作者作品本地采集下载播放器
+# bilidown
 
-B 站电脑版风格的本地素材采集下载播放器，素材目录只读，不污染。工程由 IDY（抖音版）按同一套软件逻辑移植，平台接口替换为哔哩哔哩 Web 接口。
+哔哩哔哩 PC 风格的 Windows 桌面端**本地素材库 + 采集下载器 + 播放器**。Electron 45 + Node.js 内置 SQLite + ffmpeg + mpv（失败回退 Chromium `<video>`）。
 
-## 当前状态
+程序默认**不修改素材根目录里的已有作品**；下载/字幕/弹幕/封面/NFO 等新产物按采集设置落到素材根目录的作者目录中。
 
-首个可运行版本已在 `E:\bilidown` 落地：Electron + SQLite 索引 + B 站风格 UI。
+## 功能概览
 
-- 素材扫描：默认 `F:\Bilibili工具x64\作品\作者作品`，可在设置页改为任意目录（写入 `data/config.json`）
-- 本地库：`E:\bilidown\data\library.db`（开发版）；安装版在 `%APPDATA%\bilidown\data`
-- 已实现：推荐/精选网格、作者主页、搜索、全屏播放、小窗、本地评论、点赞/收藏/历史、深浅主题、索引重建
-- 采集链路：粘贴 UP 主空间主页链接（`space.bilibili.com/<MID>`）或稿件链接（`/video/BV…`、`/av…`、`b23.tv` 短链），批量采集列表内作者的全部稿件；按 MID 校验作者身份，防串目录
-- 下载落盘：DASH 视频流 + 音频流分别下载，ffmpeg 合并为 mp4；封面、简介、发布时间、播放/弹幕/点赞/评论/收藏/分享数一并入库
-- 接口：`x/web-interface/view`（详情）、`x/web-interface/card` + `x/space/navnum`（作者资料）、`x/space/wbi/arc/search`（作品列表，WBI 签名）、`x/player/wbi/playurl`（DASH 流）；匿名可看公开详情与热门，登录后解锁完整列表与高清晰度
-- 登录：「我的」页扫码登录，登录态保存在 `persist:bili` 分区并在启动时自动回灌；分区自动播种 buvid3/buvid4 设备指纹
-- 作者资料：扫描时读 `作者信息.txt`（MID / UID / B站号 / 作品数 / 获赞 / 粉丝 / 头像地址 / 签名 / 最后作品ID）；头像按需从 CDN 缓存
-- 播放内核：libmpv；Chromium `<video>` 作为回退
+### 本地素材库
+- 扫描素材根目录（默认 `F:\Bilibili工具x64\作品\作者作品`，可在设置页修改，或设置 `BILI_SOURCE_ROOT`），以「子目录 = 作者」入库。
+- 读取作者目录的 `作者信息.txt`、`作者头像.jpg/png`；作者原目录名保持不变，B 站昵称单独缓存。
+- SQLite 索引：作者、作品、图集、合集、标签、收藏、点赞、观看历史、回收站、评论缓存、采集项目。
+- 增量扫描 / 全量重建、文件监听（2.5 秒防抖）、30 分钟自动重扫、文件对账（隐藏失效作品）、缩略图预热、封面重建。
+- 页面：推荐/精选/热门、作者列表与作者主页/时间线、搜索、合集、收藏、观看历史、我的、回收站。
+- 数据体检、精确/近似重复文件检测、存储分析、缓存清理、数据库备份与恢复（含按表回滚）、数据目录迁移。
 
-## 采集项目删除规则
+### 采集与解析
+采集页一次可粘贴多条文本，每行一条链接，可用 `链接|别名` 指定别名。支持：
 
-- 采集列表或作者项目管理中的「删除选中项目」只停止后续采集，已有作品不进回收站，首页、搜索、作者页、收藏、历史等入口仍可正常播放。
-- 「彻底删除项目」只把作者从采集列表和项目管理列表移除，不删除磁盘文件、作品索引、作者资料，也不影响关注页展示；重新添加作者链接或 MID 可恢复采集。
-- 关注作者页的「移除」只隐藏作者集合入口并跳过本地目录扫描，不删除作品；可在作者项目管理的「显示已删除」中恢复。
-- 作者项目管理支持新增/导入项目、批量迁移目录、暂停采集、更新原始昵称、查重、恢复采集和导出采集列表。
+| 类型 | 链接 / 输入 |
+|---|---|
+| UP 主全部投稿 | `space.bilibili.com/<MID>`、纯 MID |
+| 合集 / 系列 | `space.bilibili.com/<MID>/lists/<SID>?type=season\|series`、旧 `collectiondetail?...` |
+| 收藏夹 | `space.bilibili.com/<MID>/favlist?fid=...`、`medialist/detail/ml...`、`/list/ml...`、`/<MID>/favlist`（全部公开收藏夹） |
+| 番剧 / 影视 / 课程 | `/bangumi/play/ep...`、`/bangumi/play/ss...`、`/bangumi/media/md...`、`/cheese/play/ep...`、`/cheese/play/ss...` |
+| 稍后再看 / 历史记录 | `watchlater` 页面链接、`history` 页面链接（需登录） |
+| 关注 / 追番 | `space.bilibili.com/<MID>/following`、`space.bilibili.com/<MID>/bangumi` |
+| 热门 / 每周必看 | `/popular`、`/v/popular/weekly`、`/popular/series...?number=N` |
+| 动态 / 图文动态 | `t.bilibili.com/<id>`、`bilibili.com/opus/<id>` |
+| 视频 | `BV...`、`av...`、`b23.tv` 短链；`?p=N` 指定分 P，不带 `p` 或 `p=all` 下载全部分 P |
+| 旧音频 / 专辑 | `audio/au...`、`audio/am...`、`music/album/...`（B 站旧音频接口已下线，见「已知限制」） |
 
-## 组件完整性与自动修复
+- 多 P 视频在采集前可「探流选择」：查看各分 P 与可用视频/音频流，手动指定流与分 P。
+- 条件过滤：每位作者新采上限、发布时间范围、最长时长、最低点赞、最低播放量、排除词、跳过置顶。
+- 采集后自动按模板命名、保存文案 Markdown、统计信息、封面、字幕、弹幕、章节、NFO。
+- 多作者并发采集池，遇风控自动降并发/退避/冷却，支持暂停与停止。
+- 下载记录落盘（`data/collect-recent.json`），失败项可单条/批量重试；支持任务文件与采集列表的导入导出（JSON/CSV/TXT）。
 
-- 启动后在后台校验 `mpv.exe` 等运行组件的体积与 SHA256；新版本首次启动、覆盖安装和全新安装都会执行检查。
-- 发现组件缺失或哈希不匹配时，自动从国内 GitHub 代理镜像下载固定版本压缩包；下载包和解压文件均通过 SHA256 校验后才安装到 `data/components/`，不替换系统 PATH 中的 mpv。
-- 设置 → 通用中可查看播放内核状态，也可手动点「校验并修复」。修复完成后重新播放或重启应用生效。
-- 可用 `BILIDOWN_MPV` 指定自定义 mpv 路径，用 `BILIDOWN_MPV_URLS` 追加私有下载镜像（多个地址用分号分隔）。
+### 画质与下载链路
+- 默认请求最高画质（8K qn=127），按账号权限与可用流自动降级；支持 4K/HDR（qn=125）/杜比视界（qn=126）。
+- 编码优先级：AVC / HEVC / AV1。
+- 音频优先级：AAC / Hi-Res 无损（FLAC）/ 杜比全景声（EC-3）；合并后自动校验音轨，无声自动回退 AAC 重新封装。
+- 下载内容：视频+音频（MP4）、仅视频、仅音频（M4A）、仅封面（JPG）。
+- 取流接口：Web（默认）、TV、APP、国际版（仅境外 IP；大陆访问会区域受限并回退 Web）。
+- 多线路重试；并行 Range 分块下载（1–16 线程）+ 分片级断点续传；外置 `aria2c` 可选，失败自动回退内置下载。
+- 限速（KB/s）、HTTP/HTTPS 代理、自定义 User-Agent、自定义 playurl 参数、风控指纹与 WBI 签名自动刷新。
+- 实时进度：百分比、阶段（视频/音频/合并/附加内容）、速度、ETA。
 
-## 界面与稳定性
+### 附加内容
+- 字幕：CC / AI 字幕，输出 SRT / ASS / LRC / TXT / JSON。
+- 弹幕：XML / ASS / JSON；选择 XML/JSON 时额外生成 `.danmaku.ass` 供 mpv 自动挂载；ASS 可配置字体、字号、颜色、透明度、显示区域。
+- 封面：不保存 / 仅缓存 / 保存原图 / 保存并嵌入 MP4。
+- 章节：查询 `player/v2` 的 `view_points`，写入 `.chapters.txt` 并嵌入 MP4（MP4 才支持）。
+- NFO：Kodi / Jellyfin / Emby 兼容。
+- 文件命名模板（`%ID_%Desc` 等）、按年/季度归档、文件时间设为发布时间。
 
-- 桌面图标、窗口、托盘和应用内标识已统一为黑底白字的B站风格。
-- 列表分页、快速切页、播放器进度恢复、时间轴预览、评论弹窗、拖拽导入、回收站操作和异步回填均做过竞态与失败提示修复。
-- 采集启动、批量删除和运行中目录迁移增加重入/任务状态保护，避免连点和采集运行时误操作。
+### 账号
+- 「我的」页登录：弹出 B 站官方登录页（支持扫码与密码/短信验证），轮询 Cookie 后保存。
+- Cookie 导出 / 从剪贴板导入、多账号快照切换、退出登录。
+- 关注列表、追番、稍后再看、历史、收藏夹、评论、字幕等登录接口统一使用当前账号。
 
-## 开发
+### 播放器
+- mpv 独立画面窗口 + 透明控制浮层，libmpv 通过命名管道 JSON IPC 控制；mpv 不可用时回退 `<video>`。
+- 自动加载同名字幕与 `.danmaku.ass`；控制条「字幕」「音轨」可切换。
+- 倍速、音量/静音、循环、全屏、小窗、置顶、时间轴截帧预览、截图、GIF 片段导出、转码、自动连播、观看进度续播、自定义快捷键。
+- 本地评论缓存（B 站接口）与相关推荐。
+
+### 系统与维护
+- 无边框自绘标题栏、B 站 PC 浅色主题 + 深色主题、系统托盘（关闭/最小化到托盘）、窗口位置记忆。
+- mpv 组件完整性校验与自动修复（内置国内镜像，SHA256 校验，安装到数据目录）。
+- 任务中心、运行日志、错误概览、采集看板、B 站接口自检。
+
+## 运行与打包
+
+环境：Windows 10/11 x64、Node.js 22+（开发）、ffmpeg（合并/抽帧，默认查找 `D:\ffmpeg\bin\ffmpeg.exe`，可用 `BILIDOWN_FFMPEG` 指定）。
 
 ```powershell
 cd E:\bilidown
-npm start          # 启动桌面版
-npm run scan       # 增量扫描（只处理变化目录）
-npm run scan:full  # 全量重建索引
-npm run lint       # 全部 JS 语法检查
-npm test           # 单元测试（node:test）
-npm run dist       # 生成 Windows 安装包到 release\
+npm install
+npm start          # 启动开发版
+npm run lint       # 34 个文件 / 177 个 IPC 通道语法检查
+npm test           # node:test 单元测试
+npm run dist       # electron-builder 生成 Windows NSIS 安装包到 release\
 ```
 
-安装包：`release\bilidown Setup 0.1.0.exe`，安装时可自选目录，桌面/开始菜单快捷方式为“bilidown”。
+环境变量：
 
-## 目录
-
-| 路径 | 用途 |
+| 变量 | 作用 |
 |---|---|
-| `PRD.md` | 需求文档（自 IDY 继承，平台相关口径见 B 站接口矩阵） |
-| `docs/TECH-DESIGN.md` | 技术设计（自 IDY 继承） |
-| `src/main/bilibili.js` | B 站数据通道：WBI 签名、指纹、扫码登录、DASH 播放流 |
-| `src/main/` | 主进程：窗口、`idy://` 协议、IPC、扫描、配置、日志 |
-| `src/renderer/` | 渲染层：B站风 UI、虚拟网格、播放器、小窗 |
-| `src/main/config.js` | 本地配置（素材根、窗口位置、自动连播） |
-| `src/main/log.js` | 统一错误日志，落 `data/error.log` |
-| `src/main/components.js` | 运行组件校验、镜像下载与自动修复 |
-| `tools/scan.js` | 命令行扫描入口 |
-| `tools/lint.js` | 轻量语法检查 |
-| `test/` | 单元测试 |
-| `data/` | 开发期索引与封面缓存（不提交） |
-| `build/` | 安装包、窗口和托盘图标；可用 `tools/make-icon.ps1` 重新生成 |
-| `release/` | 安装包输出 |
+| `BILI_SOURCE_ROOT` | 素材根目录默认值 |
+| `BILIDOWN_DATA_DIR` | 数据目录覆盖 |
+| `BILIDOWN_FFMPEG` | ffmpeg 可执行文件路径 |
+| `BILIDOWN_MPV` | 指定 mpv.exe 路径 |
+| `BILIDOWN_MPV_URLS` | 追加 mpv 修复包镜像地址（分号分隔） |
+| `BILIDOWN_MPV_DEBUG` | mpv 调试日志 |
 
-## 关键约束
+## 目录结构
 
-- 素材根只读，零写入；程序、索引、缓存、截图均不得落到素材目录
-- 导航仅 7 项：精选/推荐/关注/我的/收藏/历史/设置；不做直播、放映厅、短剧、热点、游戏
-- 首版含小窗播放、本地评论；账号登录已启用
-- 数据结构预留采集器升级空间：`work` 表保留 `douyin_id/year/quarter/mix_id`，新字段以加列迁移
+```text
+E:\bilidown
+├─ src
+│  ├─ main
+│  │  ├─ main.js          主进程：窗口、托盘、协议、177 个 IPC、采集/解析/任务
+│  │  ├─ bilibili.js      B 站接口：WBI/签名、登录态、取流、分块续传、资源解析
+│  │  ├─ library.js       SQLite 库、扫描、对账、下载落盘、附加内容、维护工具
+│  │  ├─ mpv.js           mpv 进程与 IPC、字幕/音轨、浮层窗口
+│  │  ├─ components.js    mpv 组件完整性校验与镜像修复
+│  │  ├─ config.js / log.js / components-config.js
+│  ├─ preload.js          渲染层 API 桥（window.idy，保留旧命名兼容）
+│  ├─ renderer            页面、样式、播放器/小窗/浮层
+├─ build                  图标与打包图标
+├─ vendor/mpv             随包 mpv（打包时进 extraResources）
+├─ tools                  扫描、lint、E2E、播放器烟雾测试等
+├─ test                   node:test 单元测试
+├─ docs                   本项目的 PRD、技术设计、功能清单
+├─ data                   开发期数据（不提交）
+└─ release                打包产物（不提交）
+```
 
-## B 站接口矩阵（自检结果）
+## 数据目录
 
-所有接口共用 `persist:bili` 分区会话，设置页「接口自检」可一键复跑。WBI 签名在主进程 Node 侧用 md5 纯算，无需页内执行脚本。
+- 开发版：`E:\bilidown\data`
+- 安装版：`%APPDATA%\bilidown\data`（可用 `BILIDOWN_DATA_DIR` 或设置页迁移）
+- 主要文件：`library.db`、`config.json`、`bili-cookies.json`、`bili-accounts.json`、`collect-authors.json`、`collect-recent.json`、`error.log`、`backups/`、`cache/`、`components/`。
 
-| 接口 | 路径 | 状态 | 说明 |
-| --- | --- | --- | --- |
-| 作者资料 | `/x/web-interface/card` + `/x/space/navnum` + `/x/relation/stat` | 可用 | 昵称/签名/头像/稿件数/粉丝/关注 |
-| 作品列表 | `/x/space/wbi/arc/search` | 需登录更稳 | 按发布时间倒序分页，带封面/时长/播放/评论/弹幕；匿名易 -352 风控 |
-| 稿件详情 | `/x/web-interface/view` | 可用 | bvid/aid/cid/标题/简介/时长/尺寸/统计/分 P |
-| 播放流 | `/x/player/wbi/playurl` | 需登录 | DASH 分离视频/音频流，ffmpeg 合并；匿名最高 480P |
-| 评论列表 | `/x/v2/reply` | 可用 | 按 aid，含作者/点赞/回复数/时间 |
-| 相关推荐 | `/x/web-interface/related` | 可用 | 每条稿件的相关稿件 |
-| 热门榜 | `/x/web-interface/popular` | 可用 | 综合热门，匿名可取 |
-| 稿件搜索 | `/x/web-interface/wbi/search/type`（video） | 需登录 | WBI 签名 |
-| 用户搜索 | `/x/web-interface/wbi/search/type`（upuser） | 需登录 | 搜索候选 UP 主加入采集列表 |
-| 我的资料 | `/x/web-interface/nav` | 需登录 | 登录后自动可用 |
-| 我的关注 | `/x/relation/followings` | 需登录 | 返回用户列表 |
-| 我的粉丝 | `/x/relation/followers` | 需登录 | 返回用户列表 |
+## 已知限制
 
-登录：`我的`页点「登录」弹出 520×800 窗口加载 bilibili.com，主进程轮询 `SESSDATA`/`DedeUserID` cookie，命中即关闭并显示真实昵称与关注/粉丝数。登录态保存在 `persist:bili` 分区，启动时从 `data/bili-cookies.json` 自动回灌。
+- 仅 Windows x64；无便携模式/自动更新检查。
+- 未实现在线播放：播放器只播本地文件；相关推荐/评论读取 B 站接口并缓存。
+- 互动视频只解析默认分支。
+- B 站旧音频接口（`au`/`am` 歌单/专辑）已下线并返回 404；音乐区内容请用视频 BV/合集链接并选「仅音频」。
+- 国际版取流接口需境外 IP，大陆网络会区域受限并回退 Web。
+- 代理仅支持 HTTP/HTTPS，不支持 SOCKS。
+- 关注列表抽样处理前 20 位 UP 主（每位约 3 条）以降低风控。
+- 外置 aria2c 未随包，需用户自行填写路径。
+- 字幕/高画质/会员内容依赖登录账号权限。
 
-接口实现：主进程 Node 侧用 `electron.net.fetch` 直连 `api.bilibili.com`，会话绑定 `persist:bili` 分区（自动带 SESSDATA / buvid3 / buvid4），WBI 签名纯本地计算，不依赖隐藏窗口。
-
-## 已知坑：外链协议弹窗
-
-B 站网页脚本可能把页面跳到 `bilibili://`、`b23.tv` 等外部协议。`main.js` 里对所有 webContents 拦截非 http(s)/file/idy 协议的 `will-navigate`、`will-frame-navigate`、`setWindowOpenHandler`，命中写 `data/nav-block.log`，避免系统弹出应用选择框。
-
-## 作者资料采集
-
-设置页「作者资料采集 · 采集/更新」会按 MID 拉 `card` + `navnum`，补齐头像（下载缓存到 `data/cache/avatars`）、简介、UID、作品数/粉丝/关注；缺失 MID 的作者用最近 5 条本地稿件的 bvid 逐条反查，已删/私密稿件拿不到就跳过。
-
-作者姓名永远保持本地目录名：`author.name` 只由扫描写入，UP 主改名只更新 `dy_nickname`，作者页标题显示原姓名，副行写「UP 当前昵称：xxx」。
-
-## 数据维护与新能力
-
-- 增量扫描：按作者目录 mtime 跳过未变化目录；`npm run scan` 默认增量，`npm run scan:full` 全量重建；设置页对应「增量更新 / 全量重建」
-- 账号修复中心：设置页 → 账号修复中心，集中列出缺 MID / 缺头像 / 置顶未同步的作者，可粘贴主页链接、搜索候选账号人工确认，并列出本地缺失的置顶作品（打开原片 / 复制链接）
-- 素材根目录：设置页可选择任意目录，目录不可读时首页给出引导卡片而不是空列表
-- 备份与恢复：`data/backups/` 保存 `library-时间戳.db`，设置页可一键备份与恢复
-- 存储分析：按类型/作者统计体积，同尺寸文件比对前 256KB 哈希找重复，给出可释放空间
-- 文案导出：全部作品或单个合集导出 txt（作者 / 标题 / 文案 / 链接）
-- 自动连播：播完自动下一条，可在设置页开关（默认开启）
-- 搜索历史：设置页可一键清空
-- 窗口位置：拖动/缩放后自动保存到 `data/config.json`，下次启动恢复
-- 错误日志：统一写入 `data/error.log`，超过 2MB 自动轮转；未捕获的 Promise 异常也会记录
+更多：见 [docs/PRD.md](docs/PRD.md)、[docs/TECH-DESIGN.md](docs/TECH-DESIGN.md)、[docs/bili-feature-checklist.html](docs/bili-feature-checklist.html)、[CHANGELOG.md](CHANGELOG.md)。
