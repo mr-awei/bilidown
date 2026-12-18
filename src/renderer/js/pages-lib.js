@@ -160,7 +160,7 @@ async function renderSettings() {
         </div>
         <div class="set-group-t">画质与媒体</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">默认清晰度<small>默认 8K/最高，按账号权限自动降级</small></span><span class="v"><select class="ipt" id="csQuality">
+          <div class="panel-row"><span class="k">默认清晰度<small>默认 8K/最高，按账号权限自动降级；1080P+/4K/HDR/杜比/8K 需有效大会员，非会员 B 站只下发 1080P</small></span><span class="v"><select class="ipt" id="csQuality">
             <option value="127">8K / 最高（默认）</option><option value="126">杜比视界</option><option value="125">HDR 真彩</option><option value="120">4K 超清</option><option value="116">1080P 60帧</option><option value="112">1080P+ 高码率</option><option value="80">1080P 高清</option><option value="64">720P</option><option value="32">480P</option>
           </select></span></div>
           <div class="panel-row"><span class="k">编码优先级<small>同分辨率下优先选择的编码</small></span><span class="v"><select class="ipt" id="csCodec"><option value="avc">AVC / H.264（兼容最好）</option><option value="hevc">HEVC / H.265</option><option value="av1">AV1</option></select></span></div>

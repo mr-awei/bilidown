@@ -1121,6 +1121,14 @@ class Library {
   }
 
   // ---------- B 站稿件下载到素材根 ----------
+  static qualityLabel(id, width, height) {
+    const q = Number(id) || 0;
+    const map = { 127: '8K', 126: '杜比视界', 125: 'HDR', 120: '4K', 116: '1080P60', 112: '1080P+', 80: '1080P', 74: '720P60', 64: '720P', 32: '480P', 16: '360P' };
+    if (map[q]) return map[q];
+    const h = Number(height) || 0;
+    return h >= 4320 ? '8K' : h >= 2160 ? '4K' : h >= 1080 ? '1080P' : h > 0 ? h + 'P' : '';
+  }
+
   static safeName(s) {
     return String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   }
@@ -1366,6 +1374,7 @@ class Library {
         if (detail) { cid = cid || Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
       }
       const qn = Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127;
+      let pickedQuality = 0, pickedWidth = Number(item.width) || 0, pickedHeight = Number(item.height) || 0;
       const dash = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra }).catch(() => null);
       if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
       const codecPref = String(opts.codecPriority || 'avc').toLowerCase();
@@ -1376,7 +1385,14 @@ class Library {
         return /^avc|avc1/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
       };
       const qWant = Number(opts.quality) || 127;
-      const qScore = (x) => (qWant === 126 && x.id === 126) || (qWant === 125 && x.id === 125) ? 1 : 0;
+      // 同等分辨率下优先更高的 B 站清晰度等级（8K>杜比>HDR>4K>1080P60>1080P+>1080P），
+      // 再按用户选择的编码偏好与码率挑选，避免默认编码偏好把 HDR/高码率流压掉
+      const qScore = (x) => {
+        const id = Number(x.id) || 0;
+        if (qWant === 126) return id === 126 ? 2000 : id === 125 ? 1000 : id;
+        if (qWant === 125) return id === 125 ? 2000 : id === 126 ? 1000 : id;
+        return id;
+      };
       const vList = (dash.videos || []).slice().sort((a, b) => {
         const ha = Number(a.height) || 0, hb = Number(b.height) || 0;
         if (hb !== ha) return hb - ha;
@@ -1408,6 +1424,9 @@ class Library {
       }
       const v = (usePick && usePick.videoKey && vList.find((x) => pickKey(x) === usePick.videoKey)) || vList[0];
       if (mediaMode !== 'audio' && (!v || !v.url)) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
+      pickedQuality = Number((v && v.id) || dash.quality || 0);
+      pickedWidth = Number((v && v.width) || item.width || 0);
+      pickedHeight = Number((v && v.height) || item.height || 0);
       const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, '') + (item.cid ? '-' + item.cid : ''));
       await fsp.mkdir(tmpDir, { recursive: true });
       try {
@@ -1522,9 +1541,13 @@ class Library {
         video_url=CASE WHEN excluded.video_url<>'' THEN excluded.video_url ELSE video_url END`)
       .run(workId, authorId, authorName, awemeId, 'video', title, fileName, relPath,
         file, size, Date.now(), coverPath, ct, usedUrl, Number(item.durationMs) || 0, ct, yq[0], yq[1]);
+    if (pickedWidth || pickedHeight) {
+      try { this.db.prepare('UPDATE work SET width=?,height=? WHERE id=?').run(pickedWidth, pickedHeight, workId); } catch { }
+    }
     this.refreshCounts();
-    onProgress({ phase: 'done', percent: 100 });
-    return { ok: true, kind: item.kind === 'audio' || mediaMode === 'audio' ? 'audio' : 'video', workId, file, size, md: needMd, extras };
+    const qualityLabel = Library.qualityLabel(pickedQuality, pickedWidth, pickedHeight);
+    onProgress({ phase: 'done', percent: 100, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight });
+    return { ok: true, kind: item.kind === 'audio' || mediaMode === 'audio' ? 'audio' : 'video', workId, file, size, md: needMd, extras, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight };
   }
 
   // ---------- 归档整理：把作品移进 作者/年份 目录 ----------

@@ -723,7 +723,7 @@ class Bilibili {
         const dash = data.dash;
         if (!dash) {
           const durl = (data.durl || []).map((x) => ({ url: x.url, bandwidth: x.size || 0, width: 0, height: 0, codecs: '' }));
-          return { videos: durl, audios: [], quality: data.quality, format: data.format };
+          return { videos: durl, audios: [], quality: data.quality, acceptQuality: data.accept_quality || [], acceptDescription: data.accept_description || [], format: data.format };
         }
         const pick = (arr) => (arr || []).map((x) => ({
           id: x.id || 0,
@@ -733,7 +733,11 @@ class Bilibili {
           bandwidth: x.bandwidth || 0, width: x.width || 0, height: x.height || 0,
           codecs: x.codecs || '', mimeType: x.mimeType || x.mime_type,
         })).sort((a, b) => b.bandwidth - a.bandwidth);
-        return { videos: pick(dash.video), audios: pick(dash.audio), quality: data.quality, format: 'dash', duration: dash.duration };
+        return {
+          videos: pick(dash.video), audios: pick(dash.audio), quality: data.quality, format: 'dash', duration: dash.duration,
+          acceptQuality: data.accept_quality || [], acceptDescription: data.accept_description || [],
+          supportFormats: (data.support_formats || []).map((f) => ({ quality: f.quality, description: f.new_description || f.display_desc || '' })),
+        };
       };
       const web = () => this.http('/x/player/wbi/playurl', {
         bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json', ...extras,
@@ -1050,6 +1054,13 @@ class Bilibili {
   }
 
   _self() { return this.self(); }
+
+  // 当前账号会员状态：1080P+/4K/HDR/杜比/8K 由 B 站服务端按有效大会员权限下发
+  async vipInfo() {
+    const data = await this.http('/x/web-interface/nav').catch(() => null);
+    if (!data || !data.isLogin) return { login: false, active: false, type: 0, status: 0 };
+    return { login: true, active: Number(data.vipStatus) === 1, type: Number(data.vipType) || 0, status: Number(data.vipStatus) || 0 };
+  }
 
   // 关注列表（B站接口 /x/relation/followings）
   async following(offset = 0, count = 20) {

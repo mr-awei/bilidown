@@ -2551,6 +2551,7 @@ app.whenReady().then(async () => {
     if (collectState.running) return { ok: false, error: '已有采集任务在进行中' };
     if (!lib.sourceRoot) return { ok: false, error: '尚未设置素材根目录' };
     const st = collectSettings();
+    let qualityNotice = '';
     if (opt.limit !== undefined && opt.limit !== null && opt.limit !== '') st.maxNew = Math.max(0, Number(opt.limit) || 0);
     if (opt.skipExisting !== undefined) st.skipExisting = !!opt.skipExisting;
     if (opt.forceAll !== undefined) st.forceAll = !!opt.forceAll;
@@ -2571,6 +2572,14 @@ app.whenReady().then(async () => {
     const pace = { pageMin: PACE.pageMin * gapK, pageSpan: PACE.pageSpan * gapK, itemMin: PACE.itemMin * gapK, itemSpan: PACE.itemSpan * gapK, authorMin: PACE.authorMin * gapK, authorSpan: PACE.authorSpan * gapK };
     // 采集期间把B站请求的最小间隔拉大，结束再恢复
     if (dy.setPacing) dy.setPacing(650 * gapK);
+    if (Number(st.quality) > 80) {
+      const vip = await dy.vipInfo().catch(() => null);
+      if (vip && !vip.active) {
+        qualityNotice = vip.login
+          ? '当前账号大会员未生效，B站只下发 1080P；1080P+/4K/HDR/杜比/8K 需有效大会员'
+          : '当前未登录，B站只下发低清晰度；1080P+/4K/HDR/8K 需登录有效大会员';
+      }
+    }
     const task = taskStart('collect', `采集 ${targets.length} 个目标`, { total: targets.length, cancelable: true });
     const report = [];
     let downloaded = 0, skipped = 0, failed = 0, downloadFailed = 0, worksSeen = 0;
@@ -2580,7 +2589,7 @@ app.whenReady().then(async () => {
     const summary = {
       stopped: false, riskAbort: false, riskReason: '', mode: fullScan ? 'full' : 'incremental',
       error: '', authors: { total: 0, ok: 0, fail: 0, stopped: 0 },
-      works: 0, downloaded: 0, skipped: 0, downloadFailed: 0, errors: [], startedAt: Date.now(), finishedAt: 0,
+      works: 0, downloaded: 0, skipped: 0, downloadFailed: 0, errors: [], startedAt: Date.now(), finishedAt: 0, qualityNotice: '',
     };
     const recordAuthor = (name, status, reason) => {
       if (status === 'ok') summary.authors.ok++;
@@ -2606,6 +2615,7 @@ app.whenReady().then(async () => {
       summary.skipped = skipped;
       summary.downloadFailed = downloadFailed;
       summary.finishedAt = Date.now();
+      summary.qualityNotice = qualityNotice;
       try { broadcast('collect:done', summary); } catch { }
       return summary;
     };
@@ -2891,7 +2901,7 @@ app.whenReady().then(async () => {
               const res = await downloadOne(full, dir, t.secUid, true, onProg);
               downloaded++; fresh++; pageFresh++;
               if (diskIds) diskIds.add(String(it.awemeId));
-              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
               push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
             } catch (err) {
               failed++; downloadFailed++; fresh++; pageFresh++; authorFailed++; pageFailed++; lastErrMsg = err.message;
@@ -3037,7 +3047,7 @@ app.whenReady().then(async () => {
             try {
               const res = await downloadOne(full, dir, '', false, onProg);
               downloaded++;
-              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
               push({ target: full.awemeId, ok: true, title: full.desc || full.title, author: full.nickname });
             } catch (err) {
               failed++; downloadFailed++; lastErrMsg = err.message;
@@ -3114,7 +3124,7 @@ app.whenReady().then(async () => {
               try {
                 const res = await downloadOne(full, singleDir, '', false, pProg, pick);
                 downloaded++;
-                recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+                recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
                 push({ target: item.awemeId + (parts.length > 1 ? ' P' + pg.page : ''), ok: true, title: full.desc, author: item.nickname });
               } catch (err) {
                 failed++; downloadFailed++;
@@ -3127,7 +3137,7 @@ app.whenReady().then(async () => {
             try {
               const res = await downloadOne(item, singleDir, '', false, sProg, pick);
               downloaded++;
-              recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+              recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0 });
               recentSave();
               push({ target: t.raw, ok: true, title: item.desc || item.title, author: item.nickname });
             } catch (err) {
@@ -3151,11 +3161,11 @@ app.whenReady().then(async () => {
       taskFinish(task, stoppedNow ? 'cancelled' : (downloadFailed && !downloaded ? 'error' : 'done'), note);
       if (downloaded) broadcast('library:reloaded', { at: Date.now(), reason: 'collect' });
       const doneSummary = finalizeSummary('');
-      return { ok: true, downloaded, skipped, failed, downloadFailed, report, summary: doneSummary };
+      return { ok: true, downloaded, skipped, failed, downloadFailed, report, summary: doneSummary, qualityNotice };
     } catch (err) {
       taskFinish(task, 'error', err.message);
       const doneSummary = finalizeSummary(err.message);
-      return { ok: false, error: err.message, downloaded, skipped, failed, downloadFailed, report, summary: doneSummary };
+      return { ok: false, error: err.message, downloaded, skipped, failed, downloadFailed, report, summary: doneSummary, qualityNotice };
     } finally {
       recentSave();
       collectState.running = false;
@@ -3185,6 +3195,7 @@ app.whenReady().then(async () => {
       ok: true, bvid: d.awemeId, title: d.desc || d.title || '', pages: (d.pages || []).map((p) => ({ page: p.page, part: p.part || '', duration: p.duration || 0 })),
       videos: dash.videos.map((x) => ({ key: key(x), id: x.id || 0, height: x.height || 0, width: x.width || 0, codecs: x.codecs || '', bandwidth: x.bandwidth || 0 })),
       audios: (dash.audios || []).map((x) => ({ key: key(x), id: x.id || 0, codecs: x.codecs || '', bandwidth: x.bandwidth || 0 })),
+      currentQuality: dash.quality || 0, acceptQuality: dash.acceptQuality || [], acceptDescription: dash.acceptDescription || [],
     };
   });
   // 作者列表多选批量采集：一次把选中的作者全部作品采下来

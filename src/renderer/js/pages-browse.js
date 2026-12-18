@@ -311,7 +311,7 @@ async function renderCollect() {
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
       const st = document.createElement('div');
       let txt = '准备下载…', cls = 'cl-st-run';
-      if (r.status === 'done') { txt = '下载成功'; cls = 'cl-st-ok'; }
+      if (r.status === 'done') { txt = '下载成功' + (r.qualityLabel ? ` · ${r.qualityLabel}` : ''); cls = 'cl-st-ok'; }
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
@@ -588,7 +588,7 @@ async function renderCollect() {
       const r = await window.idy.dyCollect({ text, streamPick }).catch((err) => ({ ok: false, error: err.message }));
       if (!btn.isConnected) return;   // 已离开采集页，别再操作旧页面
       if (!r || !r.ok) { $('#collectSum').textContent = ''; return toast('采集失败：' + ((r && r.error) || '未知原因')); }
-      $('#collectSum').textContent = `下载 ${r.downloaded} · 跳过 ${r.skipped} · 失败 ${r.failed}`;
+      $('#collectSum').textContent = `下载 ${r.downloaded} · 跳过 ${r.skipped} · 失败 ${r.failed}` + (r.qualityNotice ? ` · ${r.qualityNotice}` : '');
       toast(`采集完成：下载 ${r.downloaded} 条`);
       await refreshRecent();
       await refreshAuthors();
