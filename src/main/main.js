@@ -1667,6 +1667,7 @@ app.whenReady().then(async () => {
     forceAll: false,    // 日常也强制翻完作者全部作品（慢，风控风险更高）
     incrementalPages: 2, // 增量模式连续多少页全部已存在后追到历史位置
     maxDur: 0,          // 视频最大时长（秒，0 不限）
+    minPlays: 0,        // 最低播放量（0 = 不限）
     byYear: true,       // 按年度建子目录
     byQuarter: true,    // 按季度建子目录（需先开分年）
     tpl: '%ID_%Desc',   // 文件名模板
@@ -1687,6 +1688,7 @@ app.whenReady().then(async () => {
     coverMode: 'none',  // none / cache=缓存 / save=保存原图 / embed=保存并嵌入视频
     subtitles: false, subtitleFormat: 'srt',
     danmaku: false, danmakuFormat: 'xml',
+    userAgent: '',       // 自定义 User-Agent，留空用内置 Chrome UA
     dmFontSize: 36, dmOpacity: 85, dmColor: '#ffffff', dmFont: 'Microsoft YaHei', dmArea: 100,
     chapters: false, nfo: false,
     speedLimitKB: 0,    // 单任务限速 KB/s，0=不限
@@ -1704,6 +1706,7 @@ app.whenReady().then(async () => {
     o.maxPages = Math.max(0, Math.min(100000, Math.round(Number(o.maxPages) || 0)));
     o.incrementalPages = Math.max(1, Math.min(10, Math.round(Number(o.incrementalPages) || 2)));
     o.minLikes = Math.max(0, Math.round(Number(o.minLikes) || 0));
+    o.minPlays = Math.max(0, Math.round(Number(o.minPlays) || 0));
     o.retries = Math.max(1, Math.min(8, Math.round(Number(o.retries) || 3)));
   o.concurrency = Math.max(1, Math.min(8, Math.round(Number(o.concurrency) || 3)));
     o.excludeWords = String(o.excludeWords || '').slice(0, 300);
@@ -1725,6 +1728,7 @@ app.whenReady().then(async () => {
     o.dmColor = /^#[0-9a-fA-F]{6}$/.test(String(o.dmColor || '')) ? String(o.dmColor) : '#ffffff';
     o.dmFont = String(o.dmFont || 'Microsoft YaHei').replace(/[^\w\u4e00-\u9fa5 -]/g, '').trim().slice(0, 40) || 'Microsoft YaHei';
     o.dmArea = Math.max(20, Math.min(100, Math.round(Number(o.dmArea) || 100)));
+    o.userAgent = String(o.userAgent || '').replace(/[\r\n]/g, '').trim().slice(0, 200);
     o.speedLimitKB = Math.max(0, Math.min(204800, Math.round(Number(o.speedLimitKB) || 0)));
     o.threads = Math.max(1, Math.min(8, Math.round(Number(o.threads) || 4)));
     o.aria2c = String(o.aria2c || '').trim().slice(0, 260);
@@ -1736,7 +1740,7 @@ app.whenReady().then(async () => {
     return o;
   }
   function applyNetSettings(st) {
-    try { dy.setNetOptions({ speedLimitKB: st.speedLimitKB, proxy: st.proxy, playApi: st.apiMode, playExtra: st.playExtra }); } catch { }
+    try { dy.setNetOptions({ speedLimitKB: st.speedLimitKB, proxy: st.proxy, playApi: st.apiMode, playExtra: st.playExtra, ua: st.userAgent }); } catch { }
     try {
       const proxy = String(st.proxy || '').trim();
       const opt = proxy ? { proxyRules: proxy, proxyBypassRules: '<local>;localhost;127.0.0.1' } : { mode: 'direct' };
@@ -2424,7 +2428,9 @@ app.whenReady().then(async () => {
     const fb1 = url.match(/space\.bilibili\.com\/(\d{5,12})\/bangumi/i);
     if (fb1) return { type: 'bangumiFollow', id: fb1[1], raw: line, alias };
     // 动态 / 图文动态里的视频
-    const dyn = url.match(/(?:t\.bilibili\.com|bilibili\.com\/opus)\/(\d{5,20})/i);
+    const opus = url.match(/bilibili\.com\/opus\/(\d{5,20})/i);
+    if (opus) return { type: 'opus', id: opus[1], raw: line, alias };
+    const dyn = url.match(/t\.bilibili\.com\/(\d{5,20})/i);
     if (dyn) return { type: 'dynamic', id: dyn[1], raw: line, alias };
     // 合集 / 系列：space.bilibili.com/{mid}/lists/{sid}?type=season|series
     const col = url.match(/space\.bilibili\.com\/(\d{5,12})\/lists\/(\d+)/i);
@@ -2435,12 +2441,14 @@ app.whenReady().then(async () => {
     // 旧版合集详情页：collectiondetail?...sid=xxx&mid=xxx
     const cd = url.match(/collectiondetail[^#]*[?&](?:sid|season_id)=(\d+)[^#]*[?&](?:mid|up_mid)=(\d+)/i);
     if (cd) return { type: 'collection', id: 'season:' + cd[2] + ':' + cd[1], mid: cd[2], sid: cd[1], sub: 'season', raw: line, alias };
+    // 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看（必须先于作者空间匹配）
+    const fav = url.match(/[?&]fid=(\d+)/i) || url.match(/medialist\/detail\/ml(\d+)/i) || url.match(/bilibili\.com\/list\/ml(\d+)/i);
+    if (fav) return { type: 'favlist', id: fav[1], raw: line, alias };
+    const favAll = url.match(/space\.bilibili\.com\/(\d{5,12})\/favlist/i);
+    if (favAll) return { type: 'favAll', id: favAll[1], raw: line, alias };
     // 作者空间：space.bilibili.com/123456（可带 /fans /following 等后缀）
     const user = url.match(/space\.bilibili\.com\/(\d{5,12})/i);
     if (user) return { type: 'author', secUid: user[1], raw: line, alias };
-    // 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看
-    const fav = url.match(/[?&]fid=(\d+)/i) || url.match(/medialist\/detail\/ml(\d+)/i);
-    if (fav) return { type: 'favlist', id: fav[1], raw: line, alias };
     if (/\/watchlater|watchlater/i.test(url)) return { type: 'watchlater', raw: line, alias };
     if (/history/i.test(url) && /bilibili\.com/i.test(url)) return { type: 'history', raw: line, alias };
     if (/\/popular(?:\/|$|\?)/i.test(url) && !/series/i.test(url)) return { type: 'popular', raw: line, alias };
@@ -2453,6 +2461,8 @@ app.whenReady().then(async () => {
     if (ss) return { type: 'bangumi', id: ss[1], raw: line, alias };
     const cheese = url.match(/\/cheese\/play\/ss(\d+)/i);
     if (cheese) return { type: 'cheese', id: cheese[1], raw: line, alias };
+    const md = url.match(/\/bangumi\/media\/md(\d+)/i);
+    if (md) return { type: 'bangumi', id: '', mdId: md[1], raw: line, alias };
     // 音乐专辑（am id）
     const am = url.match(/\/audio\/am(\d+)/i) || url.match(/music\/album\/(\d+)/i) || url.match(/[?&]album_id=(\d+)/i);
     if (am) return { type: 'audioAlbum', id: am[1], raw: line, alias };
@@ -2632,6 +2642,7 @@ app.whenReady().then(async () => {
       if (endMs && t && t > endMs) return '晚于结束日期';
       if (st.skipTop && it.isTop) return '设置跳过置顶作品';
       if (st.minLikes && Number(it.likes || 0) < st.minLikes) return `点赞低于 ${st.minLikes}`;
+      if (st.minPlays && Number(it.plays || 0) < st.minPlays) return `播放低于 ${st.minPlays}`;
       if (exWords.length && exWords.some((w) => String(it.desc || '').includes(w))) return '命中排除关键词';
       if (st.maxDur && Number(it.durationMs) > st.maxDur * 1000) return `时长超过 ${st.maxDur} 秒`;
       return '';
@@ -2992,7 +3003,7 @@ app.whenReady().then(async () => {
         if (t.type === 'unknown') { push({ target: t.raw, ok: false, reason: '无法识别为作者或作品链接' }); failed++; continue; }
         if (t.type === 'author') { authorTargets.push(t); continue; }
         // 资源列表型：收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 音频 / 番剧 / 课程
-        if (['favlist', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'audioAlbum', 'bangumi', 'cheese', 'following', 'bangumiFollow', 'dynamic', 'collection'].includes(t.type)) {
+        if (['favlist', 'favAll', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'audioAlbum', 'bangumi', 'cheese', 'following', 'bangumiFollow', 'dynamic', 'opus', 'collection'].includes(t.type)) {
           let list = [];
           try {
             if ((t.type === 'bangumi' || t.type === 'cheese') && t.epId) list = await dy.resource(t.type, t.id || '', 'ep' + t.epId);

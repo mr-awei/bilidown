@@ -148,6 +148,7 @@ async function renderSettings() {
         <div class="set-group-t">内容过滤</div>
         <div class="panel">
           <div class="panel-row"><span class="k">最低点赞数<small>低于该点赞数的作品跳过，0 = 不限</small></span><span class="v"><input id="csMinLikes" type="number" min="0" step="100" value="${Number(cs.minLikes) || 0}" style="width:100px"><span class="muted">赞</span></span></div>
+<div class="panel-row"><span class="k">最低播放量<small>低于该播放量的作品跳过，0 = 不限</small></span><span class="v"><input id="csMinPlays" type="number" min="0" step="1000" value="${Number(cs.minPlays) || 0}" style="width:110px"><span class="muted">播放</span></span></div>
           <div class="panel-row"><span class="k">文案排除关键词<small>文案里含任一关键词就跳过，多个用逗号或空格分隔</small></span><span class="v"><input id="csExWords" value="${esc(cs.excludeWords || '')}" placeholder="例如：广告, 直播预告" style="width:240px"></span></div>
           <div class="panel-row"><span class="k">置顶作品</span><span class="v"><label><input id="csSkipTop" type="checkbox" ${ck('skipTop')}> 跳过置顶作品（不下载）</label></span></div>
         </div>
@@ -182,6 +183,7 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">自定义播放参数<small>追加到 playurl 请求，格式 k=v&k2=v2，最多 12 项</small></span><span class="v"><input id="csPlayExtra" value="${esc(cs.playExtra || '')}" placeholder="try_look=1&platform=pc" style="width:240px"></span></div>
           <div class="panel-row"><span class="k">单任务限速<small>KB/s，0 = 不限速</small></span><span class="v"><input id="csSpeedLimit" type="number" min="0" max="204800" step="128" value="${Number(cs.speedLimitKB) || 0}" style="width:100px"><span class="muted">KB/s</span></span></div>
           <div class="panel-row"><span class="k">代理设置<small>支持 http:// 或 https://（可带账号密码），留空=直连；同时作用于接口、下载与播放器</small></span><span class="v"><input id="csProxy" value="${esc(cs.proxy || '')}" placeholder="http://127.0.0.1:7890" style="width:240px"></span></div>
+<div class="panel-row"><span class="k">自定义 User-Agent<small>留空使用内置 Chrome UA；修改后对接口、下载与登录窗口生效</small></span><span class="v"><input id="csUA" value="${esc(cs.userAgent || '')}" placeholder="留空 = 默认 UA" style="width:260px"></span></div>
         </div>
         <div class="set-group-t">节奏与去重</div>
         <div class="panel">
@@ -266,6 +268,7 @@ async function renderSettings() {
     endDate: $('#csEnd').value || '',
     maxDur: Math.max(0, Number($('#csMaxDur').value) || 0),
     minLikes: Math.max(0, Number($('#csMinLikes').value) || 0),
+    minPlays: Math.max(0, Math.round(Number($('#csMinPlays').value) || 0)),
     excludeWords: $('#csExWords').value.trim().slice(0, 300),
     skipTop: $('#csSkipTop').checked,
     maxPages: Math.max(0, Math.min(300, Number($('#csMaxPages').value) || 0)),
@@ -297,6 +300,7 @@ async function renderSettings() {
     apiMode: $('#csApiMode').value,
     playExtra: $('#csPlayExtra').value.trim().slice(0, 300),
     proxy: $('#csProxy').value.trim().slice(0, 200),
+    userAgent: ($('#csUA').value || '').trim().slice(0, 200),
     tpl: $('#csTpl').value.trim() || '%ID_%Desc',
     descLen: Math.max(0, Math.min(200, Number($('#csDescLen').value) || 0)),
     gap: Math.max(300, Math.min(8000, Number($('#csGap').value) || 1200)),

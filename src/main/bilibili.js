@@ -83,6 +83,7 @@ class Bilibili {
     if (o.proxy !== undefined) this.proxy = String(o.proxy || '').trim();
     if (o.playApi !== undefined) this.playApi = ['web', 'tv', 'app', 'intl'].includes(String(o.playApi)) ? String(o.playApi) : 'web';
     if (o.playExtra !== undefined) this.playExtra = String(o.playExtra || '').trim().slice(0, 300);
+    if (o.ua !== undefined) this.userAgent = String(o.ua || '').replace(/[\r\n]/g, '').trim().slice(0, 200);
   }
 
   // 主进程启动 / showWindow 前预热：播种指纹 + 取 WBI 密钥（不建后台窗口）
@@ -158,7 +159,7 @@ class Bilibili {
     try { if (fs.existsSync(tmp)) resumeAt = fs.statSync(tmp).size || 0; } catch { resumeAt = 0; }
     return await new Promise((resolve, reject) => {
       const headers = {
-        'User-Agent': UA, Referer: referer, Origin: 'https://www.bilibili.com',
+        'User-Agent': this.userAgent || UA, Referer: referer, Origin: 'https://www.bilibili.com',
         Accept: '*/*', 'Accept-Encoding': 'identity',
       };
       if (cookie) headers.Cookie = cookie;
@@ -227,7 +228,7 @@ class Bilibili {
       try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { return reject(new Error('下载地址无效')); }
       const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
       const cookie = await this.cookieHeader(u.href).catch(() => '');
-      const headers = { 'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=' + start + '-' + end };
+      const headers = { 'User-Agent': this.userAgent || UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=' + start + '-' + end };
       if (cookie) headers.Cookie = cookie;
       const ro = { method: 'GET', headers };
       if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
@@ -257,9 +258,9 @@ class Bilibili {
     return 0;
   }
 
-  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes) {
+  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes, append = false) {
     const { res } = await this._rangeOpen(url, start, end, timeoutMs);
-    const ws = fs.createWriteStream(outFile);
+    const ws = fs.createWriteStream(outFile, { flags: append ? 'a' : 'w' });
     let got = 0;
     res.on('data', (c) => { got += c.length; if (onBytes) onBytes(c.length); });
     await pipeline(res, ws);
@@ -284,7 +285,22 @@ class Bilibili {
       return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress });
     }
     const partDir = dest + '.chunks';
-    try { fs.rmSync(partDir, { recursive: true, force: true }); fs.mkdirSync(partDir, { recursive: true }); } catch { }
+    const pathMod2 = require('node:path');
+    const metaFile = pathMod2.join(partDir, 'meta.json');
+    let canResume = false;
+    try {
+      if (fs.existsSync(metaFile)) {
+        const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+        canResume = !!(meta && Number(meta.total) === total && Number(meta.n) === n);
+      }
+    } catch { canResume = false; }
+    try {
+      if (!canResume) {
+        fs.rmSync(partDir, { recursive: true, force: true });
+        fs.mkdirSync(partDir, { recursive: true });
+        fs.writeFileSync(metaFile, JSON.stringify({ total, n }), 'utf8');
+      } else fs.mkdirSync(partDir, { recursive: true });
+    } catch { }
     const chunk = Math.ceil(total / n);
     const sizes = new Array(n).fill(0);
     let lastEmit = 0;
@@ -302,14 +318,30 @@ class Bilibili {
         const end = Math.min(total - 1, start + chunk - 1);
         if (end < start) continue;
         const pf = require('node:path').join(partDir, 'p' + i);
+        const len = end - start + 1;
         tasks.push((async () => {
           let lastErr = null;
-          for (let a = 0; a < 2; a++) {
+          let have = 0;
+          try { have = fs.existsSync(pf) ? fs.statSync(pf).size : 0; } catch { have = 0; }
+          if (have > len) { have = 0; try { fs.rmSync(pf, { force: true }); } catch { } }
+          sizes[i] = have;
+          if (have === len) { emit(); return; }
+          for (let a = 0; a < 3; a++) {
             try {
-              sizes[i] = 0;
-              await this._downloadChunk(url, start, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); });
+              if (have < len) {
+                await this._downloadChunk(url, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0);
+              }
+              let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
+              if (now !== len) throw new Error('分片长度不完整');
+              sizes[i] = len; emit();
               return;
-            } catch (e) { lastErr = e; sizes[i] = 0; try { fs.rmSync(pf, { force: true }); } catch { } await sleep(500 + a * 800); }
+            } catch (e) {
+              lastErr = e;
+              try { have = fs.existsSync(pf) ? Math.min(len, fs.statSync(pf).size) : 0; } catch { have = 0; }
+              sizes[i] = have;
+              if (have >= len) return;
+              await sleep(500 + a * 800);
+            }
           }
           throw lastErr || new Error('分片下载失败');
         })());
@@ -359,7 +391,7 @@ class Bilibili {
       '--continue=true', '--allow-overwrite=true', '--auto-file-renaming=false',
       '--file-allocation=none', '--summary-interval=0', '--console-log-level=warn',
       '--max-connection-per-server=' + n, '--split=' + n, '--min-split-size=1M',
-      '--header=User-Agent: ' + UA, '--header=Referer: ' + REFERER, '--header=Origin: https://www.bilibili.com',
+      '--header=User-Agent: ' + (this.userAgent || UA), '--header=Referer: ' + REFERER, '--header=Origin: https://www.bilibili.com',
     ];
     if (cookie) args.push('--header=Cookie: ' + cookie);
     if (this.proxy) args.push('--all-proxy=' + this.proxy);
@@ -468,7 +500,7 @@ class Bilibili {
     }
     const url = API + pathName + (query ? '?' + query : '');
     const headers = {
-      'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com',
+      'User-Agent': this.userAgent || UA, Referer: REFERER, Origin: 'https://www.bilibili.com',
       Accept: 'application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9',
       Cookie: await this.cookieHeader(url),
     };
@@ -507,7 +539,7 @@ class Bilibili {
       const exist = await this.ses.cookies.get({ domain: '.bilibili.com' });
       if (exist.some((c) => c.name === 'buvid3')) return;
       const res = await this.raw(API + '/x/frontend/finger/spi', {
-        headers: { 'User-Agent': UA, Referer: REFERER },
+        headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER },
       }).catch(() => null);
       const json = res ? JSON.parse(res.text || '{}') : null;
       const d = json && json.data;
@@ -525,7 +557,7 @@ class Bilibili {
     let data = null;
     try {
       const res = await this.raw(API + '/x/web-interface/nav', {
-        headers: { 'User-Agent': UA, Referer: REFERER, Accept: 'application/json', Cookie: await this.cookieHeader(API + '/x/web-interface/nav') },
+        headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER, Accept: 'application/json', Cookie: await this.cookieHeader(API + '/x/web-interface/nav') },
       }).catch(() => null);
       let json = null;
       try { json = res ? JSON.parse(res.text || '') : null; } catch { json = null; }
@@ -726,7 +758,7 @@ class Bilibili {
         const qs = Object.keys(params).sort().map((k) => k + '=' + encodeURIComponent(String(params[k]))).join('&');
         const url = API + '/x/player/playurl?' + qs + '&sign=' + md5(qs + secret);
         try {
-          const res = await this.raw(url, { headers: { 'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: 'application/json', Cookie: await this.cookieHeader(url) } });
+          const res = await this.raw(url, { headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: 'application/json', Cookie: await this.cookieHeader(url) } });
           const json = JSON.parse(res.text || '{}');
           if (json.code !== 0 || !json.data) throw new Error(json.message || '接口返回异常');
           data = json.data;
@@ -756,7 +788,7 @@ class Bilibili {
         let u = String(s.subtitle_url || '');
         if (!u) continue;
         if (u.startsWith('//')) u = 'https:' + u;
-        const res = await this.raw(u, { headers: { 'User-Agent': UA, Referer: REFERER, Cookie: await this.cookieHeader(u).catch(() => '') } }).catch(() => null);
+        const res = await this.raw(u, { headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER, Cookie: await this.cookieHeader(u).catch(() => '') } }).catch(() => null);
         if (!res || res.status !== 200) continue;
         let j = null; try { j = JSON.parse(res.text); } catch { continue; }
         const body = (j && j.body) || [];
@@ -784,7 +816,7 @@ class Bilibili {
   async danmaku(cid) {
     if (!cid) return [];
     const u = 'https://comment.bilibili.com/' + Number(cid) + '.xml';
-    const res = await this.raw(u, { headers: { 'User-Agent': UA, Referer: REFERER, 'Accept-Encoding': 'identity' } }).catch(() => null);
+    const res = await this.raw(u, { headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER, 'Accept-Encoding': 'identity' } }).catch(() => null);
     if (!res || res.status !== 200 || !res.buf) return [];
     let buf = res.buf;
     if (buf.length > 2 && buf[0] !== 0x3c) {
@@ -844,6 +876,16 @@ class Bilibili {
       }
       return out;
     }
+    if (kind === 'favAll') {
+      const mid = String(id || '').replace(/\D/g, '');
+      const fl = await this.http('/x/v3/fav/folder/created/list-all', { up_mid: mid });
+      const folders = ((fl && fl.list) || []).slice(0, 30);
+      const out = [];
+      for (const f of folders) {
+        try { const arr = await this.resource('favlist', String(f.id), ''); out.push(...arr); } catch { }
+      }
+      return out;
+    }
     if (kind === 'favlist') {
       const fid = String(id || '').replace(/\D/g, '');
       const out = [];
@@ -888,11 +930,21 @@ class Bilibili {
       let seasonId = String(id || '').replace(/\D/g, '');
       let epId = '';
       const m = String(raw || '').match(/ep(\d+)/i); if (m) epId = m[1];
-      if (epId && !seasonId) {
+      const mdM = String(raw || '').match(/\/md(\d+)|media_id=(\d+)/i);
+      const mediaId = mdM ? (mdM[1] || mdM[2]) : '';
+      if (epId && !seasonId && !mediaId) {
         const ep = await this.http('/pgc/view/web/season', { ep_id: epId }).catch(() => null);
         seasonId = ep && ep.season_id ? String(ep.season_id) : '';
       }
-      const d = await this.http('/pgc/view/web/season', seasonId ? { season_id: seasonId } : { ep_id: epId });
+      // md 链接：season 接口不认 media_id，从番剧页面抓 season_id
+      if (mediaId && !seasonId) {
+        const pr = await this.raw('https://www.bilibili.com/bangumi/media/md' + mediaId + '/', {
+          headers: { 'User-Agent': this.userAgent || UA, Referer: REFERER, Cookie: await this.cookieHeader('https://www.bilibili.com').catch(() => '') },
+        }).catch(() => null);
+        const mm = pr && String(pr.text || '').match(/season_id["\\:=\s]+(\d+)/);
+        if (mm) seasonId = mm[1];
+      }
+      const d = await this.http('/pgc/view/web/season', seasonId ? { season_id: seasonId } : (mediaId ? { media_id: mediaId } : { ep_id: epId }));
       const eps = ((d && d.episodes) || []).filter((e) => epId ? String(e.ep_id) === epId : true);
       return eps.map((e) => ({
         awemeId: 'ep' + e.ep_id, aid: e.aid || 0, cid: e.cid || 0, epId: e.ep_id || '', pgc: true,
@@ -915,10 +967,18 @@ class Bilibili {
         coverUrl: e.cover || d.cover || '', durationMs: Number(e.duration || 0) * 1000, createTime: 0,
       }));
     }
-    if (kind === 'dynamic') {
-      const id = String(id || '').replace(/\D/g, '');
-      const d = await this.http('/x/polymer/web-dynamic/v1/detail', { id });
-      const item = d && d.item;
+    if (kind === 'dynamic' || kind === 'opus') {
+      const dynId = String(id || '').replace(/\D/g, '');
+      if (!dynId) return [];
+      let item = null;
+      if (kind === 'opus') {
+        const od = await this.http('/x/polymer/web-dynamic/v1/opus/detail', { id: dynId }).catch(() => null);
+        item = od && (od.item || od);
+      }
+      if (!item) {
+        const d = await this.http('/x/polymer/web-dynamic/v1/detail', { id: dynId }).catch(() => null);
+        item = d && d.item;
+      }
       const major = item && item.modules && item.modules.module_dynamic && item.modules.module_dynamic.major;
       const arc = major && major.archive;
       if (arc && arc.bvid) return [await this.detail(arc.bvid)].filter(Boolean);
@@ -1042,7 +1102,7 @@ class Bilibili {
     let closed = false;
     win.on('closed', () => { closed = true; this.win = null; });
     await Promise.race([
-      win.loadURL('https://passport.bilibili.com/login', { userAgent: UA }).catch(() => { }),
+      win.loadURL('https://passport.bilibili.com/login', { userAgent: this.userAgent || UA }).catch(() => { }),
       new Promise((r) => setTimeout(r, 20000)),
     ]);
     const t0 = Date.now();
