@@ -107,16 +107,17 @@ class Bilibili {
   // 距离风控冷却结束还有多久（毫秒），采集线程据此等待而不是硬撞
   riskLeft() { return Math.max(0, (this.cooldownUntil || 0) - Date.now()); }
 
-  // 备用 CDN：B站 upos 主机可互换，某个节点限速/不回数据时换镜像站继续下（BBDown 的 --upos-host 思路）
-  static UPOS_HOSTS = ['upos-sz-mirrorali.bilivideo.com', 'upos-sz-mirrorcos.bilivideo.com', 'upos-sz-mirrorhw.bilivideo.com', 'upos-sz-mirrorbda.bilivideo.com', 'upos-hz-mirrorakam.akamaized.net'];
-  withMirrors(urls = [], limit = 6) {
+  // 备用 CDN：B站 upos 主机可互换（同 path/query 直接换 host 即可取流，BBDown/yutto 的 upos 镜像思路）
+  // 已实测可用的镜像站排在前面；bda / akam 等部分线路只对部分稿件有效，放后面兜底
+  static UPOS_HOSTS = ['upos-sz-mirrorali.bilivideo.com', 'upos-sz-mirrorcos.bilivideo.com', 'upos-sz-mirror08h.bilivideo.com', 'upos-sz-mirror08c.bilivideo.com', 'upos-sz-mirrorhw.bilivideo.com', 'upos-sz-mirrorcosov.bilivideo.com', 'upos-hz-mirrorakam.akamaized.net'];
+  withMirrors(urls = [], limit = 12) {
     const out = [];
     const seen = new Set();
     const add = (u) => { const s = String(u || '').trim(); if (!s || seen.has(s)) return; seen.add(s); out.push(s); };
     for (const u of urls) add(u);
     for (const u of urls) {
       let parsed;
-      try { parsed = new URL(String(u)); } catch { continue; }
+      try { parsed = new URL(String(u).replace(/^http:\/\//, 'https://')); } catch { continue; }
       if (!/\.bilivideo\.com$|\.akamaized\.net$|\.bilivideo\.cn$/.test(parsed.hostname)) continue;
       for (const host of Bilibili.UPOS_HOSTS) {
         if (out.length >= limit) break;
@@ -124,8 +125,36 @@ class Bilibili {
       }
       if (out.length >= limit) break;
     }
-    return out.slice(0, limit);
+    // 备用协议：https 握手/丢包异常时，同地址 http 往往还能通（BBDown 的 --force-http）
+    if (!this.proxy) {
+      for (const u of out.slice(0, 4)) {
+        if (u.startsWith('https://') && out.length < limit + 2) add('http://' + u.slice(8));
+      }
+    }
+    return out.slice(0, limit + 2);
   }
+
+  // 同时下载的文件数（视频/音频各算一个），用于把总连接数控制在 B 站不翻脸的范围
+  beginFile() { this.activeFiles = (this.activeFiles || 0) + 1; }
+  endFile() { this.activeFiles = Math.max(0, (this.activeFiles || 0) - 1); }
+  effThreads(threads) {
+    const want = Math.max(1, Math.min(8, Number(threads) || 1));
+    const active = Math.max(1, Number(this.activeFiles) || 1);
+    // 总连接预算约 10：3 个文件同时下时每个 3 线程；单文件时用用户设定值
+    return Math.max(2, Math.min(want, Math.floor(10 / active)));
+  }
+
+  // CDN 连续失败（403/412/429/空数据）：累计到阈值就全局停一会儿，别继续往限流墙上撞
+  noteCdnFail(status) {
+    const code = Number(status) || 0;
+    if ([403, 412, 429].includes(code)) this.noteRisk(code);
+    this.cdnFail = (this.cdnFail || 0) + 1;
+    if (this.cdnFail >= 6) {
+      this.cdnFail = 0;
+      this.cooldownUntil = Math.max(this.cooldownUntil || 0, Date.now() + 25000);
+    }
+  }
+  noteCdnOk() { this.cdnFail = 0; }
 
   noteHealthy() {
     if (Date.now() >= this.cooldownUntil) this.riskBackoff = 0;
@@ -175,7 +204,7 @@ class Bilibili {
   async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0, onProgress = null, shouldStop = null) {
     if (shouldStop && shouldStop()) throw abortError();
     let u;
-    try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { throw new Error('下载地址无效'); }
+    try { u = new URL(String(url)); } catch (e) { throw new Error('下载地址无效'); }
     const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
     const cookie = await this.cookieHeader(u.href).catch(() => '');
     const pathMod = require('node:path');
@@ -207,7 +236,7 @@ class Bilibili {
         }
         if (st !== 200 && st !== 206) {
           res.resume();
-          if ([403, 412, 429].includes(st)) this.noteRisk(st);
+          if ([403, 412, 429].includes(st) || st >= 500) this.noteCdnFail(st);
           const e = new Error(`CDN HTTP ${st}`);
           e.biliCode = st; e.biliBlocked = [403, 412, 429].includes(st);
           return reject(e);
@@ -253,6 +282,7 @@ class Bilibili {
           if (!size) { try { fs.rmSync(tmp, { force: true }); } catch { } return reject(new Error('下载内容为空')); }
           if (total > 0 && size < total) return reject(new Error('下载不完整，已保留分片可续传'));
           try { fs.rmSync(dest, { force: true }); fs.renameSync(tmp, dest); } catch (e) { return reject(e); }
+          this.noteCdnOk();
           resolve(size);
         }).catch((err) => {
           // 保留 .part 供下次续传
@@ -271,7 +301,7 @@ class Bilibili {
     return new Promise(async (resolve, reject) => {
       if (shouldStop && shouldStop()) return reject(abortError());
       let u;
-      try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { return reject(new Error('下载地址无效')); }
+      try { u = new URL(String(url)); } catch (e) { return reject(new Error('下载地址无效')); }
       const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
       const cookie = await this.cookieHeader(u.href).catch(() => '');
       const headers = { 'User-Agent': this.userAgent || UA, Referer: REFERER, Origin: 'https://www.bilibili.com', Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=' + start + '-' + end };
@@ -288,7 +318,7 @@ class Bilibili {
           this._rangeOpen(next, start, end, timeoutMs, redirects + 1, shouldStop).then(resolve, reject);
           return;
         }
-        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); return reject(new Error('CDN Range HTTP ' + st)); }
+        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); if ([403, 412, 429].includes(st) || st >= 500) this.noteCdnFail(st); return reject(Object.assign(new Error('CDN Range HTTP ' + st), { biliCode: st, biliBlocked: [403, 412, 429].includes(st) })); }
         resolve({ res, u });
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
@@ -335,15 +365,15 @@ class Bilibili {
   async downloadParallel(urls, dest, { threads = 4, timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null, shouldStop = null } = {}) {
     const aborted = () => !!(shouldStop && shouldStop());
     if (aborted()) throw abortError();
-    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
+    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).trim()))];
     if (!list.length) throw new Error('没有可用的下载地址');
     const n = Math.max(2, Math.min(8, Math.round(Number(threads) || 4)));
     if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     const pathMod = require('node:path');
     try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
-    // 选第一条支持 Range 的线路探测总大小（最多试 4 条，避免探测本身耗掉几分钟）
+    // 选第一条支持 Range 的线路探测总大小（最多试 6 条，避免探测本身耗掉几分钟）
     let url = '', total = 0;
-    for (const u of list.slice(0, 4)) {
+    for (const u of list.slice(0, 6)) {
       try { const t = await this._probeRange(u, 20000); if (t >= 2 * 1024 * 1024) { url = u; total = t; break; } } catch { }
     }
     if (!url || !total) {
@@ -380,6 +410,11 @@ class Bilibili {
     // 多轮：分片失败时保留已下分片，下一轮从各自断点续传；多轮仍失败才清空并回退顺序单流下载
     let chunkErr = null;
     for (let pass = 0; pass < 3; pass++) {
+      if (pass > 0) {
+        // 分片失败多半是 CDN 限流：等全局冷却结束再续传，别继续硬撞
+        const wait = Math.min(180000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
+        if (wait > 0) await sleep(wait + 300 + Math.round(Math.random() * 500));
+      }
       try {
         const tasks = [];
         for (let i = 0; i < n; i++) {
@@ -398,8 +433,9 @@ class Bilibili {
             for (let a = 0; a < 3; a++) {
               try {
                 if (have < len) {
-                  // 第 2、3 次换下一条线路（主地址/backup/镜像站轮换），别再撞同一个不回数据的节点
-                  const alt = a === 0 ? url : (list[(Math.max(0, list.indexOf(url)) + a) % list.length] || url);
+                  // 分片分散到不同线路：第 i 个分片首选 list[i]，重试/下一轮依次轮换
+                  // （主地址、backupUrl、镜像站、http 协议都在 list 里，单节点限流不影响整条下载）
+                  const alt = list[(i + a + pass) % list.length] || url;
                   await this._downloadChunk(alt, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
                 }
                 let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
@@ -453,6 +489,7 @@ class Bilibili {
       const got = fs.existsSync(tmp) ? fs.statSync(tmp).size : 0;
       if (got !== total) throw new Error('合并分片大小不一致');
       try { fs.rmSync(dest, { force: true }); fs.renameSync(tmp, dest); } catch (e) { throw e; }
+      this.noteCdnOk();
       try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
       return got;
     } catch (e) {
@@ -519,7 +556,7 @@ class Bilibili {
 
   // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
   async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null, shouldStop = null } = {}) {
-    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];
+    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).trim()))];
     if (!list.length) throw new Error('没有可用的下载地址');
     let lastErr = null;
     for (const url of list) {
@@ -567,7 +604,7 @@ class Bilibili {
           this.imgKey = ''; this.subKey = ''; this.keysAt = 0;
           await this.ensureBuvid().catch(() => { });
         }
-        const wait = Math.min(15000, Math.max(1200, (this.cooldownUntil || 0) - Date.now())) + Math.round(Math.random() * 800);
+        const wait = Math.min(180000, Math.max(1200, 1200 * (attempt + 1), (this.cooldownUntil || 0) - Date.now())) + Math.round(Math.random() * 800);
         await sleep(wait);
       }
     }
@@ -848,6 +885,7 @@ class Bilibili {
       // 播放流短时缓存：同一稿件重试/换线路时直接复用地址，减少接口请求（接口请求才是风控重点）
       const cacheKey = `${bvid}|${cid}|${qn}`;
       if (!this.playCache) this.playCache = new Map();
+      if (extra.fresh) this.playCache.delete(cacheKey);
       const hit = this.playCache.get(cacheKey);
       if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.val;
       let data = null;
@@ -1325,6 +1363,8 @@ function normalizeVideo(v) {
     mixId: '', mixTitle: '',
     videoUrls: [], videoUrl: '', isTop: 0,
     pages: v.pages || [], chapters: v.view_points || v.chapters || [],
+    // 联合投稿：staff 列出所有参与 UP 主（含主投稿人），用于核对稿件确实与本 UP 主相关
+    staff: (v.staff || []).map((s) => ({ mid: String(s.mid || ''), name: s.name || '', role: s.title || s.role || '' })),
   };
 }
 

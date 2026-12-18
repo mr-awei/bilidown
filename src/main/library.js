@@ -14,6 +14,7 @@ function escapeHtml(s) {
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function electronNet() { try { return require('electron').net; } catch { return null; } }
 
 // 抽帧用的 ffmpeg：先认常见安装位置，最后才交给 PATH，免得打包版从快捷方式启动时找不到
@@ -1057,7 +1058,7 @@ class Library {
     if (!base.length) return base;
     try {
       const b = require('./bilibili').default;
-      return b && b.withMirrors ? b.withMirrors(base, 8) : base;
+      return b && b.withMirrors ? b.withMirrors(base, 12) : base;
     } catch { return base; }
   }
 
@@ -1279,25 +1280,40 @@ class Library {
     const threads = Math.max(1, Math.min(8, Number(opts.threads) || 1));
     const dl = async (urls, dest, o = {}) => {
       if (aborted()) throw abortErr();
-      if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
-        try { const n = await bili.downloadAria2(urls, dest, { ...o, threads, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
-        catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
+      // 风控冷却期内先等（上限每段 60s，反复检查），别在限流期硬下把 CDN 也惹毛
+      for (let guard = 0; guard < 30; guard++) {
+        if (aborted()) throw abortErr();
+        const left = (bili.riskLeft && bili.riskLeft()) || 0;
+        if (left <= 0) break;
+        await sleep(Math.min(left, 60000) + 200);
       }
       if (aborted()) throw abortErr();
-      const opt = { ...o, shouldStop };
-      // 分块并发优先（B站大文件在部分 CDN 节点上只有带显式 Range 的分片请求才有数据），
-      // 分片多轮续传后仍失败，再退回单流 + 断点续传
-      if (threads > 1 && typeof bili.downloadParallel === 'function') {
-        try {
-          const n = await bili.downloadParallel(urls, dest, { ...opt, threads });
-          if (aborted()) throw abortErr();
-          return n;
-        } catch (e) {
-          if (e && e.aborted) throw e;
-          try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
+      // 同时下载文件数 → 自动摊薄每个文件的线程数，控制总连接数
+      const dls = (bili.effThreads && bili.effThreads(threads)) || threads;
+      if (typeof bili.beginFile === 'function') bili.beginFile();
+      try {
+        if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
+          try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
+          catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
         }
+        if (aborted()) throw abortErr();
+        const opt = { ...o, shouldStop };
+        // 方案1：分块并发 + 分片分散到不同镜像线路（主地址/backup/镜像站/http 轮换）
+        if (dls > 1 && typeof bili.downloadParallel === 'function') {
+          try {
+            const n = await bili.downloadParallel(urls, dest, { ...opt, threads: dls });
+            if (aborted()) throw abortErr();
+            return n;
+          } catch (e) {
+            if (e && e.aborted) throw e;
+            try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
+          }
+        }
+        // 方案2：单流 + Range 断点续传，逐条线路重试
+        return await bili.download(urls, dest, opt);
+      } finally {
+        if (typeof bili.endFile === 'function') bili.endFile();
       }
-      return await bili.download(urls, dest, opt);
     };
     // 设置文件时间为视频发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
@@ -1388,15 +1404,26 @@ class Library {
       // DASH：按设置选择清晰度/编码/仅音视频，支持字幕/弹幕/封面/章节/NFO 附加
       const needExtra = !!(opts.subtitles || opts.danmaku || opts.nfo || opts.chapters);
       if (!cid || (needExtra && !item.pgc)) {
-        detail = await bili.detail(awemeId).catch(() => null);
+        let detailErr = null;
+        detail = await bili.detail(awemeId).catch((e) => { detailErr = e; return null; });
         if (detail) { cid = cid || Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
+        if (!detail && !cid && detailErr) {
+          const e = new Error('获取稿件详情失败（可能触发风控/接口超时）：' + (detailErr.message || '空响应'));
+          if (detailErr.biliBlocked || detailErr.biliCode || /412|429|-352|超时/.test(detailErr.message || '')) { e.dyBlocked = true; e.biliBlocked = true; e.biliCode = detailErr.biliCode; }
+          throw e;
+        }
       }
       const pickKey = (x) => `${x.id || 0}|${x.codecs || ''}|${x.bandwidth || 0}`;
       const usePick = opts.streamPick && (opts.streamPick.bvid === awemeId || opts.streamPick.inputId === awemeId) ? opts.streamPick : null;
       // 用户明确探流选定的流：必须按最高档向B站要全量流，避免被设置里的低画质截断
       const qn = usePick && usePick.videoKey ? 127 : (Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127);
-      const dash = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra }).catch(() => null);
-      if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
+      let playErr = null;
+      let dash = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra }).catch((e) => { playErr = e; return null; });
+      if (!dash) {
+        const e = new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）' + (playErr && playErr.message ? '：' + playErr.message : ''));
+        if (playErr && (playErr.biliBlocked || playErr.biliCode || /412|429|-352|超时|请求错误/.test(playErr.message || ''))) { e.dyBlocked = true; e.biliBlocked = true; e.biliCode = playErr.biliCode; }
+        throw e;
+      }
       const codecPref = String(opts.codecPriority || 'avc').toLowerCase();
       const codecScore = (x) => {
         const c = String(x.codecs || '').toLowerCase();
@@ -1456,7 +1483,7 @@ class Library {
         if (ai > 0) aList.unshift(aList.splice(ai, 1)[0]);
       }
       // 显式探流选择：直接按 key 从全量流里取，绕过画质上限过滤
-      const v = (usePick && usePick.videoKey && vAll.find((x) => pickKey(x) === usePick.videoKey))
+      let v = (usePick && usePick.videoKey && vAll.find((x) => pickKey(x) === usePick.videoKey))
         || (usePick && usePick.videoKey && vList.find((x) => pickKey(x) === usePick.videoKey)) || vList[0];
       if (mediaMode !== 'audio' && (!v || !v.url)) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
       pickedQuality = Number((v && v.id) || dash.quality || 0);
@@ -1488,10 +1515,41 @@ class Library {
         let vSize = 0, aFile = '', aSize = 0;
         if (aborted()) throw abortErr();
         if (mediaMode !== 'audio') {
-          const vUrls = this._streamUrls([v.url, ...(v.backupUrls || []), v.backupUrl]);
-          let vErr = null;
+          // 备用方案：首选清晰度流全部线路都下不动（CDN 403/410 等）时，自动降一档再试；403/410 先刷新一次播放地址
+          const vTries = [v];
+          if (!usePick) for (const cand of vList) { if (cand && cand !== v && cand.url && vTries.length < 3) vTries.push(cand); }
+          let vErr = null, freshTried = false;
+          const cleanV = () => { try { fs.rmSync(vFile, { force: true }); } catch { } try { fs.rmSync(vFile + '.part', { force: true }); } catch { } try { fs.rmSync(vFile + '.chunks', { recursive: true, force: true }); } catch { } };
           onProgress({ phase: 'video', percent: 0 });
-          try { vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) }); } catch (e) { if (e && e.aborted) throw e; vErr = e; }
+          for (const cand of vTries) {
+            if (aborted()) throw abortErr();
+            const vUrls = this._streamUrls([cand.url, ...(cand.backupUrls || []), cand.backupUrl]);
+            try {
+              vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) });
+              if (vSize > 0) { v = cand; break; }
+            } catch (e) { if (e && e.aborted) throw e; vErr = e; }
+            if (aborted()) throw abortErr();
+            try { fs.rmSync(vFile + '.chunks', { recursive: true, force: true }); } catch { }
+            try { fs.rmSync(vFile + '.part', { force: true }); } catch { }
+            // 403/410 常是播放地址过期：强制刷新播放流，拿新地址再试当前清晰度一次
+            if (!freshTried && /CDN (Range )?HTTP (403|410)/.test(String(vErr && vErr.message || ''))) {
+              freshTried = true;
+              const fresh = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra, fresh: true }).catch(() => null);
+              const same = fresh && (fresh.videos || []).find((x) => (Number(x.id) || 0) === (Number(cand.id) || 0) && (x.codecs || '') === (cand.codecs || ''));
+              if (same && same.url) {
+                try {
+                  vSize = await dl(this._streamUrls([same.url, ...(same.backupUrls || []), same.backupUrl]), vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) });
+                  if (vSize > 0) { v = same; break; }
+                } catch (e2) { if (e2 && e2.aborted) throw e2; vErr = e2; }
+              }
+            }
+            cleanV();
+          }
+          if (vSize > 0) {
+            pickedQuality = Number(v.id || dash.quality || 0);
+            pickedWidth = Number(v.width || item.width || 0);
+            pickedHeight = Number(v.height || item.height || 0);
+          }
           if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
         }
         if (aborted()) throw abortErr();

@@ -2789,7 +2789,8 @@ app.whenReady().then(async () => {
           if (e && (e.aborted || e.retryable === false)) break;   // 停止 / 合并失败 / 空间不足：重试只会重下整条
           if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;
           if (stopped()) break;
-          if (e && (e.dyBlocked || e.biliBlocked)) await riskWait();   // 接口风控：先等冷却再重试
+          // 接口/CDN 风控冷却中：先等冷却结束（顶部有倒计时提示）再重试，别硬撞
+          if ((e && (e.dyBlocked || e.biliBlocked)) || (dy.riskLeft && dy.riskLeft() > 0)) await riskWait();
           await sleep(jitter(1200, 1800) * gapK * (attempt + 1));
         }
       }
@@ -2901,7 +2902,8 @@ app.whenReady().then(async () => {
         // 采集期禁止自动改绑 SEC，避免把同名或推荐账号的视频写进当前UP主目录；
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
-        let foreignItems = 0;   // 联合投稿等「非本UP主」条目：照下并计数，只有整页几乎全是别人的稿子才判串号中止
+        let foreignItems = 0;   // 联合投稿等「非本UP主」条目：核对 STAFF 后照常下载；只跳过确认无关的
+        let collabItems = 0, unrelatedItems = 0;
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
         let knownStreakPages = 0;
         const postDiag = {};
@@ -2934,23 +2936,38 @@ app.whenReady().then(async () => {
             if (stopped()) break;
             const itemSec = String(it.secUid || '').trim();
             const targetSec = String(t.secUid || '').trim();
-            if (targetSec && (!itemSec || itemSec !== targetSec)) {
-              // 联合投稿：B 站空间列表会把「本人参与、主投稿人是别人」的稿件一起返回。
-              // 用户要求照下（不限制），只保留一道防线：整页几乎全是别人的稿子才算风控串号、整位中止。
+            let ownSec = itemSec || t.secUid;
+            if (targetSec && itemSec && itemSec !== targetSec) {
+              // 联合投稿：主投稿人是别人、本UP主是参投 STAFF，照常下载不做限制。
+              // 「不串频道」只靠详情 staff 核对：详情明确是正常稿且 STAFF 里没有本UP主 → 判无关跳过；
+              // 详情查不到（限流/失败）则放行，因为空间列表本身就是 B 站按参投关系返回的。
               foreignItems++;
-              if (page === 1 && foreignItems > Math.max(3, p.items.length * 0.6)) {
-                const reason = '接口返回的稿件绝大多数属于其他UP主（疑似风控返回他人数据），已停止该UP主并拒绝落盘';
-                failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = reason;
-                listIncomplete = true; incompleteReason = reason; stopAuthor = true;
-                if (t.id) {
-                  lib.auditAuthor(t.id, 'collect-identity-block', {
-                    field: 'work_sec_uid', old: targetSec, next: itemSec || '(empty)',
-                    source: 'collect:download-gate', result: 'blocked', detail: `页面 ${p.items.length} 条中 ${foreignItems} 条非本UP主`,
-                  });
+              let rel = null;
+              try {
+                const d = await dy.detail(it.awemeId);
+                if (d) {
+                  const mids = (d.staff || []).map((s) => String(s.mid || '')).filter(Boolean);
+                  rel = String(d.secUid || '') === targetSec || mids.includes(targetSec);
                 }
-                push({ target: it.awemeId, ok: false, author: authorName, reason });
-                break;
+              } catch { rel = null; }
+              if (rel === false) {
+                unrelatedItems++; skipped++;
+                if (page === 1 && unrelatedItems > Math.max(3, p.items.length * 0.6)) {
+                  const reason = '接口返回的稿件绝大多数与本UP主无关（疑似风控串号），已停止该UP主并拒绝落盘';
+                  failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = reason;
+                  listIncomplete = true; incompleteReason = reason; stopAuthor = true;
+                  if (t.id) {
+                    lib.auditAuthor(t.id, 'collect-identity-block', {
+                      field: 'work_sec_uid', old: targetSec, next: itemSec || '(empty)',
+                      source: 'collect:download-gate', result: 'blocked', detail: `页面 ${p.items.length} 条中 ${unrelatedItems} 条与本UP主无关`,
+                    });
+                  }
+                  push({ target: it.awemeId, ok: false, author: authorName, reason });
+                  break;
+                }
+                continue;
               }
+              if (rel === true) collabItems++;
             }
             if (limit && fresh >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
@@ -2966,7 +2983,6 @@ app.whenReady().then(async () => {
             }
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
             const dir = dirFor(authorDirName, it);
-            const ownSec = itemSec || t.secUid;   // 联合投稿按稿件自己的投稿人校验，避免被 fail-closed 挡掉
             // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
             await riskWait();
             let parts = [];
@@ -3072,7 +3088,7 @@ app.whenReady().then(async () => {
             fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
-          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${foreignItems ? `（其中 ${foreignItems} 条为联合投稿，已照常下载）` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
+          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${collabItems ? `（含 ${collabItems} 条联合投稿，已照常下载）` : ''}${unrelatedItems ? ` · 无关稿件已跳过 ${unrelatedItems} 条` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
           else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条视频下载失败：${lastErrMsg || '未知原因'}`);
