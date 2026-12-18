@@ -479,6 +479,21 @@ class MpvEngine extends EventEmitter {
     } catch { }
   }
 
+  async tracks() {
+    const r = await this.command('get_property', 'track-list');
+    if (!r.ok || !Array.isArray(r.data)) return [];
+    return r.data.map((t) => ({
+      id: t.id, type: t.type, title: t.title || t.description || '', lang: t.lang || '',
+      codec: t.codec || '', selected: !!t.selected, external: !!t.external, isDefault: !!t.default,
+    }));
+  }
+
+  setTrack(kind, id) {
+    const prop = kind === 'audio' ? 'aid' : kind === 'video' ? 'vid' : 'sid';
+    const val = (id === 'no' || id === null || id === undefined || id === '') ? 'no' : Number(id);
+    return this.command('set_property', prop, val);
+  }
+
   play() {
     this.command('set_property', 'pause', false);
     this.state.paused = false;

@@ -418,6 +418,21 @@ function cycleSpeed() {
   toast('倍速 ' + next + 'x');
 }
 $('#speedBtn').onclick = cycleSpeed;
+async function openTrackPicker(kind) {
+  if (typeof mpvOn === 'undefined' || !mpvOn) return toast('仅 mpv 播放内核支持切换轨道');
+  const tracks = await window.idy.mpv.tracks().catch(() => []);
+  const list = (tracks || []).filter((t) => t.type === kind);
+  const items = [{ title: '关闭', sub: '' }].concat(list.map((t) => ({
+    title: (t.title || t.lang || ('#' + t.id)) + (t.selected ? '（当前）' : ''),
+    sub: [t.lang, t.codec, t.external ? '外置' : ''].filter(Boolean).join(' · '),
+  })));
+  const i = await pickModal(kind === 'sub' ? '选择字幕 / 弹幕轨' : '选择音轨', items);
+  if (i < 0) return;
+  const r = await window.idy.mpv.setTrack(kind, i === 0 ? 'no' : list[i - 1].id).catch((e) => ({ ok: false, error: e.message }));
+  toast(r && r.ok ? (i === 0 ? '已关闭' : '已切换轨道') : ('切换失败：' + ((r && r.error) || '未知错误')));
+}
+if ($('#subBtn')) $('#subBtn').onclick = () => openTrackPicker('sub');
+if ($('#audioBtn')) $('#audioBtn').onclick = () => openTrackPicker('audio');
 $('#fullBtn').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); };
 $('#favBtn').onclick = async () => {
   if (!playerWork) return;

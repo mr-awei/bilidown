@@ -343,6 +343,60 @@ class Bilibili {
     }
   }
 
+  // 外置 aria2c 下载：多连接分片 + 断点续传；调用方负责在失败时回退内置多线程
+  async downloadAria2(urls, dest, { threads = 4, timeoutMs = 1800000, bin = '', onProgress = null } = {}) {
+    const { spawn } = require('node:child_process');
+    const pathMod = require('node:path');
+    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x)))];
+    if (!list.length) throw new Error('没有可用的下载地址');
+    const exe = String(bin || '').trim() || 'aria2c';
+    try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
+    const n = Math.max(1, Math.min(16, Math.round(Number(threads) || 4)));
+    const cookie = await this.cookieHeader(list[0]).catch(() => '');
+    const total = await this._probeRange(list[0], 15000).catch(() => 0);
+    const args = [
+      '--dir=' + pathMod.dirname(dest), '--out=' + pathMod.basename(dest),
+      '--continue=true', '--allow-overwrite=true', '--auto-file-renaming=false',
+      '--file-allocation=none', '--summary-interval=0', '--console-log-level=warn',
+      '--max-connection-per-server=' + n, '--split=' + n, '--min-split-size=1M',
+      '--header=User-Agent: ' + UA, '--header=Referer: ' + REFERER, '--header=Origin: https://www.bilibili.com',
+    ];
+    if (cookie) args.push('--header=Cookie: ' + cookie);
+    if (this.proxy) args.push('--all-proxy=' + this.proxy);
+    if (this.speedLimitKB > 0) args.push('--max-overall-download-limit=' + this.speedLimitKB + 'K');
+    args.push(...list);
+    return await new Promise((resolve, reject) => {
+      let done = false;
+      let child;
+      let timer = null, killTimer = null;
+      try { child = spawn(exe, args, { windowsHide: true }); }
+      catch (e) { return reject(new Error('aria2c 启动失败：' + e.message)); }
+      let errText = '';
+      child.stderr.on('data', (d) => { errText = (errText + d.toString()).slice(-800); });
+      child.on('error', (e) => {
+        if (done) return; done = true;
+        if (timer) clearInterval(timer); if (killTimer) clearTimeout(killTimer);
+        reject(new Error('aria2c 不可用：' + e.message));
+      });
+      timer = setInterval(() => {
+        try { const s = fs.statSync(dest).size; if (s > 0 && onProgress) onProgress(Math.min(s, total || s), total || 0); } catch { }
+      }, 400);
+      killTimer = setTimeout(() => { try { child.kill(); } catch { } }, timeoutMs);
+      child.on('close', (code) => {
+        if (done) return; done = true;
+        clearInterval(timer); clearTimeout(killTimer);
+        let size = 0;
+        try { size = fs.statSync(dest).size; } catch { }
+        if (code === 0 && size > 0) {
+          try { fs.rmSync(dest + '.aria2', { force: true }); } catch { }
+          if (onProgress) onProgress(size, total || size);
+          return resolve(size);
+        }
+        reject(new Error('aria2c 退出码 ' + code + (errText ? '：' + errText.trim().split(/\r?\n/).pop() : '')));
+      });
+    });
+  }
+
   // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
   async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null } = {}) {
     const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).replace(/^http:\/\//, 'https://')))];

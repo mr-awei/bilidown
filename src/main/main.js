@@ -726,6 +726,8 @@ app.whenReady().then(async () => {
   rpc('mpv:volume', (_e, n) => { mpvEngine().setVolume(n); return true; });
   rpc('mpv:mute', (_e, on) => { mpvEngine().setMute(!!on); return true; });
   rpc('mpv:stop', () => { mpvEngine().stop(); return true; });
+  rpc('mpv:tracks', () => mpvEngine().tracks());
+  rpc('mpv:setTrack', (_e, kind, id) => mpvEngine().setTrack(String(kind || 'sub'), id));
   // 截帧：mpv 截完顺手读成 dataURL，渲染层拿去当 canvas 的替代品
   rpc('mpv:shot', async () => {
     const r = await mpvEngine().screenshot();
@@ -1688,6 +1690,7 @@ app.whenReady().then(async () => {
     chapters: false, nfo: false,
     speedLimitKB: 0,    // 单任务限速 KB/s，0=不限
     threads: 4,         // 分块并发线程数 1-8（1=顺序下载）
+    aria2c: '',         // 外置 aria2c 可执行路径，留空用内置下载
     apiMode: 'web',     // 取流接口：web / tv / app / intl
     playExtra: '',      // 自定义播放参数，如 try_look=1&platform=pc
     proxy: '',          // HTTP/SOCKS 代理，如 http://127.0.0.1:7890
@@ -1720,6 +1723,7 @@ app.whenReady().then(async () => {
     o.dmColor = /^#[0-9a-fA-F]{6}$/.test(String(o.dmColor || '')) ? String(o.dmColor) : '#ffffff';
     o.speedLimitKB = Math.max(0, Math.min(204800, Math.round(Number(o.speedLimitKB) || 0)));
     o.threads = Math.max(1, Math.min(8, Math.round(Number(o.threads) || 4)));
+    o.aria2c = String(o.aria2c || '').trim().slice(0, 260);
     o.apiMode = ['web', 'tv', 'app', 'intl'].includes(String(o.apiMode)) ? String(o.apiMode) : 'web';
     o.playExtra = String(o.playExtra || '').trim().slice(0, 300);
     o.proxy = String(o.proxy || '').trim().slice(0, 200);
@@ -1829,7 +1833,7 @@ app.whenReady().then(async () => {
           subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
           danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
           danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor },
-          chapters: st.chapters, nfo: st.nfo, threads: st.threads, apiMode: st.apiMode, playExtra: st.playExtra,
+          chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
         });
         recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '' });
         success++;
@@ -2086,6 +2090,34 @@ app.whenReady().then(async () => {
     const parsed = parseAuthorEntries(raw);
     if (parsed.error) return { ok: false, error: parsed.error };
     return importAuthorEntries(parsed.entries);
+  });
+
+  // ---------- URL 任务文件（txt/json，一行一条 链接|别名） ----------
+  rpc('collect:exportTaskFile', async (_e, text) => {
+    const { dialog } = require('electron');
+    const s = String(text || '').trim();
+    if (!s) return { ok: false, error: '任务列表为空' };
+    const r = await dialog.showSaveDialog(win, { title: '导出任务文件', defaultPath: 'bilidown-任务-' + stampName() + '.txt', filters: [{ name: '任务文件', extensions: ['txt'] }] });
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+    try { fs.writeFileSync(r.filePath, s + '\r\n', 'utf8'); } catch (e) { return { ok: false, error: e.message }; }
+    return { ok: true, path: r.filePath, count: s.split(/\r?\n/).filter((x) => x.trim()).length };
+  });
+  rpc('collect:importTaskFile', async () => {
+    const { dialog } = require('electron');
+    const r = await dialog.showOpenDialog(win, { title: '导入任务文件（txt / json，每行 链接|别名）', properties: ['openFile'], filters: [{ name: '任务文件', extensions: ['txt', 'json'] }] });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
+    let raw = '';
+    try { raw = fs.readFileSync(r.filePaths[0], 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return { ok: false, error: e.message }; }
+    let text = raw.trim();
+    if (text.startsWith('[') || text.startsWith('{')) {
+      try {
+        const j = JSON.parse(text);
+        const arr = Array.isArray(j) ? j : (j.items || j.tasks || []);
+        text = arr.map((it) => typeof it === 'string' ? it : [it.url || it.link || '', it.alias || ''].filter(Boolean).join('|')).filter(Boolean).join('\n');
+      } catch { return { ok: false, error: 'JSON 解析失败' }; }
+    }
+    if (!text) return { ok: false, error: '任务文件为空' };
+    return { ok: true, text, count: text.split(/\r?\n/).filter((x) => x.trim()).length };
   });
 
   // ---------- 项目管理页：旧工具「项目管理」对应功能 ----------
@@ -2656,7 +2688,7 @@ app.whenReady().then(async () => {
             subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
             danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
             danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor },
-            chapters: st.chapters, nfo: st.nfo, threads: st.threads, apiMode: st.apiMode, playExtra: st.playExtra,
+            chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
           });
         } catch (e) {
           lastErr = e;

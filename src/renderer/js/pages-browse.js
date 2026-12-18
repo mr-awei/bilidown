@@ -51,7 +51,7 @@ async function renderCollect() {
         <summary>按链接采集（作者 / 视频 / 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 番剧 / 课程 / 音频 / 关注 / 追番 / 动态；链接|别名 可指定目录）</summary>
         <div style="padding:4px 16px 14px">
           <textarea id="collectInput" class="collect-input" rows="3" spellcheck="false" placeholder="https://space.bilibili.com/123456789   ← 作者主页&#10;https://www.bilibili.com/video/BV1xx411c7mD   ← 单个稿件&#10;也支持 b23.tv 短链和整段分享文案"></textarea>
-          <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><span class="muted" id="collectSum"></span></div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:10px"><button class="btn sm" id="collectGo">采集链接</button><button class="btn sm ghost" id="taskImportBtn" type="button">导入任务</button><button class="btn sm ghost" id="taskExportBtn" type="button">导出任务</button><span class="muted" id="collectSum"></span></div>
         </div>
       </details>
     </div>`;
@@ -516,6 +516,20 @@ async function renderCollect() {
   };
 
   // —— 按链接临时采集（折叠）——
+  $('#taskExportBtn').onclick = async () => {
+    const text = $('#collectInput').value.trim();
+    if (!text) return toast('先粘贴链接再导出');
+    const r = await window.idy.taskFileExport(text).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) { if (r && r.canceled) return; return toast('导出失败：' + ((r && r.error) || '')); }
+    toast(`已导出 ${r.count} 条任务 → ${r.path}`);
+  };
+  $('#taskImportBtn').onclick = async () => {
+    const r = await window.idy.taskFileImport().catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) { if (r && r.canceled) return; return toast('导入失败：' + ((r && r.error) || '')); }
+    const ta = $('#collectInput');
+    ta.value = ta.value.trim() ? ta.value.trim() + '\n' + r.text : r.text;
+    toast(`已导入 ${r.count} 条任务到输入框`);
+  };
   $('#collectGo').onclick = async () => {
     const text = $('#collectInput').value.trim();
     if (!text) return toast('先粘贴链接');

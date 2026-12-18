@@ -1280,6 +1280,10 @@ class Library {
     // 分块并发下载（线程数 > 1 时使用，支持 Range 的线路自动并发，失败回退顺序续传）
     const threads = Math.max(1, Math.min(8, Number(opts.threads) || 1));
     const dl = async (urls, dest, o = {}) => {
+      if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
+        try { return await bili.downloadAria2(urls, dest, { ...o, threads, bin: opts.aria2c }); }
+        catch { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } }
+      }
       if (threads > 1 && typeof bili.downloadParallel === 'function') return bili.downloadParallel(urls, dest, { ...o, threads });
       return bili.download(urls, dest, o);
     };
