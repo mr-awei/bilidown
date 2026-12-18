@@ -1148,6 +1148,82 @@ class Library {
     return s.slice(0, 110) || awemeId;
   }
 
+  // ffmpeg 通用执行
+  _ff(args, timeout = 180000) {
+    return new Promise((resolve) => {
+      execFile(ffmpegBinPath(), args, { timeout, windowsHide: true }, (err) => resolve(!err));
+    });
+  }
+
+  // 字幕 → 指定格式
+  static subtitleText(list, fmt = 'srt') {
+    const ts = (v, comma = true) => {
+      v = Math.max(0, Number(v) || 0);
+      const h = Math.floor(v / 3600), m = Math.floor(v % 3600 / 60), sec = Math.floor(v % 60), ms = Math.round((v - Math.floor(v)) * 1000);
+      const p = (n, w = 2) => String(n).padStart(w, '0');
+      return `${p(h)}:${p(m)}:${p(sec)}${comma ? ',' : '.'}${p(ms, 3)}`;
+    };
+    const f = String(fmt || 'srt').toLowerCase();
+    if (f === 'json') return JSON.stringify(list, null, 2);
+    if (f === 'lrc') return list.map((x) => `[${ts(x.from, false).replace(/^00:/, '').slice(0, 8)}]${String(x.text).replace(/\r?\n/g, ' ')}`).join('\n');
+    if (f === 'txt') return list.map((x) => x.text).join('\n');
+    if (f === 'ass') {
+      const hdr = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,54,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,30,30,42,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
+      return hdr + list.map((x) => `Dialogue: 0,${ts(x.from, false).replace('.', '.')},${ts(x.to, false).replace('.', '.')},Default,,${String(x.text).replace(/\r?\n/g, '\\N')}`).join('\n');
+    }
+    return list.map((x, i) => `${i + 1}\n${ts(x.from)} --> ${ts(x.to)}\n${x.text}\n`).join('\n');
+  }
+
+  // 弹幕 → XML / JSON / ASS（支持字号、透明度、颜色、滚动/顶部/底部）
+  static danmakuText(list, fmt = 'xml', style = {}) {
+    const f = String(fmt || 'xml').toLowerCase();
+    const esc = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    if (f === 'json') return JSON.stringify(list.map((x) => ({ t: x.time, m: x.mode, s: x.size, c: x.color, text: x.text })), null, 2);
+    if (f === 'xml') return '<?xml version="1.0" encoding="UTF-8"?><i>' + list.map((x) => `<d p="${x.time},${x.mode},${x.size},${x.color},0,0,0,0">${esc(x.text)}</d>`).join('') + '</i>';
+    const fs = Math.max(14, Math.min(96, Number(style.fontSize) || 36));
+    const alpha = Math.max(0, Math.min(100, Number(style.opacity) || 85));
+    const hex = String(style.color || '#ffffff').replace('#', '').padStart(6, 'f').slice(0, 6);
+    const bb = hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2);
+    const aHex = Math.round((1 - alpha / 100) * 255).toString(16).padStart(2, '0').toUpperCase();
+    const hdr = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,${fs},&H${aHex}${bb},&H000000FF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,2,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
+    const ts = (v) => { v = Math.max(0, Number(v) || 0); const h = Math.floor(v / 3600), m = Math.floor(v % 3600 / 60), sec = Math.floor(v % 60), cs = Math.floor((v - Math.floor(v)) * 100); return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}`; };
+    return hdr + list.map((x) => {
+      const mode = Number(x.mode) || 1;
+      const anim = (mode === 4) ? '{\\an8}' : ((mode === 5) ? '{\\an2}' : '{\\move(1920,120,-300,120)}');
+      const dur = (mode === 4 || mode === 5) ? 4 : Math.max(4, Math.min(12, 12 - Number(x.time || 0) % 4));
+      return `Dialogue: 1,${ts(x.time)},${ts(Number(x.time || 0) + dur)},Default,,${anim}${String(x.text).replace(/\r?\n/g, ' ').replace(/[{}]/g, '')}`;
+    }).join('\n');
+  }
+
+  // 把章节 / 封面写入 mp4（失败保留外置文件，不影响视频）
+  async _embedChapters(file, chapters) {
+    if (!chapters || !chapters.length || !/\.mp4$/i.test(file)) return false;
+    const lines = [';FFMETADATA1'];
+    for (const c of chapters) {
+      const from = Math.max(0, Math.round(Number(c.from) * 1000));
+      const to = Math.max(from + 1000, Math.round(Number(c.to) * 1000));
+      lines.push('[CHAPTER]', 'TIMEBASE=1/1000', 'START=' + from, 'END=' + to, 'title=' + String(c.content || c.title || '章节').replace(/[=\r\n]/g, ' '));
+    }
+    const meta = file + '.chapters.txt';
+    const tmp = file + '.chap.mp4';
+    try {
+      await fsp.writeFile(meta, lines.join('\n'), 'utf8');
+      const ok = await this._ff(['-y', '-v', 'error', '-i', file, '-i', meta, '-map_metadata', '1', '-codec', 'copy', tmp], 120000);
+      if (ok && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) { await fsp.rm(file, { force: true }); await fsp.rename(tmp, file); return true; }
+    } catch { } finally { try { fs.rmSync(meta, { force: true }); fs.rmSync(tmp, { force: true }); } catch { } }
+    return false;
+  }
+
+  async _embedCover(file, cover) {
+    if (!cover || !fs.existsSync(cover) || !/\.mp4$/i.test(file)) return false;
+    const tmp = file + '.cover.mp4';
+    try {
+      const ok = await this._ff(['-y', '-v', 'error', '-i', file, '-i', cover, '-map', '0', '-map', '1', '-c', 'copy', '-disposition:v:1', 'attached_pic', tmp], 120000);
+      if (ok && fs.existsSync(tmp) && fs.statSync(tmp).size > 0) { await fsp.rm(file, { force: true }); await fsp.rename(tmp, file); return true; }
+    } catch { } finally { try { fs.rmSync(tmp, { force: true }); } catch { } }
+    return false;
+  }
+
   // 下载一条 B 站稿件到 素材根/【分组/】作者/[年份/季度/]…
   //   group = '我的点赞' | '我的收藏' | ''（不分组，直接落作者目录）
   //   opts.dirRel：完整相对目录（如 作者/2026年/第4季度），采集设置勾了分年/分季时传入
@@ -1186,7 +1262,9 @@ class Library {
     await fsp.mkdir(outDir, { recursive: true });
     const rawDesc = String(item.desc || item.title || '').trim();
     const title = Library.safeName(rawDesc) || '无文案';
-    const base = Library.fileBase(item, awemeId, opts);
+    const base = Library.fileBase(item, awemeId, opts) + (item.partNo ? '_P' + item.partNo : '');
+    const mediaMode = ['all', 'video', 'audio', 'cover'].includes(opts.mediaMode) ? opts.mediaMode : (item.audioOnly ? 'audio' : 'all');
+    const coverMode = ['none', 'cache', 'save', 'embed'].includes(opts.coverMode) ? opts.coverMode : (opts.cover ? 'cache' : 'none');
     const stamp = Date.now();
     const authorId = idOf('author:' + relPrefix + authorName);
     this.db.prepare(`INSERT INTO author(id,name,dir_rel,work_count,like_count,follower_count,following_count,dy_work_count,last_at)
@@ -1204,15 +1282,33 @@ class Library {
       if (!opts.setFileTime || !item.createTime) return;
       try { const d = new Date(item.createTime); await fsp.utimes(file, d, d); } catch { }
     };
-    // 封面单独放缓存目录，不落素材根（素材根里的图片会被扫描当成图集作品）
-    const saveCover = async () => {
-      if (!opts.cover || !item.coverUrl) return null;
+    // 封面：cache=仅缓存；save=原图保存到作品旁；embed=保存并嵌入视频（图片不会被扫描当作品）
+    const saveCover = async (near = null) => {
+      if (coverMode === 'none' || !item.coverUrl) return null;
       try {
-        const dir = path.join(this.dataDir, 'cache', 'covers');
+        const dir = coverMode === 'cache' ? path.join(this.dataDir, 'cache', 'covers') : outDir;
         await fsp.mkdir(dir, { recursive: true });
-        const dest = path.join(dir, awemeId + '.jpg');
+        const dest = path.join(dir, (near || (coverMode === 'cache' ? awemeId : base)) + '.jpg');
         return (await get(item.coverUrl, dest)) ? dest : null;
       } catch { return null; }
+    };
+    // 仅封面模式
+    if (mediaMode === 'cover') {
+      const cv = await saveCover(base + '_封面');
+      if (!cv) throw new Error('封面下载失败');
+      await fixTime(cv);
+      onProgress({ phase: 'done', percent: 100 });
+      return { ok: true, kind: 'cover', file: cv, size: fs.statSync(cv).size };
+    }
+    // 进度包装：附带实时速度与 ETA
+    const timed = (phase, basePct, spanPct) => {
+      const t0 = Date.now();
+      return (d, t) => {
+        const el = Math.max(0.05, (Date.now() - t0) / 1000);
+        const speed = d / el;
+        const eta = speed > 0 && t > d ? (t - d) / speed : 0;
+        onProgress({ phase, percent: basePct + (t ? Math.min(spanPct, d / t * spanPct) : 0), speed, eta, done: d, total: t });
+      };
     };
     // 只有特别长（超过 100 字）或带换行的文案才另存 md，常规文案就用文件名承载
     const needMd = rawDesc.length > 100 || /\n/.test(rawDesc);
@@ -1233,7 +1329,7 @@ class Library {
 
     const ct = item.createTime || Date.now();
     const yq = [Number(opts.year) || 0, Number(opts.quarter) || 0];
-    const fileName = base + '.mp4';
+    const fileName = base + (mediaMode === 'audio' ? '.m4a' : '.mp4');
     const file = path.join(outDir, fileName);
     onProgress({ phase: 'download', percent: 0 });
     let size = 0, usedUrl = '';
@@ -1241,29 +1337,36 @@ class Library {
     const urls = [...new Set([item.videoUrl, ...(Array.isArray(item.videoUrls) ? item.videoUrls : [])].filter(Boolean))];
     if (urls.length) {
       for (const u of urls.slice(0, 8)) {
-        const n = await get(u, file, (d, t) => onProgress({ phase: 'download', percent: t ? Math.min(95, d / t * 95) : 0 }));
+        const n = await get(u, file, timed('download', 0, 95));
         if (n) { size = n; usedUrl = u; break; }
       }
       if (!size) throw new Error('视频直链下载失败（已重试备用线路）');
     } else {
-      // DASH：视频流 + 音频流分别下载，ffmpeg 合并为 mp4
+      // DASH：按设置选择清晰度/编码/仅音视频，支持字幕/弹幕/封面/章节/NFO 附加
       let cid = Number(item.cid || 0);
       let detail = null;
-      if (!cid) {
+      const needExtra = !!(opts.subtitles || opts.danmaku || opts.nfo || opts.chapters);
+      if (!cid || (needExtra && !item.pgc)) {
         detail = await bili.detail(awemeId).catch(() => null);
-        if (detail) { cid = Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
+        if (detail) { cid = cid || Number(detail.cid || 0); if (!item.aid) item.aid = detail.aid; }
       }
-      const dash = await bili.playUrl(awemeId, cid).catch(() => null);
+      const qn = Math.max(0, Math.min(127, Number(opts.quality) || 127)) || 127;
+      const dash = await bili.playUrl(awemeId, cid, qn, item.pgc ? { pgc: true, epId: item.epId } : {}).catch(() => null);
       if (!dash) throw new Error('获取播放流失败（可能需要登录、触发风控或接口已变更）');
+      const codecPref = String(opts.codecPriority || 'avc').toLowerCase();
+      const codecScore = (x) => {
+        const c = String(x.codecs || '').toLowerCase();
+        if (codecPref === 'hevc' || codecPref === 'h265') return /hev|hvc|h265/.test(c) ? 2 : (/av01/.test(c) ? 1 : 0);
+        if (codecPref === 'av1' || codecPref === 'av01') return /av01/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
+        return /^avc|avc1/.test(c) ? 2 : (/hev|hvc/.test(c) ? 1 : 0);
+      };
       const vList = (dash.videos || []).slice().sort((a, b) => {
         const ha = Number(a.height) || 0, hb = Number(b.height) || 0;
         if (hb !== ha) return hb - ha;
-        const ba = Number(a.bandwidth) || 0, bb = Number(b.bandwidth) || 0;
-        if (bb !== ba) return bb - ba;
-        const aa = /^avc1/i.test(String(a.codecs || '')) ? 1 : 0, ab = /^avc1/i.test(String(b.codecs || '')) ? 1 : 0;
-        return ab - aa;
+        const ca = codecScore(a), cb = codecScore(b);
+        if (cb !== ca) return cb - ca;
+        return (Number(b.bandwidth) || 0) - (Number(a.bandwidth) || 0);
       });
-      // 音频优先选 AAC（mp4a），尽量避开 FLAC / 杜比（部分播放器无声或容器不兼容）
       const aList = (dash.audios || []).slice().sort((a, b) => {
         const sc = (x) => {
           const c = String(x.codecs || '').toLowerCase();
@@ -1275,36 +1378,51 @@ class Library {
         return sc(b) - sc(a);
       });
       const v = vList[0];
-      if (!v || !v.url) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
-      const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, ''));
+      if (mediaMode !== 'audio' && (!v || !v.url)) throw new Error('没有可用的视频流地址（可能需要登录、稿件受限或接口已变更）');
+      const tmpDir = path.join(this.dataDir, 'transcode', 'dash-' + awemeId.replace(/[^\w.-]/g, '') + (item.cid ? '-' + item.cid : ''));
       await fsp.mkdir(tmpDir, { recursive: true });
       try {
         const vFile = path.join(tmpDir, 'v.m4s');
-        const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
-        let vSize = 0, vErr = null;
-        onProgress({ phase: 'video', percent: 0 });
-        try { vSize = await bili.download(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: (d, t) => onProgress({ phase: 'video', percent: t ? Math.min(70, d / t * 70) : 0 }) }); } catch (e) { vErr = e; }
-        if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
-        let aFile = '', aSize = 0, aErr = null;
-        // 有音频流就必须下到并合并进去；全部失败直接报错，不再退化保存无声视频
-        for (let ai = 0; ai < aList.length && ai < 3; ai++) {
-          const cand = aList[ai];
-          const candUrls = [cand.url, ...(cand.backupUrls || []), cand.backupUrl].filter(Boolean);
-          if (!candUrls.length) continue;
-          const candFile = path.join(tmpDir, `a-${ai}.m4s`);
-          onProgress({ phase: 'audio', percent: 70 });
-          try {
-            const n = await bili.download(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: (d, t) => onProgress({ phase: 'audio', percent: 70 + (t ? Math.min(20, d / t * 20) : 0) }) });
-            if (n > 0) { aFile = candFile; aSize = n; break; }
-          } catch (e) { aErr = e; }
+        let vSize = 0, aFile = '', aSize = 0;
+        if (mediaMode !== 'audio') {
+          const vUrls = [v.url, ...(v.backupUrls || []), v.backupUrl].filter(Boolean);
+          let vErr = null;
+          onProgress({ phase: 'video', percent: 0 });
+          try { vSize = await bili.download(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, 70) }); } catch (e) { vErr = e; }
+          if (!vSize) throw new Error('视频流下载失败（已重试全部备用线路）：' + (vErr && vErr.message || '空文件'));
         }
-        if (aList.length && !aSize) {
-          throw new Error('音频流下载失败（已重试全部备用线路），为避免生成无声视频已中止：' + (aErr && aErr.message || '空文件'));
+        // 音轨：仅视频模式跳过；全量/仅音频必须成功（避免无声视频）
+        if (mediaMode !== 'video') {
+          let aErr = null;
+          for (let ai = 0; ai < aList.length && ai < 3; ai++) {
+            const cand = aList[ai];
+            const candUrls = [cand.url, ...(cand.backupUrls || []), cand.backupUrl].filter(Boolean);
+            if (!candUrls.length) continue;
+            const candFile = path.join(tmpDir, `a-${ai}.m4s`);
+            onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70 });
+            try {
+              const n = await bili.download(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: timed('audio', mediaMode === 'audio' ? 0 : 70, mediaMode === 'audio' ? 92 : 20) });
+              if (n > 0) { aFile = candFile; aSize = n; break; }
+            } catch (e) { aErr = e; }
+          }
+          if (mediaMode === 'audio' && !aSize) throw new Error('音频流下载失败（已重试全部备用线路）：' + (aErr && aErr.message || '空文件'));
+          if (mediaMode === 'all' && aList.length && !aSize) {
+            throw new Error('音频流下载失败（已重试全部备用线路），为避免生成无声视频已中止：' + (aErr && aErr.message || '空文件'));
+          }
         }
-        usedUrl = v.url;
+        usedUrl = (v && v.url) || '';
         onProgress({ phase: 'merge', percent: 92 });
-        const merged = await this._mergeDash(vFile, aFile, file);
-        if (!merged) throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
+        if (mediaMode === 'audio') {
+          const okAudio = await this._ff(['-y', '-v', 'error', '-i', aFile, '-vn', '-c:a', 'copy', '-movflags', '+faststart', file]) && fs.existsSync(file) && fs.statSync(file).size > 0;
+          if (!okAudio) {
+            try { fs.rmSync(file, { force: true }); } catch { }
+            const ok2 = await this._ff(['-y', '-v', 'error', '-i', aFile, '-vn', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', file]);
+            if (!ok2) throw new Error('音频封装失败');
+          }
+        } else {
+          const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file);
+          if (!merged) throw new Error(aFile ? '音视频合并失败或输出缺少音轨' : '视频流合并失败');
+        }
       } finally {
         try { await fsp.rm(tmpDir, { recursive: true, force: true }); } catch { }
       }
@@ -1316,7 +1434,51 @@ class Library {
     if (needMd) await fsp.writeFile(path.join(outDir, base + '.md'), mdText, 'utf8').catch(() => { });
     // 可选：原声 mp3 放视频旁边（.mp3 不会被扫描当成作品）
     if (opts.music && item.musicUrl) await get(item.musicUrl, path.join(outDir, base + '.mp3')).catch(() => 0);
-    const coverPath = await saveCover();
+    const coverPath = await saveCover(coverMode === 'cache' ? null : base);
+    if (coverMode === 'embed' && coverPath) await this._embedCover(file, coverPath);
+    // —— 附加内容：字幕 / 弹幕 / 章节 / NFO（任一失败不影响主视频）——
+    const extras = [];
+    try {
+      if (opts.danmaku && cid && mediaMode !== 'audio') {
+        const list = await bili.danmaku(cid).catch(() => []);
+        if (list.length) {
+          const dfmt = ['xml', 'ass', 'json'].includes(String(opts.danmakuFormat)) ? String(opts.danmakuFormat) : 'xml';
+          const dest = path.join(outDir, base + '.danmaku.' + dfmt);
+          await fsp.writeFile(dest, Library.danmakuText(list, dfmt, opts.danmakuStyle || {}), 'utf8');
+          if (fs.existsSync(dest) && fs.statSync(dest).size > 0) extras.push(path.basename(dest));
+        }
+      }
+      if (opts.subtitles && cid && mediaMode !== 'audio' && !item.pgc) {
+        const subs = await bili.subtitle(awemeId, cid).catch(() => []);
+        const sfmt = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(opts.subtitleFormat)) ? String(opts.subtitleFormat) : 'srt';
+        for (let i = 0; i < subs.length; i++) {
+          const sub = subs[i];
+          const suffix = i === 0 ? '' : '.' + String(sub.lan || i).replace(/[^\w-]/g, '');
+          const dest = path.join(outDir, base + suffix + '.' + sfmt);
+          await fsp.writeFile(dest, Library.subtitleText(sub.items, sfmt), 'utf8');
+          if (fs.existsSync(dest) && fs.statSync(dest).size > 0) extras.push(path.basename(dest));
+        }
+      }
+      let chapters = [];
+      if (opts.chapters || opts.nfo) {
+        if (!detail && !item.pgc) detail = await bili.detail(awemeId).catch(() => null);
+        const src = (detail && (detail.chapters || detail.view_points)) || item.chapters || [];
+        chapters = (Array.isArray(src) ? src : []).map((c) => ({ from: Number(c.start_time || c.from || c.start || 0), to: Number(c.end_time || c.to || c.end || 0), content: c.content || c.title || c.label || '' })).filter((c) => c.content && c.to > c.from);
+        if (opts.chapters && chapters.length) {
+          const cf = path.join(outDir, base + '.chapters.txt');
+          await fsp.writeFile(cf, chapters.map((c) => `${c.from.toFixed(2)} - ${c.to.toFixed(2)} ${c.content}`).join('\n'), 'utf8');
+          if (mediaMode !== 'audio') await this._embedChapters(file, chapters);
+          extras.push(path.basename(cf));
+        }
+        if (opts.nfo) {
+          const esc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const nfo = `<?xml version="1.0" encoding="UTF-8"?>\n<episodedetails>\n  <title>${esc(rawDesc)}</title>\n  <showtitle>${esc(item.nickname || authorName)}</showtitle>\n  <plot>${esc(rawDesc)}</plot>\n  <uniqueid type="bilibili" default="true">${esc(awemeId)}</uniqueid>\n  <studio>${esc(item.nickname || authorName)}</studio>\n  <premiered>${item.createTime ? new Date(item.createTime).toISOString().slice(0, 10) : ''}</premiered>\n  <runtime>${Math.round((Number(item.durationMs) || 0) / 1000)}</runtime>\n  <thumb>${esc(item.coverUrl || '')}</thumb>\n  <rating>${Number(item.likes) || 0}</rating>\n  <id>${esc(awemeId)}</id>\n</episodedetails>\n`;
+          const nf = path.join(outDir, base + '.nfo');
+          await fsp.writeFile(nf, nfo, 'utf8');
+          extras.push(path.basename(nf));
+        }
+      }
+    } catch { }
     const workId = relSub ? idOf('video:' + path.join(relSub, fileName)) : idOf('video:' + relPrefix + authorName + '/' + fileName);
     const relPath = relSub ? path.join(relSub, fileName) : relPrefix + fileName;
     this.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,cover_path,created_at,status,video_url,duration_ms,dy_create_time,year,quarter)
@@ -1327,7 +1489,7 @@ class Library {
         file, size, Date.now(), coverPath, ct, usedUrl, Number(item.durationMs) || 0, ct, yq[0], yq[1]);
     this.refreshCounts();
     onProgress({ phase: 'done', percent: 100 });
-    return { ok: true, kind: 'video', workId, file, size, md: needMd };
+    return { ok: true, kind: item.kind === 'audio' || mediaMode === 'audio' ? 'audio' : 'video', workId, file, size, md: needMd, extras };
   }
 
   // ---------- 归档整理：把作品移进 作者/年份 目录 ----------

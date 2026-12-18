@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('idy', {
   feedStart: (opt) => ipcRenderer.invoke('feed:start', opt),
   feedPage: (feedId, offset, limit) => ipcRenderer.invoke('feed:page', feedId, offset, limit),
   dyLogout: () => ipcRenderer.invoke('dy:logout'),
+  dyCookieExport: () => ipcRenderer.invoke('dy:cookieExport'),
+  dyCookieImport: (text) => ipcRenderer.invoke('dy:cookieImport', text),
     dyFollowing: (offset, count) => ipcRenderer.invoke('dy:following', offset, count),
   onDyLogin: sub('dy:login:done'),
   authors: (opt) => ipcRenderer.invoke('authors:list', opt),

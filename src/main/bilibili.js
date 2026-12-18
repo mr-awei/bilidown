@@ -7,6 +7,7 @@ const { session, BrowserWindow } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { pipeline } = require('node:stream/promises');
+const zlib = require('node:zlib');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,6 +42,11 @@ class Bilibili {
     this.subKey = '';
     this.keysAt = 0;
     this.win = null;
+    this.speedLimitKB = 0; // 0 = 不限速
+  }
+
+  setNetOptions(o = {}) {
+    if (o.speedLimitKB !== undefined) this.speedLimitKB = Math.max(0, Math.min(1024 * 200, Number(o.speedLimitKB) || 0));
   }
 
   // 主进程启动 / showWindow 前预热：播种指纹 + 取 WBI 密钥（不建后台窗口）
@@ -92,7 +98,7 @@ class Bilibili {
       const req = mod.request(u, { method, headers }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
-        res.on('end', () => resolve({ status: res.statusCode || 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+        res.on('end', () => { const b = Buffer.concat(chunks); resolve({ status: res.statusCode || 0, headers: res.headers, text: b.toString('utf8'), buf: b }); });
       });
       req.setTimeout(20000, () => req.destroy(new Error('请求超时')));
       req.on('error', reject);
@@ -101,18 +107,24 @@ class Bilibili {
     });
   }
 
-  // 单条 CDN 下载：Node https 直连 + 分区 Cookie/Referer，跟随 302，先写 .part 再改名
+  // 单条 CDN 下载：支持断点续传（Range + .part）、限速、分区 Cookie/Referer，跟随 302
   async _downloadOnce(url, dest, timeoutMs = 300000, referer = REFERER, redirects = 0, onProgress = null) {
     let u;
     try { u = new URL(String(url).replace(/^http:\/\//, 'https://')); } catch (e) { throw new Error('下载地址无效'); }
     const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
     const cookie = await this.cookieHeader(u.href).catch(() => '');
+    const pathMod = require('node:path');
+    try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
+    const tmp = dest + '.part';
+    let resumeAt = 0;
+    try { if (fs.existsSync(tmp)) resumeAt = fs.statSync(tmp).size || 0; } catch { resumeAt = 0; }
     return await new Promise((resolve, reject) => {
       const headers = {
         'User-Agent': UA, Referer: referer, Origin: 'https://www.bilibili.com',
         Accept: '*/*', 'Accept-Encoding': 'identity',
       };
       if (cookie) headers.Cookie = cookie;
+      if (resumeAt > 0) headers.Range = 'bytes=' + resumeAt + '-';
       const req = mod.request(u, { method: 'GET', headers }, (res) => {
         const st = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
@@ -128,21 +140,37 @@ class Bilibili {
           e.biliCode = st; e.biliBlocked = [403, 412, 429].includes(st);
           return reject(e);
         }
-        const tmp = dest + '.part';
-        try { fs.mkdirSync(require('node:path').dirname(dest), { recursive: true }); } catch { }
-        const ws = fs.createWriteStream(tmp);
-        let size = 0;
-        const total = Number(res.headers['content-length'] || 0);
+        // 服务器忽略 Range 返回 200：从 0 重下，截断已有分片
+        let offset = st === 206 && resumeAt > 0 ? resumeAt : 0;
+        const cl = Number(res.headers['content-length'] || 0);
+        let total = cl > 0 ? offset + cl : 0;
+        if (st === 206 && cl <= 0) {
+          const cr = String(res.headers['content-range'] || '').match(/\/(\d+)/);
+          if (cr) total = Number(cr[1]) || 0;
+        }
+        const ws = fs.createWriteStream(tmp, { flags: offset > 0 ? 'a' : 'w' });
+        let size = offset;
+        let chunkBytes = 0, windowAt = Date.now();
+        const limit = this.speedLimitKB;
         res.on('data', (c) => {
-          size += c.length;
-          if (onProgress) { try { onProgress(size, total); } catch { } }
+          size += c.length; chunkBytes += c.length;
+          if (onProgress) { try { onProgress(size, total || size); } catch { } }
+          if (limit > 0) {
+            const expectMs = (chunkBytes / (limit * 1024)) * 1000;
+            const realMs = Date.now() - windowAt;
+            if (expectMs > realMs + 50) {
+              res.pause();
+              setTimeout(() => { chunkBytes = 0; windowAt = Date.now(); res.resume(); }, Math.min(1500, expectMs - realMs));
+            } else if (realMs > 1000) { chunkBytes = 0; windowAt = Date.now(); }
+          }
         });
         pipeline(res, ws).then(() => {
           if (!size) { try { fs.rmSync(tmp, { force: true }); } catch { } return reject(new Error('下载内容为空')); }
+          if (total > 0 && size < total) return reject(new Error('下载不完整，已保留分片可续传'));
           try { fs.rmSync(dest, { force: true }); fs.renameSync(tmp, dest); } catch (e) { return reject(e); }
           resolve(size);
         }).catch((err) => {
-          try { fs.rmSync(tmp, { force: true }); } catch { }
+          // 保留 .part 供下次续传
           reject(err);
         });
       });
@@ -406,7 +434,7 @@ class Bilibili {
     return this.enqueue(async () => {
       const pn = Math.max(1, Math.floor(Number(offset) / 20) + 1);
       const data = await this.http('/x/web-interface/wbi/search/type', {
-        search_type: 'video', keyword, keyword, page: pn, page_size: Math.min(20, count),
+        search_type: 'video', keyword, page: pn, page_size: Math.min(20, count),
       }, { signed: true }).catch(() => null);
       if (!data) return { needVerify: true, items: [], hasMore: false };
       const items = (data.result || []).map(normalizeSearchItem);
@@ -430,11 +458,18 @@ class Bilibili {
   }
 
   // 播放流（DASH，音视频分离）。返回最高清晰度的视频/音频候选。
-  playUrl(bvid, cid, qn = 127) {
+  playUrl(bvid, cid, qn = 127, extra = {}) {
     return this.enqueue(async () => {
-      const data = await this.http('/x/player/wbi/playurl', {
-        bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json',
-      }, { signed: true });
+      let data;
+      if (extra.pgc || /^(ep|ss)/i.test(String(bvid || ''))) {
+        data = await this.http('/pgc/player/web/playurl', {
+          ep_id: extra.epId || String(bvid || '').replace(/^ep/i, ''), cid, qn, fnval: 4048, fnver: 0, fourk: 1,
+        });
+      } else {
+        data = await this.http('/x/player/wbi/playurl', {
+          bvid, cid, qn, fnval: 4048, fnver: 0, fourk: 1, otype: 'json',
+        }, { signed: true });
+      }
       if (!data) return null;
       const dash = data.dash;
       if (!dash) {
@@ -452,6 +487,148 @@ class Bilibili {
       })).sort((a, b) => b.bandwidth - a.bandwidth);
       return { videos: pick(dash.video), audios: pick(dash.audio), quality: data.quality, format: 'dash', duration: dash.duration };
     });
+  }
+
+  // 分 P 列表
+  pages(bvid) {
+    return this.enqueue(async () => {
+      const rows = await this.http('/x/player/pagelist', { bvid }).catch(() => null);
+      return (rows || []).map((p) => ({ cid: p.cid, page: p.page, part: p.part || '', duration: p.duration || 0 }));
+    });
+  }
+
+  // 字幕：player/v2 → subtitle_url JSON → 统一数组 [{from,to,text}]
+  subtitle(bvid, cid) {
+    return this.enqueue(async () => {
+      const pv = await this.http('/x/player/v2', { bvid, cid }).catch(() => null);
+      const list = (pv && pv.subtitle && pv.subtitle.subtitles) || [];
+      const out = [];
+      for (const s of list.slice(0, 4)) {
+        let u = String(s.subtitle_url || '');
+        if (!u) continue;
+        if (u.startsWith('//')) u = 'https:' + u;
+        const res = await this.raw(u, { headers: { 'User-Agent': UA, Referer: REFERER } }).catch(() => null);
+        if (!res || res.status !== 200) continue;
+        let j = null; try { j = JSON.parse(res.text); } catch { continue; }
+        const body = (j && j.body) || [];
+        if (!body.length) continue;
+        out.push({ lan: s.lan || 'zh-CN', lanDoc: s.lan_doc || s.lan || '中文', items: body.map((x) => ({ from: Number(x.from) || 0, to: Number(x.to) || 0, text: String(x.content || '') })) });
+      }
+      return out;
+    });
+  }
+
+  // 弹幕 XML（comment.bilibili.com 返回 deflate 原始流，解压后解析 <d p="时间,模式,字号,颜色,...">文本</d>）
+  async danmaku(cid) {
+    if (!cid) return [];
+    const u = 'https://comment.bilibili.com/' + Number(cid) + '.xml';
+    const res = await this.raw(u, { headers: { 'User-Agent': UA, Referer: REFERER, 'Accept-Encoding': 'identity' } }).catch(() => null);
+    if (!res || res.status !== 200 || !res.buf) return [];
+    let buf = res.buf;
+    if (buf.length > 2 && buf[0] !== 0x3c) {
+      let decoded = null;
+      try { decoded = zlib.inflateRawSync(buf); } catch { }
+      if (!decoded) { try { decoded = zlib.inflateSync(buf); } catch { } }
+      if (!decoded) { try { decoded = zlib.gunzipSync(buf); } catch { } }
+      if (decoded) buf = decoded;
+    }
+    const xml = buf.toString('utf8');
+    const out = [];
+    const re = /<d p="([^"]+)">([\s\S]*?)<\/d>/g;
+    let m;
+    while ((m = re.exec(xml))) {
+      const a = m[1].split(',');
+      const text = m[2].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+      out.push({ time: (Number(a[0]) || 0) / 1000, mode: Number(a[1]) || 1, size: Number(a[2]) || 25, color: Number(a[3]) || 16777215, text });
+    }
+    return out;
+  }
+
+  // 资源列表型链接解析（收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 音频 / 番剧 / 课程）
+  async resource(kind, id = '', raw = '') {
+    if (kind === 'popular') {
+      const d = await this.http('/x/web-interface/popular', { ps: 50, pn: 1 });
+      return ((d && d.list) || []).map((v) => normalizeVideo(v));
+    }
+    if (kind === 'weekly') {
+      const d = await this.http('/x/web-interface/popular/series/one', { number: id || 1 });
+      return (((d && d.list) || [])).map((v) => normalizeVideo(v));
+    }
+    if (kind === 'watchlater') {
+      const out = [];
+      for (let pn = 1; pn <= 10; pn++) {
+        const d = await this.http('/x/v2/watchlater', { pn, ps: 20 });
+        const list = (d && d.list) || [];
+        for (const x of list) out.push(normalizeVideo({ bvid: x.bvid, aid: x.aid, cid: x.cid, title: x.title, pic: x.pic, desc: x.desc || '', duration: x.duration, owner: { mid: x.owner && x.owner.mid, name: x.owner && x.owner.name, face: x.owner && x.owner.face }, stat: x.stat || {}, pubdate: x.pubdate || 0 }));
+        if (!d || !d.count || pn * 20 >= d.count) break;
+      }
+      return out;
+    }
+    if (kind === 'history') {
+      const out = [];
+      let max = 0, viewAt = 0;
+      for (let i = 0; i < 5; i++) {
+        const params = { business: 'archive', ps: 30 };
+        if (max) { params.max = max; params.view_at = viewAt; }
+        const d = await this.http('/x/web-interface/history/cursor', params);
+        const list = (d && d.list) || [];
+        for (const x of list) {
+          const v = x.videos || 0;
+          out.push(normalizeVideo({ bvid: x.bvid || (x.history && x.history.bvid), aid: x.aid, cid: x.cid || (x.history && x.history.cid), title: x.title || (x.history && x.history.title), pic: x.cover, duration: x.duration, owner: { mid: x.author_mid, name: x.author_name }, pubdate: x.view_at || 0 }));
+        }
+        if (!d || !d.cursor || !list.length) break;
+        max = d.cursor.max || 0; viewAt = d.cursor.view_at || 0;
+        if (!max) break;
+      }
+      return out;
+    }
+    if (kind === 'favlist') {
+      const fid = String(id || '').replace(/\D/g, '');
+      const out = [];
+      for (let pn = 1; pn <= 30; pn++) {
+        const d = await this.http('/x/v3/fav/resource/list', { media_id: fid, pn, ps: 20, platform: 'web' });
+        const medias = (d && d.medias) || [];
+        for (const x of medias) out.push(normalizeSpaceItem({ bvid: x.bvid, aid: x.id, title: x.title, cover: x.cover, pubdate: x.pubtime || 0, duration: x.duration, author: x.upper && x.upper.name, mid: x.upper && x.upper.mid, play: x.cnt_info && x.cnt_info.play, danmaku: x.cnt_info && x.cnt_info.danmaku }));
+        if (!d || !d.has_more) break;
+      }
+      return out;
+    }
+    if (kind === 'audio') {
+      const sid = String(id || '').replace(/\D/g, '');
+      const info = await this.http('/x/audio/music-service-c/web/song/info', { sid });
+      const urls = await this.http('/x/audio/music-service-c/web/url', { sid, quality: 2 }).catch(() => null);
+      const url = urls && (urls.cdns || []).find(Boolean);
+      return [{ awemeId: 'au' + sid, aid: 0, cid: 0, desc: (info && info.title) || '音频', title: (info && info.title) || '音频', author: (info && info.author) || '', nickname: (info && info.author) || 'B站音频', secUid: '', coverUrl: (info && info.cover) || '', durationMs: Number((info && info.duration) || 0), videoUrl: url || '', kind: 'audio', audioOnly: true }];
+    }
+    if (kind === 'bangumi') {
+      let seasonId = String(id || '').replace(/\D/g, '');
+      let epId = '';
+      const m = String(raw || '').match(/ep(\d+)/i); if (m) epId = m[1];
+      if (epId && !seasonId) {
+        const ep = await this.http('/pgc/view/web/season', { ep_id: epId }).catch(() => null);
+        seasonId = ep && ep.season_id ? String(ep.season_id) : '';
+      }
+      const d = await this.http('/pgc/view/web/season', seasonId ? { season_id: seasonId } : { ep_id: epId });
+      const eps = ((d && d.episodes) || []).filter((e) => epId ? String(e.ep_id) === epId : true);
+      return eps.map((e) => ({
+        awemeId: 'ep' + e.ep_id, aid: e.aid || 0, cid: e.cid || 0, epId: e.ep_id || '', pgc: true,
+        desc: (d.season_title ? d.season_title + ' ' : '') + (e.title || ('第' + e.title || '集')), title: e.title || d.season_title || '',
+        nickname: (d.up_info && d.up_info.uname) || '番剧', secUid: (d.up_info && d.up_info.mid) || '',
+        coverUrl: e.cover || d.cover || '', durationMs: Number(e.duration || 0) * 1000, createTime: 0,
+      }));
+    }
+    if (kind === 'cheese') {
+      const sid = String(id || '').replace(/\D/g, '');
+      const d = await this.http('/pugv/view/web/season', { season_id: sid });
+      const eps = ((d && d.episodes) || []);
+      return eps.map((e) => ({
+        awemeId: 'ep' + e.id, aid: e.aid || 0, cid: e.cid || 0, epId: e.id || '', pgc: true,
+        desc: (d.title ? d.title + ' ' : '') + (e.title || ''), title: e.title || d.title || '',
+        nickname: (d.up_info && d.up_info.uname) || '芝士课堂', secUid: (d.up_info && d.up_info.mid) || '',
+        coverUrl: e.cover || d.cover || '', durationMs: Number(e.duration || 0) * 1000, createTime: 0,
+      }));
+    }
+    return [];
   }
 
   async self() {

@@ -634,6 +634,8 @@ app.whenReady().then(async () => {
     } catch { }
   };
   await restoreCookies();
+  // 应用已保存的代理/限速设置（定义见 collectSettings 之后）
+  setTimeout(() => { try { applyNetSettings(collectSettings()); } catch { } }, 300);
   // 后台预热指纹与 WBI 密钥，不阻塞建窗
   dy.ensure().catch(() => { });
   global.__idySaveCookies = saveCookies;
@@ -983,6 +985,27 @@ app.whenReady().then(async () => {
     return { loggedIn: false };
   });
     rpc('dy:following', async (_e, offset = 0, count = 20) => dy.following(offset, count).catch(() => null));
+  rpc('dy:cookieExport', async () => {
+    const cs = await dy.ses.cookies.get({ domain: '.bilibili.com' }).catch(() => []);
+    const list = cs.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, httpOnly: c.httpOnly, expirationDate: c.expirationDate }));
+    return { ok: true, json: JSON.stringify(list, null, 2), count: list.length };
+  });
+  rpc('dy:cookieImport', async (_e, text) => {
+    try {
+      let list = JSON.parse(String(text || '').trim());
+      if (list && !Array.isArray(list) && list.cookies) list = list.cookies;
+      if (!Array.isArray(list) || !list.length) return { ok: false, error: 'Cookie JSON 为空或格式不对' };
+      const valid = list.filter((c) => c && c.name && c.value != null).map((c) => ({
+        domain: c.domain || '.bilibili.com', path: c.path || '/', name: c.name, value: String(c.value),
+        secure: c.secure !== false, httpOnly: !!c.httpOnly, expirationDate: Number(c.expirationDate) || undefined,
+      }));
+      if (!valid.length) return { ok: false, error: '没有可导入的 Cookie 字段' };
+      await dy.restoreCookies(valid);
+      await saveCookies();
+      const st = await dy.loginState().catch(() => ({ loggedIn: false }));
+      return { ok: true, count: valid.length, loggedIn: !!st.loggedIn };
+    } catch (e) { return { ok: false, error: '导入失败：' + e.message }; }
+  });
   rpc('dy:probe', async () => dy.probe());
   rpc('dy:mine', async () => {
     const st = await dy.loginState().catch(() => ({ loggedIn: false }));
@@ -1619,7 +1642,17 @@ app.whenReady().then(async () => {
     excludeWords: '',   // 文案排除关键词（逗号/空格分隔）
     skipTop: false,     // 跳过置顶作品
     retries: 3,         // 单条下载失败重试次数
-  concurrency: 3,     // 同时采集的作者数（运行中按风控/成功率动态调整）
+    concurrency: 3,     // 同时采集的作者数（运行中按风控/成功率动态调整）
+    quality: 127,       // 清晰度：127=8K/最高，120=4K，116=1080P60，80=1080P，64=720P
+    codecPriority: 'avc', // 编码优先级：avc / hevc / av1
+    mediaMode: 'all',   // all=音视频 / video=仅视频 / audio=仅音频 / cover=仅封面
+    coverMode: 'none',  // none / cache=缓存 / save=保存原图 / embed=保存并嵌入视频
+    subtitles: false, subtitleFormat: 'srt',
+    danmaku: false, danmakuFormat: 'xml',
+    dmFontSize: 36, dmOpacity: 85, dmColor: '#ffffff',
+    chapters: false, nfo: false,
+    speedLimitKB: 0,    // 单任务限速 KB/s，0=不限
+    proxy: '',          // HTTP/SOCKS 代理，如 http://127.0.0.1:7890
   };
   function collectSettings() {
     const saved = config.get('collectSettings', {}) || {};
@@ -1638,15 +1671,37 @@ app.whenReady().then(async () => {
     o.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(o.startDate || '')) ? String(o.startDate) : '';
     o.endDate = /^\d{4}-\d{2}-\d{2}$/.test(String(o.endDate || '')) ? String(o.endDate) : '';
     o.tpl = String(o.tpl || '%ID_%Desc').slice(0, 80) || '%ID_%Desc';
-    for (const k of ['skipExisting', 'forceAll', 'byYear', 'byQuarter', 'setFileTime', 'cover', 'skipTop']) o[k] = !!o[k];
+    o.quality = [127, 126, 125, 120, 116, 112, 80, 74, 64, 32, 16].includes(Number(o.quality)) ? Number(o.quality) : 127;
+    o.codecPriority = ['avc', 'hevc', 'av1'].includes(String(o.codecPriority)) ? String(o.codecPriority) : 'avc';
+    o.mediaMode = ['all', 'video', 'audio', 'cover'].includes(String(o.mediaMode)) ? String(o.mediaMode) : 'all';
+    o.coverMode = ['none', 'cache', 'save', 'embed'].includes(String(o.coverMode)) ? String(o.coverMode) : (o.cover ? 'cache' : 'none');
+    o.subtitleFormat = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(o.subtitleFormat)) ? String(o.subtitleFormat) : 'srt';
+    o.danmakuFormat = ['xml', 'ass', 'json'].includes(String(o.danmakuFormat)) ? String(o.danmakuFormat) : 'xml';
+    o.dmFontSize = Math.max(14, Math.min(96, Math.round(Number(o.dmFontSize) || 36)));
+    o.dmOpacity = Math.max(0, Math.min(100, Math.round(Number(o.dmOpacity) || 85)));
+    o.dmColor = /^#[0-9a-fA-F]{6}$/.test(String(o.dmColor || '')) ? String(o.dmColor) : '#ffffff';
+    o.speedLimitKB = Math.max(0, Math.min(204800, Math.round(Number(o.speedLimitKB) || 0)));
+    o.proxy = String(o.proxy || '').trim().slice(0, 200);
+    for (const k of ['skipExisting', 'forceAll', 'byYear', 'byQuarter', 'setFileTime', 'cover', 'skipTop', 'subtitles', 'danmaku', 'chapters', 'nfo']) o[k] = !!o[k];
     if (o.byQuarter && !o.byYear) o.byQuarter = false;
     return o;
+  }
+  function applyNetSettings(st) {
+    try { dy.setNetOptions({ speedLimitKB: st.speedLimitKB }); } catch { }
+    try {
+      const proxy = String(st.proxy || '').trim();
+      const opt = proxy ? { proxyRules: proxy, proxyBypassRules: '<local>;localhost;127.0.0.1' } : { mode: 'direct' };
+      session.defaultSession.setProxy(opt).catch(() => { });
+      dy.ses.setProxy(opt).catch(() => { });
+    } catch { }
   }
   rpc('collect:settings', (_e, next) => {
     if (next === undefined) return collectSettings();
     const merged = { ...collectSettings(), ...(next && typeof next === 'object' ? next : {}) };
     config.set('collectSettings', merged);
-    return collectSettings();
+    const out = collectSettings();
+    applyNetSettings(out);
+    return out;
   });
   // 「下载列表」= 最近 400 条采集/下载记录，落盘，重启还能看；每条带 rid，供界面按条实时更新
   const RECENT_FILE = path.join(DATA_DIR, 'collect-recent.json');
@@ -1724,11 +1779,16 @@ app.whenReady().then(async () => {
           const now = Date.now();
           if (now - rAt < 120 && pct < 100) return;
           rAt = now; rPct = pct;
-          recentUpdate(entry, { progress: pct, phase: p.phase || 'download' });
+          recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
         }, {
           group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
           expectedSecUid,
           requireAuthorMatch: !!expectedSecUid,
+          quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, coverMode: st.coverMode,
+          subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
+          danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
+          danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor },
+          chapters: st.chapters, nfo: st.nfo,
         });
         recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '' });
         success++;
@@ -2283,11 +2343,32 @@ app.whenReady().then(async () => {
     // 作者空间：space.bilibili.com/123456（可带 /fans /following 等后缀）
     const user = url.match(/space\.bilibili\.com\/(\d{5,12})/i);
     if (user) return { type: 'author', secUid: user[1], raw: line };
-    // 稿件：/video/BV1xxx 或 /video/av170001
+    // 收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看
+    const fav = url.match(/[?&]fid=(\d+)/i) || url.match(/medialist\/detail\/ml(\d+)/i);
+    if (fav) return { type: 'favlist', id: fav[1], raw: line };
+    if (/\/watchlater|watchlater/i.test(url)) return { type: 'watchlater', raw: line };
+    if (/history/i.test(url) && /bilibili\.com/i.test(url)) return { type: 'history', raw: line };
+    if (/\/popular(?:\/|$|\?)/i.test(url) && !/series/i.test(url)) return { type: 'popular', raw: line };
+    const weekly = url.match(/popular\/series\/(?:one|list)?[^#]*?number=(\d+)/i) || url.match(/weekly(\d*)/i);
+    if (/\/popular\/series(?:\/|$|\?)/i.test(url) || /bilibili\.com\/v\/popular\/weekly/i.test(url)) return { type: 'weekly', id: (weekly && weekly[1]) || '1', raw: line };
+    // 番剧 / 课程（PGV）
+    const ep = url.match(/\/bangumi\/play\/ep(\d+)/i) || url.match(/\/cheese\/play\/ep(\d+)/i);
+    if (ep) return { type: /bangumi/i.test(url) ? 'bangumi' : 'cheese', id: '', epId: ep[1], raw: line };
+    const ss = url.match(/\/bangumi\/play\/ss(\d+)/i);
+    if (ss) return { type: 'bangumi', id: ss[1], raw: line };
+    const cheese = url.match(/\/cheese\/play\/ss(\d+)/i);
+    if (cheese) return { type: 'cheese', id: cheese[1], raw: line };
+    // 音频 / 歌单 / 音乐专辑（au sid 单曲）
+    const au = url.match(/\/audio\/au(\d+)/i) || url.match(/[?&]sid=(\d+)/i);
+    if (au && /audio|music/i.test(url)) return { type: 'audio', id: au[1], raw: line };
+    // 稿件：/video/BV1xxx 或 /video/av170001（?p=N 指定分P，?p=all / 无 p 下载全部分P）
     const bv = url.match(/(BV[0-9A-Za-z]{10})/);
-    if (bv) return { type: 'video', awemeId: bv[1], raw: line };
+    if (bv) {
+      const pm = url.match(/[?&]p=(\d+|all)(?:&|#|$)/i);
+      return { type: 'video', awemeId: bv[1], raw: line, allParts: !pm || /^all$/i.test(pm[1]), part: pm && /^\d+$/.test(pm[1]) ? Number(pm[1]) : 0 };
+    }
     const av = url.match(/av(\d{5,12})/i) || url.match(/video\/(\d{5,12})/);
-    if (av) return { type: 'video', awemeId: 'av' + av[1], raw: line };
+    if (av) return { type: 'video', awemeId: 'av' + av[1], raw: line, allParts: true, part: 0 };
     // 短链 b23.tv
     if (/b23\.tv\//i.test(url)) return { type: 'short', url, raw: line };
     // 纯 BV / 纯 av / 纯数字 mid
@@ -2515,6 +2596,11 @@ app.whenReady().then(async () => {
             group, dirRel: dir.dirRel, tpl: st.tpl, descLen: st.descLen,
             setFileTime: st.setFileTime, cover: st.cover, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
+            quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, coverMode: st.coverMode,
+            subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
+            danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
+            danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor },
+            chapters: st.chapters, nfo: st.nfo,
           });
         } catch (e) {
           lastErr = e;
@@ -2687,7 +2773,7 @@ app.whenReady().then(async () => {
               const now = Date.now();
               if (now - lastAt < 120 && pct < 100) return;
               lastAt = now; lastPct = pct;
-              recentUpdate(entry, { progress: pct, phase: p.phase || 'download' });
+              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
             };
             try {
               const res = await downloadOne(full, dir, t.secUid, true, onProg);
@@ -2804,6 +2890,50 @@ app.whenReady().then(async () => {
         }
         if (t.type === 'unknown') { push({ target: t.raw, ok: false, reason: '无法识别为作者或作品链接' }); failed++; continue; }
         if (t.type === 'author') { authorTargets.push(t); continue; }
+        // 资源列表型：收藏夹 / 稍后再看 / 历史 / 热门 / 每周必看 / 音频 / 番剧 / 课程
+        if (['favlist', 'watchlater', 'history', 'popular', 'weekly', 'audio', 'bangumi', 'cheese'].includes(t.type)) {
+          let list = [];
+          try {
+            if ((t.type === 'bangumi' || t.type === 'cheese') && t.epId) list = await dy.resource(t.type, t.id || t.epId, 'ep' + t.epId);
+            else list = await dy.resource(t.type, t.id || '', t.raw || '');
+          } catch (e) {
+            push({ target: t.raw, ok: false, reason: '解析列表失败：' + e.message }); failed++; continue;
+          }
+          if (!list || !list.length) { push({ target: t.raw, ok: false, reason: '列表为空或需要登录' }); failed++; continue; }
+          push({ target: t.raw, ok: true, summary: `识别到 ${list.length} 条作品，开始批量下载` });
+          for (const it of list) {
+            if (stopped()) break;
+            if (skipExisting && hasLocal(it.awemeId)) { skipped++; continue; }
+            worksSeen++;
+            const full = { ...it, nickname: it.nickname || 'B站下载', authorName: it.nickname || 'B站下载' };
+            const dir = dirFor(existingAuthorDir(it.secUid, full.nickname) || Library.safeName(full.nickname) || 'B站下载', full);
+            const entry = recentPush({ awemeId: full.awemeId, author: full.nickname, desc: full.desc || full.title || '', durationMs: full.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: full.pgc ? 'video' : (full.kind || 'video'), dir: dir.dirRel });
+            let lastPct = -1, lastAt = 0;
+            const onProg = (p) => {
+              if (!p) return;
+              const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+              if (pct < lastPct) lastPct = -1;
+              if (pct === lastPct && p.phase === entry.phase) return;
+              const now = Date.now();
+              if (now - lastAt < 120 && pct < 100) return;
+              lastAt = now; lastPct = pct;
+              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+            };
+            try {
+              const res = await downloadOne(full, dir, '', false, onProg);
+              downloaded++;
+              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+              push({ target: full.awemeId, ok: true, title: full.desc || full.title, author: full.nickname });
+            } catch (err) {
+              failed++; downloadFailed++; lastErrMsg = err.message;
+              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+              push({ target: full.awemeId, ok: false, reason: err.message });
+            }
+            recentSave();
+            await sleep(jitter(pace.itemMin, pace.itemSpan));
+          }
+          continue;
+        }
 
         // 单作品：详情接口拿不到就退回「作者作品列表里翻这一条」
         if (t.type === 'video') {
@@ -2838,19 +2968,56 @@ app.whenReady().then(async () => {
             const now = Date.now();
             if (now - sAt < 120 && pct < 100) return;
             sAt = now; sPct = pct;
-            recentUpdate(sEntry, { progress: pct, phase: p.phase || 'download' });
+            recentUpdate(sEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
           };
-          try {
-            const res = await downloadOne(item, singleDir, '', false, sProg);
-            downloaded++;
-            recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file });
-            recentSave();
-            push({ target: t.raw, ok: true, title: item.desc || item.title, author: item.nickname });
-          } catch (err) {
-            failed++; downloadFailed++;
-            recentUpdate(sEntry, { status: 'fail', progress: 0, phase: '', reason: err.message });
-            recentSave();
-            push({ target: t.raw, ok: false, reason: err.message });
+          // 多 P 视频：?p=N 只下指定分 P；?p=all 或不带 p 下载全部分 P
+          let parts = [];
+          try { parts = await dy.pages(item.awemeId); } catch { parts = []; }
+          if (t.part) parts = parts.filter((p) => Number(p.page) === Number(t.part));
+          if (parts.length > 1 || (parts.length === 1 && Number(item.durationMs || 0) === 0)) {
+            let partNo = 0;
+            for (const pg of parts) {
+              if (stopped()) break;
+              partNo++;
+              const full = { ...item, cid: pg.cid, partNo: parts.length > 1 ? pg.page : 0, partName: pg.part, desc: (item.desc || item.title || '') + (parts.length > 1 ? ' P' + pg.page + ' ' + pg.part : '') };
+              if (skipExisting && hasLocal(item.awemeId) && partNo === 1 && parts.length === 1) { skipped++; continue; }
+              const pEntry = partNo === 1 ? sEntry : recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: full.desc, durationMs: full.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: singleDir.dirRel });
+              let pLast = -1, pAt = 0;
+              const pProg = (p) => {
+                if (!p) return;
+                const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+                if (pct < pLast) pLast = -1;
+                if (pct === pLast && p.phase === pEntry.phase) return;
+                const now = Date.now();
+                if (now - pAt < 120 && pct < 100) return;
+                pAt = now; pLast = pct;
+                recentUpdate(pEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0 });
+              };
+              try {
+                const res = await downloadOne(full, singleDir, '', false, pProg);
+                downloaded++;
+                recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+                push({ target: item.awemeId + (parts.length > 1 ? ' P' + pg.page : ''), ok: true, title: full.desc, author: item.nickname });
+              } catch (err) {
+                failed++; downloadFailed++;
+                recentUpdate(pEntry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+                push({ target: item.awemeId, ok: false, reason: err.message });
+              }
+              recentSave();
+            }
+          } else {
+            try {
+              const res = await downloadOne(item, singleDir, '', false, sProg);
+              downloaded++;
+              recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file });
+              recentSave();
+              push({ target: t.raw, ok: true, title: item.desc || item.title, author: item.nickname });
+            } catch (err) {
+              failed++; downloadFailed++;
+              recentUpdate(sEntry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+              recentSave();
+              push({ target: t.raw, ok: false, reason: err.message });
+            }
           }
           finishTarget();
           await sleep(jitter(pace.itemMin, pace.itemSpan));

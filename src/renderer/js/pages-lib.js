@@ -153,8 +153,29 @@ async function renderSettings() {
         <div class="set-group-t">保存与命名</div>
         <div class="panel">
           <div class="panel-row"><span class="k">目录结构</span><span class="v"><label><input id="csByYear" type="checkbox" ${ck('byYear')}> 分年度（2026年）</label><label><input id="csByQuarter" type="checkbox" ${ck('byQuarter')}> 分季度（第4季度）</label><span class="muted">存进作者现有目录</span></span></div>
-          <div class="panel-row"><span class="k">附加保存</span><span class="v"><label><input id="csSetTime" type="checkbox" ${ck('setFileTime')}> 文件时间 = 发布时间</label><label><input id="csCover" type="checkbox" ${ck('cover')}> 存封面</label></span></div>
+          <div class="panel-row"><span class="k">附加保存</span><span class="v"><label><input id="csSetTime" type="checkbox" ${ck('setFileTime')}> 文件时间 = 发布时间</label></span></div>
           <div class="panel-row"><span class="k">文件名模板</span><span class="v"><input id="csTpl" value="${esc(cs.tpl || '%ID_%Desc')}" style="width:210px"><span class="muted">标题保留</span><input id="csDescLen" type="number" min="0" max="200" value="${cs.descLen === undefined ? 88 : Number(cs.descLen) || 0}" style="width:70px"><span class="muted">字</span></span></div>
+        </div>
+        <div class="set-group-t">画质与媒体</div>
+        <div class="panel">
+          <div class="panel-row"><span class="k">默认清晰度<small>默认 8K/最高，按账号权限自动降级</small></span><span class="v"><select class="ipt" id="csQuality">
+            <option value="127">8K / 最高（默认）</option><option value="126">杜比视界</option><option value="125">HDR 真彩</option><option value="120">4K 超清</option><option value="116">1080P 60帧</option><option value="112">1080P+ 高码率</option><option value="80">1080P 高清</option><option value="64">720P</option><option value="32">480P</option>
+          </select></span></div>
+          <div class="panel-row"><span class="k">编码优先级<small>同分辨率下优先选择的编码</small></span><span class="v"><select class="ipt" id="csCodec"><option value="avc">AVC / H.264（兼容最好）</option><option value="hevc">HEVC / H.265</option><option value="av1">AV1</option></select></span></div>
+          <div class="panel-row"><span class="k">下载内容<small>全量=音视频；也可只下视频、音频或封面</small></span><span class="v"><select class="ipt" id="csMediaMode"><option value="all">视频 + 音频（完整 MP4）</option><option value="video">仅视频（无音轨）</option><option value="audio">仅音频（M4A）</option><option value="cover">仅封面（JPG）</option></select></span></div>
+          <div class="panel-row"><span class="k">封面处理<small>缓存不落素材目录；嵌入会把封面写入 MP4</small></span><span class="v"><select class="ipt" id="csCoverMode"><option value="none">不保存</option><option value="cache">仅缓存（列表缩略图）</option><option value="save">保存原图到作品旁</option><option value="embed">保存并嵌入视频</option></select></span></div>
+        </div>
+        <div class="set-group-t">附加内容</div>
+        <div class="panel">
+          <div class="panel-row"><span class="k">字幕下载<small>拉取 CC / AI 字幕并转换格式</small></span><span class="v"><label><input id="csSubtitles" type="checkbox" ${ck('subtitles')}> 下载字幕</label><select class="ipt" id="csSubFormat"><option value="srt">SRT</option><option value="ass">ASS</option><option value="lrc">LRC</option><option value="txt">TXT</option><option value="json">JSON</option></select></span></div>
+          <div class="panel-row"><span class="k">弹幕下载<small>保存 B 站弹幕并支持转 ASS / JSON</small></span><span class="v"><label><input id="csDanmaku" type="checkbox" ${ck('danmaku')}> 下载弹幕</label><select class="ipt" id="csDmFormat"><option value="xml">XML</option><option value="ass">ASS</option><option value="json">JSON</option></select></span></div>
+          <div class="panel-row"><span class="k">弹幕样式<small>用于生成 ASS 弹幕的字号 / 透明度 / 颜色</small></span><span class="v"><input id="csDmFontSize" type="number" min="14" max="96" value="${Number(cs.dmFontSize) || 36}" style="width:70px"><span class="muted">号</span><input id="csDmOpacity" type="number" min="0" max="100" value="${cs.dmOpacity === undefined ? 85 : Number(cs.dmOpacity)}" style="width:70px"><span class="muted">%</span><input id="csDmColor" type="color" value="${esc(cs.dmColor || '#ffffff')}"></span></div>
+          <div class="panel-row"><span class="k">章节与元数据<small>章节写入 MP4；NFO 供 Kodi / Jellyfin / Emby 刮削</small></span><span class="v"><label><input id="csChapters" type="checkbox" ${ck('chapters')}> 章节信息</label><label><input id="csNfo" type="checkbox" ${ck('nfo')}> NFO 元数据</label></span></div>
+        </div>
+        <div class="set-group-t">网络与限速</div>
+        <div class="panel">
+          <div class="panel-row"><span class="k">单任务限速<small>KB/s，0 = 不限速</small></span><span class="v"><input id="csSpeedLimit" type="number" min="0" max="204800" step="128" value="${Number(cs.speedLimitKB) || 0}" style="width:100px"><span class="muted">KB/s</span></span></div>
+          <div class="panel-row"><span class="k">代理设置<small>支持 http:// 或 socks5://，留空=直连；用于登录/播放/页面请求</small></span><span class="v"><input id="csProxy" value="${esc(cs.proxy || '')}" placeholder="http://127.0.0.1:7890" style="width:240px"></span></div>
         </div>
         <div class="set-group-t">节奏与去重</div>
         <div class="panel">
@@ -168,7 +189,7 @@ async function renderSettings() {
       ${sec('dy', 'B站与作者', '账号登录、作者资料、置顶补齐与接口自检', `
         <div class="set-group-t">账号与同步</div>
         <div class="panel">
-          <div class="panel-row"><span class="k">账号登录</span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取我的关注列表</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
+          <div class="panel-row"><span class="k">账号登录<small>登录窗内支持扫码 / 密码登录；也可用 Cookie 快速切换账号</small></span><span class="v">${dy.loggedIn ? '<span class="pill ok">已登录</span><span class="muted">可拉取关注 / 收藏 / 稍后再看 / 历史</span>' : '<span class="pill">未登录</span><span class="muted">不登录也能同步作者公开数据</span>'}</span><span class="acts"><button class="btn sm ghost" id="setCookieExport">导出 Cookie</button><button class="btn sm ghost" id="setCookieImport">从剪贴板导入</button><button class="btn sm ghost" id="setLogin">${dy.loggedIn ? '退出登录' : '登录B站'}</button></span></div>
           <div class="panel-row"><span class="k">作者资料采集<small>头像 / 简介 / B站号按需补齐</small></span><span class="v" id="setDyVal">${dy.syncedAt ? '上次采集 ' + new Date(dy.syncedAt).toLocaleString() : '尚未采集'}</span><span class="acts"><button class="btn sm" id="dySyncAll">采集/更新</button><button class="btn sm ghost hidden" id="dyStop">停止</button></span></div>
           <div class="panel-row"><span class="k">自动追更下载<small>检查关注作者更新时自动下新作品（最多 5 条/作者）</small></span><span class="v" id="autoDlVal">--</span><span class="acts">${sw('autoDlBtn', false)}</span></div>
         </div>
@@ -246,7 +267,22 @@ async function renderSettings() {
     byYear: $('#csByYear').checked,
     byQuarter: $('#csByQuarter').checked,
     setFileTime: $('#csSetTime').checked,
-    cover: $('#csCover').checked,
+    cover: $('#csCoverMode').value === 'cache',
+    coverMode: $('#csCoverMode').value,
+    quality: Number($('#csQuality').value) || 127,
+    codecPriority: $('#csCodec').value,
+    mediaMode: $('#csMediaMode').value,
+    subtitles: $('#csSubtitles').checked,
+    subtitleFormat: $('#csSubFormat').value,
+    danmaku: $('#csDanmaku').checked,
+    danmakuFormat: $('#csDmFormat').value,
+    dmFontSize: Math.max(14, Math.min(96, Number($('#csDmFontSize').value) || 36)),
+    dmOpacity: Math.max(0, Math.min(100, Number($('#csDmOpacity').value) || 0)),
+    dmColor: $('#csDmColor').value || '#ffffff',
+    chapters: $('#csChapters').checked,
+    nfo: $('#csNfo').checked,
+    speedLimitKB: Math.max(0, Number($('#csSpeedLimit').value) || 0),
+    proxy: $('#csProxy').value.trim().slice(0, 200),
     tpl: $('#csTpl').value.trim() || '%ID_%Desc',
     descLen: Math.max(0, Math.min(200, Number($('#csDescLen').value) || 0)),
     gap: Math.max(300, Math.min(8000, Number($('#csGap').value) || 1200)),
@@ -273,6 +309,7 @@ async function renderSettings() {
     }
   }));
   $('#csByQuarter').disabled = !cs.byYear;
+  [['csQuality', cs.quality], ['csCodec', cs.codecPriority], ['csMediaMode', cs.mediaMode], ['csCoverMode', cs.coverMode], ['csSubFormat', cs.subtitleFormat], ['csDmFormat', cs.danmakuFormat]].forEach(([id, v]) => { const el = $('#' + id); if (el) el.value = String(v || el.options[0].value); });
   $('#dataDirBtn').onclick = () => window.idy.reveal(STATE.dataDir);
   $('#shortcutBtn').onclick = () => showHelp();
   const compBtn = $('#compCheckBtn');
@@ -397,6 +434,22 @@ async function renderSettings() {
     toggleTheme();
     setSw('#themeRow', document.documentElement.dataset.theme === 'dark');
     toast('已切换主题');
+  };
+  const ckExp = $('#setCookieExport');
+  if (ckExp) ckExp.onclick = async () => {
+    const r = await window.idy.dyCookieExport().catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) return toast('导出失败：' + ((r && r.error) || '未知错误'));
+    try { await navigator.clipboard.writeText(r.json); toast('已复制 ' + r.count + ' 条 Cookie，可在另一台电脑「从剪贴板导入」'); } catch { toast('复制失败，请检查剪贴板权限'); }
+  };
+  const ckImp = $('#setCookieImport');
+  if (ckImp) ckImp.onclick = async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { return toast('读取剪贴板失败'); }
+    if (!text || !text.trim()) return toast('剪贴板里没有 Cookie JSON');
+    const r = await window.idy.dyCookieImport(text).catch((e) => ({ ok: false, error: e.message }));
+    if (!r || !r.ok) return toast('导入失败：' + ((r && r.error) || '未知错误'));
+    toast(r.loggedIn ? '已导入 ' + r.count + ' 条 Cookie，登录态有效' : '已导入 ' + r.count + ' 条 Cookie，但登录态可能已过期');
+    renderSettings();
   };
   $('#setLogin').onclick = async () => {
     if (dy.loggedIn) {

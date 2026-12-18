@@ -311,7 +311,10 @@ async function renderCollect() {
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
         const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'video' ? '视频 ' : '';
-        txt = r.progress ? `下载中 ${ph}${pct}%` : '准备下载…';
+        const sp = Number(r.speed) || 0, eta = Number(r.eta) || 0;
+        const spTxt = sp > 0 ? ` · ${(sp / 1048576).toFixed(1)}MB/s` : '';
+        const etaTxt = eta > 0 ? ` · 剩${eta >= 60 ? Math.ceil(eta / 60) + '分' : Math.ceil(eta) + '秒'}` : '';
+        txt = r.progress ? `下载中 ${ph}${pct}%${spTxt}${etaTxt}` : '准备下载…';
         if (pct > 0) { row.classList.add('dling'); row.style.setProperty('--p', pct + '%'); }
       }
       st.className = 'stt2 ' + cls; st.textContent = txt; st.title = txt;
