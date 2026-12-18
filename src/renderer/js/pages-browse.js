@@ -54,7 +54,7 @@ async function renderCollect() {
             <button class="btn sm" id="dlRetryFail">重试全部失败</button>
           </div>
           <div class="cl-body" id="collectList">
-            <div class="cl-head"><span class="idx">#</span><span class="pi">选</span><span class="nm2">UP主</span><span class="ds">视频标题</span><span class="du">时长</span><span class="stt2">下载状态</span></div>
+            <div class="cl-head"><span class="idx">#</span><span class="pi">选</span><span class="nm2">UP主</span><span class="ds">视频标题</span><span class="du">时长</span><span class="qly">清晰度</span><span class="aq">音质</span><span class="stt2">下载状态</span></div>
             <div id="clRows"><div class="muted cl-empty">还没有下载记录</div></div>
           </div>
         </div>
@@ -424,13 +424,11 @@ async function renderCollect() {
       ds.textContent = r.desc || (r.awemeId ? `（视频 ${r.awemeId}）` : '（无标题）');
       ds.title = r.desc || r.awemeId || '';
       const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
+      const qly = document.createElement('div'); qly.className = 'qly'; qly.textContent = r.qualityLabel || '—'; qly.title = r.qualityLabel ? `清晰度：${r.qualityLabel}${r.width && r.height ? `（${r.width}×${r.height}）` : ''}` : '清晰度：未记录（重新下载后显示）';
+      const aq = document.createElement('div'); aq.className = 'aq'; aq.textContent = r.audioLabel || '—'; aq.title = r.audioLabel ? `音质：${r.audioLabel}${r.audioCodec ? `（${r.audioCodec}）` : ''}` : '音质：未记录（重新下载后显示）';
       const st = document.createElement('div');
       let txt = '准备下载…', cls = 'cl-st-run';
-      if (r.status === 'done') {
-        const tags = [r.qualityLabel, r.audioLabel].filter(Boolean);
-        txt = '下载成功' + (tags.length ? ` · ${tags.join(' / ')}` : '');
-        cls = 'cl-st-ok';
-      }
+      if (r.status === 'done') { txt = '下载成功'; cls = 'cl-st-ok'; }
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
@@ -442,7 +440,7 @@ async function renderCollect() {
         if (pct > 0) { row.classList.add('dling'); row.style.setProperty('--p', pct + '%'); }
       }
       st.className = 'stt2 ' + cls; st.textContent = txt; st.title = txt;
-      row.appendChild(idx); row.appendChild(cb); row.appendChild(nm); row.appendChild(ds); row.appendChild(du); row.appendChild(st);
+      row.appendChild(idx); row.appendChild(cb); row.appendChild(nm); row.appendChild(ds); row.appendChild(du); row.appendChild(qly); row.appendChild(aq); row.appendChild(st);
       rows.appendChild(row);
     });
     box.scrollTop = top;

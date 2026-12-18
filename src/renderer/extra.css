@@ -144,13 +144,17 @@
 .cl-row .nm-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--txt3);margin-top:1px}
 .cl-row .stt{flex:0 0 44%;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cl-head .stt{flex:0 0 44%;text-align:right}
-.cl-row .nm2{flex:0 0 84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.cl-head .nm2{flex:0 0 84px}
+.cl-row .nm2{flex:0 0 76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.cl-head .nm2{flex:0 0 76px}
 .cl-row .ds{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt2)}
 .cl-row .du{flex:0 0 42px;text-align:right;color:var(--txt3)}
 .cl-head .du{flex:0 0 42px;text-align:right}
-.cl-row .stt2{flex:0 0 136px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cl-head .stt2{flex:0 0 136px;text-align:right}
+.cl-row .qly,.cl-head .qly{flex:0 0 56px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl-row .qly{color:var(--txt2)}
+.cl-row .aq,.cl-head .aq{flex:0 0 64px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl-row .aq{color:var(--txt2)}
+.cl-row .stt2{flex:0 0 104px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl-head .stt2{flex:0 0 104px;text-align:right}
 .cl-st-ok{color:#3fb950}.cl-st-run{color:#d29922}.cl-st-bad{color:#ff6b81}.cl-st-wait{color:var(--txt3)}
 .cl-empty{padding:12px 14px}
 .nosec-hint{margin:0 12px 8px;padding:8px 12px;border-radius:8px;background:rgba(210,153,34,.1);color:var(--txt2);font-size:12px;line-height:1.7}
