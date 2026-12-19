@@ -1683,6 +1683,19 @@ app.whenReady().then(async () => {
   // 一行一个链接，支持分享标题里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
   const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '' };
   const pauseGate = async () => { while (collectState.paused && !collectState.stop) await new Promise((r) => setTimeout(r, 250)); };
+  // 文件级并发槽：同一位UP主/同一条链接列表里也允许多个文件同时下载（不再一条下了才下一条）
+  // 槽位总数固定，总连接数仍由 bili.acquireConn 封顶，线程按并发文件数自动摊薄
+  const FILE_SLOTS = 6;
+  let fileSlotUsed = 0;
+  const fileSlotWaiters = [];
+  const acquireFileSlot = async () => {
+    if (fileSlotUsed < FILE_SLOTS) { fileSlotUsed++; return; }
+    await new Promise((resolve) => fileSlotWaiters.push(resolve));
+  };
+  const releaseFileSlot = () => {
+    const next = fileSlotWaiters.shift();
+    if (next) next(); else fileSlotUsed = Math.max(0, fileSlotUsed - 1);
+  };
   // 采集设置（对标旧采集工具的 [采集] 设置页）：落 data/config.json，采集/下载共用
   const COLLECT_DEF = {
     maxNew: 0,          // 每位UP主最多采集的新视频数（0 不限）
@@ -1885,56 +1898,59 @@ app.whenReady().then(async () => {
 
     const st = collectSettings();
     let success = 0, failed = 0;
-    for (const entry of rows) {
-      recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
+    // 重试多条失败记录时并发下载（受文件级槽位限制）
+    await Promise.all(rows.map(async (entry) => {
+      await acquireFileSlot();
       try {
-        const item = await dy.detail(entry.awemeId);
-        if (!item) throw new Error('拿不到视频详情（可能需要登录、触发风控或视频已删除）');
-        if (!entry.desc && item.title) entry.desc = item.title;
-        let dirRel = String(entry.dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-        let expectedSecUid = '';
-        if (!dirRel || entry.author) {
-          const a = entry.author
-            ? lib.db.prepare('SELECT dir_rel,sec_uid FROM author WHERE name=? OR alias=? ORDER BY CASE WHEN dir_rel=? THEN 0 ELSE 1 END LIMIT 1')
-              .get(entry.author, entry.author, dirRel.split('/')[0] || '')
-            : null;
-          if (a) {
-            if (!dirRel && a.dir_rel) dirRel = a.dir_rel;
-            expectedSecUid = a.sec_uid || '';
+        recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
+        try {
+          const item = await dy.detail(entry.awemeId);
+          if (!item) throw new Error('拿不到视频详情（可能需要登录、触发风控或视频已删除）');
+          if (!entry.desc && item.title) entry.desc = item.title;
+          let dirRel = String(entry.dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          let expectedSecUid = '';
+          if (!dirRel || entry.author) {
+            const a = entry.author
+              ? lib.db.prepare('SELECT dir_rel,sec_uid FROM author WHERE name=? OR alias=? ORDER BY CASE WHEN dir_rel=? THEN 0 ELSE 1 END LIMIT 1')
+                .get(entry.author, entry.author, dirRel.split('/')[0] || '')
+              : null;
+            if (a) {
+              if (!dirRel && a.dir_rel) dirRel = a.dir_rel;
+              expectedSecUid = a.sec_uid || '';
+            }
           }
+          if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
+          let rPct = -1, rAt = 0;
+          const res = await lib.downloadAweme(item, (p) => {
+            if (!p) return;
+            const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+            if (pct < rPct) rPct = -1;
+            const rMeta = recentMetaPatch(entry, p);
+            if (pct === rPct && p.phase === entry.phase && !rMeta) return;
+            const now = Date.now();
+            if (!rMeta && now - rAt < 120 && pct < 100) return;
+            rAt = now; rPct = pct;
+            recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(rMeta || {}) });
+          }, {
+            group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
+            expectedSecUid,
+            requireAuthorMatch: !!expectedSecUid,
+            quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
+            subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
+            danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
+            danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
+            chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
+          });
+          recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '', qualityLabel: (res && res.qualityLabel) || '', audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+          success++;
+        } catch (err) {
+          const msg = (err && err.message) || '重试失败';
+          recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: msg });
+          failed++;
         }
-        if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
-        let rPct = -1, rAt = 0;
-        const res = await lib.downloadAweme(item, (p) => {
-          if (!p) return;
-          const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-          if (pct < rPct) rPct = -1;
-          const rMeta = recentMetaPatch(entry, p);
-          if (pct === rPct && p.phase === entry.phase && !rMeta) return;
-          const now = Date.now();
-          if (!rMeta && now - rAt < 120 && pct < 100) return;
-          rAt = now; rPct = pct;
-          recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(rMeta || {}) });
-        }, {
-          group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
-          expectedSecUid,
-          requireAuthorMatch: !!expectedSecUid,
-          quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
-          subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
-          danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
-          danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
-          chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
-        });
-        recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '', qualityLabel: (res && res.qualityLabel) || '', audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-        success++;
-      } catch (err) {
-        const msg = (err && err.message) || '重试失败';
-        recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: msg });
-        failed++;
-      }
-      recentSave();
-      await new Promise((r) => setTimeout(r, 650));
-    }
+        recentSave();
+      } finally { releaseFileSlot(); }
+    }));
     if (success) broadcast('library:reloaded', { at: Date.now(), reason: 'collect-retry' });
     return { ok: true, success, failed, total: rows.length, truncated: !ridSet.size && failedAvailable > rows.length };
   });
@@ -2928,6 +2944,46 @@ app.whenReady().then(async () => {
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
         let totalWorks = profileWorkCount || 0, totalPages = 0;
+        let pageFresh = 0, pageFailed = 0;
+        // 下载单个条目（含多 P 的单个分 P）；由文件级并发池调度，多个条目可同时下载
+        const runUnitJob = async ({ it, full, unit, dir, ownSec }) => {
+          const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
+          let lastPct = -1, lastAt = 0;
+          const onProg = (p) => {
+            if (!p) return;
+            if (p.paused) {
+              lastPct = -1; lastAt = Date.now();
+              recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+              return;
+            }
+            const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+            if (pct < lastPct) lastPct = -1;
+            const meta = recentMetaPatch(entry, p);
+            if (pct === lastPct && p.phase === entry.phase && !meta && entry.status === 'downloading') return;
+            const now = Date.now();
+            if (!meta && now - lastAt < 120 && pct < 100) return;
+            lastAt = now; lastPct = pct;
+            recentUpdate(entry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(meta || {}) });
+          };
+          try {
+            const res = await downloadOne(unit, dir, ownSec, true, onProg);
+            downloaded++; fresh++; pageFresh++; syncAuthorState();
+            if (diskIds) diskIds.add(String(it.awemeId));
+            recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+          } catch (err) {
+            if (err && err.aborted) {
+              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
+              push({ target: it.awemeId, ok: false, author: full.authorName, reason: '已手动停止' });
+              recentSave();
+              return;
+            }
+            failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message; syncAuthorState();
+            recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+            push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
+          }
+          recentSave();
+          taskUpdate(task, { note: `${full.authorName || t.secUid} · 本次新采 ${fresh}${limit ? '/' + limit : ''} · 累计下载 ${downloaded} · 并行 ${desired} 位UP主` });
+        };
         // 每处理/下载完一条就刷新作者状态，行内页数/已采个数实时变化（不会整页卡在“已采 0 个”）
         const syncAuthorState = () => {
           if (!t.id) return;
@@ -2964,7 +3020,10 @@ app.whenReady().then(async () => {
           totalWorks = Number(p.total) || profileWorkCount || totalWorks || 0;
           totalPages = Number(p.pages) || (totalWorks && p.pageSize ? Math.ceil(totalWorks / p.pageSize) : totalPages);
           syncAuthorState();
-          let pageFresh = 0, pageFailed = 0, pageExisting = 0;
+          pageFresh = 0; pageFailed = 0;
+          const pageJobs = [];
+          let pageDispatched = 0;
+          let pageExisting = 0;
           for (const it of p.items) {
             if (stopped()) break;
             const itemSec = String(it.secUid || '').trim();
@@ -3002,7 +3061,7 @@ app.whenReady().then(async () => {
               }
               if (rel === true) collabItems++;
             }
-            if (limit && fresh >= limit) { stopAuthor = true; break; }
+            if (limit && pageDispatched >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
             syncAuthorState();
             // 起始日期之前的视频：帖子按发布时间倒序，连续 3 条都早于起始日期就不再往前翻（置顶除外）
@@ -3031,48 +3090,22 @@ app.whenReady().then(async () => {
               }))
               : [full];
             for (const unit of units) {
-              if (stopped()) break;
-              await pauseGate();
-              if (stopped()) break;
-              await riskWait();
-              const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
-              let lastPct = -1, lastAt = 0;
-              const onProg = (p) => {
-                if (!p) return;
-                if (p.paused) {
-                  lastPct = -1; lastAt = Date.now();
-                  recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
-                  return;
-                }
-                const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-                if (pct < lastPct) lastPct = -1;
-                const meta = recentMetaPatch(entry, p);
-                if (pct === lastPct && p.phase === entry.phase && !meta && entry.status === 'downloading') return;
-                const now = Date.now();
-                if (!meta && now - lastAt < 120 && pct < 100) return;
-                lastAt = now; lastPct = pct;
-                recentUpdate(entry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(meta || {}) });
-              };
-              try {
-                const res = await downloadOne(unit, dir, ownSec, true, onProg);
-                downloaded++; fresh++; pageFresh++; syncAuthorState();
-                if (diskIds) diskIds.add(String(it.awemeId));
-                recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-              } catch (err) {
-                if (err && err.aborted) {
-                  recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
-                  push({ target: it.awemeId, ok: false, author: full.authorName, reason: '已手动停止' });
-                  recentSave();
-                  break;
-                }
-                failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message; syncAuthorState();
-                recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
-                push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
-              }
-              recentSave();
-              taskUpdate(task, { note: `${full.authorName || t.secUid} · 本次新采 ${fresh}${limit ? '/' + limit : ''} · 累计下载 ${downloaded} · 并行 ${desired} 位UP主` });
-              await sleep(jitter(pace.itemMin, pace.itemSpan));
+              pageJobs.push({ it, full, unit, dir, ownSec });
+              pageDispatched++;
             }
+          }
+          // 整页的下载任务一起交给文件级并发池（最多 FILE_SLOTS 个文件同时下），不再一条条串行
+          if (pageJobs.length) {
+            await Promise.all(pageJobs.map(async (job) => {
+              await acquireFileSlot();
+              try {
+                await pauseGate();
+                if (stopped()) return;
+                await riskWait();
+                if (stopped()) return;
+                await runUnitJob(job);
+              } finally { releaseFileSlot(); }
+            }));
           }
           syncAuthorState();
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
@@ -3198,47 +3231,50 @@ app.whenReady().then(async () => {
           }
           if (!list || !list.length) { push({ target: t.raw, ok: false, reason: '列表为空或需要登录' }); failed++; continue; }
           push({ target: t.raw, ok: true, summary: `识别到 ${list.length} 条视频，开始批量下载` });
-          for (const it of list) {
-            await pauseGate();
-            if (stopped()) break;
-            if (skipExisting && hasLocal(it.awemeId)) { skipped++; continue; }
-            const whyR = filterReason(it);
-            if (whyR) { skipped++; continue; }
-            worksSeen++;
-            const full = { ...it, nickname: it.nickname || 'B站下载', authorName: it.nickname || 'B站下载' };
-            const dir = dirFor(t.alias || existingAuthorDir(it.secUid, full.nickname) || Library.safeName(full.nickname) || 'B站下载', full);
-            const entry = recentPush({ awemeId: full.awemeId, author: full.nickname, desc: full.desc || full.title || '', durationMs: full.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: full.pgc ? 'video' : (full.kind || 'video'), dir: dir.dirRel });
-            let lastPct = -1, lastAt = 0;
-            const onProg = (p) => {
-              if (!p) return;
-              if (p.paused) {
-                lastPct = -1; lastAt = Date.now();
-                recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
-                return;
-              }
-              const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-              if (pct < lastPct) lastPct = -1;
-              const meta = recentMetaPatch(entry, p);
-              if (pct === lastPct && p.phase === entry.phase && !meta && entry.status === 'downloading') return;
-              const now = Date.now();
-              if (!meta && now - lastAt < 120 && pct < 100) return;
-              lastAt = now; lastPct = pct;
-              recentUpdate(entry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(meta || {}) });
-            };
+          // 列表里的视频并发下载（受文件级槽位限制），不再一条一条等
+          await Promise.all(list.map(async (it) => {
+            await acquireFileSlot();
             try {
-              const res = await downloadOne(full, dir, '', false, onProg);
-              downloaded++;
-              recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-              push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
-              push({ target: full.awemeId, ok: true, title: full.desc || full.title, author: full.nickname });
-            } catch (err) {
-              failed++; downloadFailed++; lastErrMsg = err.message;
-              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
-              push({ target: full.awemeId, ok: false, reason: err.message });
-            }
-            recentSave();
-            await sleep(jitter(pace.itemMin, pace.itemSpan));
-          }
+              await pauseGate();
+              if (stopped()) return;
+              if (skipExisting && hasLocal(it.awemeId)) { skipped++; return; }
+              const whyR = filterReason(it);
+              if (whyR) { skipped++; return; }
+              worksSeen++;
+              const full = { ...it, nickname: it.nickname || 'B站下载', authorName: it.nickname || 'B站下载' };
+              const dir = dirFor(t.alias || existingAuthorDir(it.secUid, full.nickname) || Library.safeName(full.nickname) || 'B站下载', full);
+              const entry = recentPush({ awemeId: full.awemeId, author: full.nickname, desc: full.desc || full.title || '', durationMs: full.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: full.pgc ? 'video' : (full.kind || 'video'), dir: dir.dirRel });
+              let lastPct = -1, lastAt = 0;
+              const onProg = (p) => {
+                if (!p) return;
+                if (p.paused) {
+                  lastPct = -1; lastAt = Date.now();
+                  recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+                  return;
+                }
+                const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+                if (pct < lastPct) lastPct = -1;
+                const meta = recentMetaPatch(entry, p);
+                if (pct === lastPct && p.phase === entry.phase && !meta && entry.status === 'downloading') return;
+                const now = Date.now();
+                if (!meta && now - lastAt < 120 && pct < 100) return;
+                lastAt = now; lastPct = pct;
+                recentUpdate(entry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(meta || {}) });
+              };
+              try {
+                const res = await downloadOne(full, dir, '', false, onProg);
+                downloaded++;
+                recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+                push({ target: it.awemeId, ok: true, author: full.authorName, title: it.desc || it.title });
+                push({ target: full.awemeId, ok: true, title: full.desc || full.title, author: full.nickname });
+              } catch (err) {
+                failed++; downloadFailed++; lastErrMsg = err.message;
+                recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+                push({ target: full.awemeId, ok: false, reason: err.message });
+              }
+              recentSave();
+            } finally { releaseFileSlot(); }
+          }));
           continue;
         }
 
@@ -3291,42 +3327,46 @@ app.whenReady().then(async () => {
           if (partSel) parts = parts.filter((p) => Number(p.page) === Number(partSel));
           if (partSel && !parts.length) { failed++; downloadFailed++; recentSave(); push({ target: t.raw, ok: false, reason: '没有第 ' + partSel + ' 分 P' }); finishTarget(); continue; }
           if (partSel || parts.length > 1 || (parts.length === 1 && Number(item.durationMs || 0) === 0)) {
-            let partNo = 0;
-            for (const pg of parts) {
-              if (stopped()) break;
-              partNo++;
-              const full = { ...item, cid: pg.cid, partNo: parts.length > 1 ? pg.page : 0, partName: pg.part, desc: (item.desc || item.title || '') + (parts.length > 1 ? ' P' + pg.page + ' ' + pg.part : '') };
-              if (skipExisting && hasLocal(item.awemeId) && partNo === 1 && parts.length === 1) { skipped++; continue; }
-              const pEntry = partNo === 1 ? sEntry : recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: full.desc, durationMs: full.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: singleDir.dirRel });
-              let pLast = -1, pAt = 0;
-              const pProg = (p) => {
-                if (!p) return;
-                if (p.paused) {
-                  pLast = -1; pAt = Date.now();
-                  recentUpdate(pEntry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
-                  return;
-                }
-                const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-                if (pct < pLast) pLast = -1;
-                const pMeta = recentMetaPatch(pEntry, p);
-                if (pct === pLast && p.phase === pEntry.phase && !pMeta && pEntry.status === 'downloading') return;
-                const now = Date.now();
-                if (!pMeta && now - pAt < 120 && pct < 100) return;
-                pAt = now; pLast = pct;
-                recentUpdate(pEntry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(pMeta || {}) });
-              };
+            // 多 P 稿件：各分 P 并发下载（受文件级槽位限制）
+            await Promise.all(parts.map(async (pg, idx) => {
+              const partNo = idx + 1;
+              await acquireFileSlot();
               try {
-                const res = await downloadOne(full, singleDir, '', false, pProg, pick);
-                downloaded++;
-                recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-                push({ target: item.awemeId + (parts.length > 1 ? ' P' + pg.page : ''), ok: true, title: full.desc, author: item.nickname });
-              } catch (err) {
-                failed++; downloadFailed++;
-                recentUpdate(pEntry, { status: 'fail', progress: 0, phase: '', reason: err.message });
-                push({ target: item.awemeId, ok: false, reason: err.message });
-              }
-              recentSave();
-            }
+                await pauseGate();
+                if (stopped()) return;
+                const full = { ...item, cid: pg.cid, partNo: parts.length > 1 ? pg.page : 0, partName: pg.part, desc: (item.desc || item.title || '') + (parts.length > 1 ? ' P' + pg.page + ' ' + pg.part : '') };
+                if (skipExisting && hasLocal(item.awemeId) && partNo === 1 && parts.length === 1) { skipped++; return; }
+                const pEntry = partNo === 1 ? sEntry : recentPush({ awemeId: item.awemeId, author: item.nickname || '', desc: full.desc, durationMs: full.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: singleDir.dirRel });
+                let pLast = -1, pAt = 0;
+                const pProg = (p) => {
+                  if (!p) return;
+                  if (p.paused) {
+                    pLast = -1; pAt = Date.now();
+                    recentUpdate(pEntry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+                    return;
+                  }
+                  const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+                  if (pct < pLast) pLast = -1;
+                  const pMeta = recentMetaPatch(pEntry, p);
+                  if (pct === pLast && p.phase === pEntry.phase && !pMeta && pEntry.status === 'downloading') return;
+                  const now = Date.now();
+                  if (!pMeta && now - pAt < 120 && pct < 100) return;
+                  pAt = now; pLast = pct;
+                  recentUpdate(pEntry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(pMeta || {}) });
+                };
+                try {
+                  const res = await downloadOne(full, singleDir, '', false, pProg, pick);
+                  downloaded++;
+                  recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+                  push({ target: item.awemeId + (parts.length > 1 ? ' P' + pg.page : ''), ok: true, title: full.desc, author: item.nickname });
+                } catch (err) {
+                  failed++; downloadFailed++;
+                  recentUpdate(pEntry, { status: 'fail', progress: 0, phase: '', reason: err.message });
+                  push({ target: item.awemeId, ok: false, reason: err.message });
+                }
+                recentSave();
+              } finally { releaseFileSlot(); }
+            }));
           } else {
             try {
               const res = await downloadOne(item, singleDir, '', false, sProg, pick);

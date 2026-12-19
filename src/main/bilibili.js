@@ -144,23 +144,49 @@ class Bilibili {
     const budget = this.maxConns || (this.maxConns = 18);
     return Math.max(1, Math.min(Math.min(8, want * 2), Math.floor(budget / active)));
   }
-  // 全局连接上限：每个文件线程数可随并发文件数调整（分片布局按体积固定，暂停/恢复复用分片），总连接数靠这里封顶
-  async acquireConn() {
+  // 全局连接上限（18）：按当前同时下载的文件数做「公平配额」（每文件至少能分到 floor(18/活动文件数) 条），
+// 避免先启动的文件占满连接把后来的文件饿死；释放时唤醒全部等待者重新按配额竞争
+  async acquireConn(key = '') {
     const max = this.maxConns || (this.maxConns = 18);
-    if ((this.connActive || 0) < max) { this.connActive = (this.connActive || 0) + 1; return; }
-    await new Promise((resolve) => { (this.connWaiters || (this.connWaiters = [])).push(resolve); });
+    this.connByKey = this.connByKey || new Map();
+    this.connWaiters = this.connWaiters || [];
+    for (;;) {
+      const active = Math.max(1, Number(this.activeFiles) || 1);
+      const fair = Math.max(1, Math.floor(max / active));
+      const mine = this.connByKey.get(key) || 0;
+      if ((this.connActive || 0) < max && mine < fair) {
+        this.connActive = (this.connActive || 0) + 1;
+        this.connByKey.set(key, mine + 1);
+        return;
+      }
+      await new Promise((resolve) => this.connWaiters.push(resolve));
+    }
   }
-  releaseConn() {
-    const next = (this.connWaiters || []).shift();
-    if (next) next(); else this.connActive = Math.max(0, (this.connActive || 0) - 1);
+  releaseConn(key = '') {
+    const mine = (this.connByKey && this.connByKey.get(key)) || 0;
+    if (mine > 0) {
+      this.connByKey.set(key, mine - 1);
+      this.connActive = Math.max(0, (this.connActive || 0) - 1);
+    }
+    const waiters = this.connWaiters || [];
+    this.connWaiters = [];
+    for (const w of waiters) { try { w(); } catch { } }
   }
 
-  // CDN 连续失败（403/412/429/空数据）：累计到阈值就全局停一会儿，别继续往限流墙上撞
+  // 镜像站主机健康状态：某个镜像返回 403/404/410 就拉黑 10 分钟，后续分片不再反复撞它（避免 403 刷爆全局冷却）
+  markBadHost(u) {
+    try { const h = new URL(String(u)).host; (this.badHosts || (this.badHosts = new Map())).set(h, Date.now() + 10 * 60 * 1000); } catch { }
+  }
+  isBadHost(u) {
+    try { const h = new URL(String(u)).host; return (((this.badHosts && this.badHosts.get(h)) || 0) > Date.now()); } catch { return false; }
+  }
+
+  // CDN 连续失败（412/429/5xx）：累计到阈值就全局停一会儿，别继续往限流墙上撞
   noteCdnFail(status) {
     const code = Number(status) || 0;
-    if ([403, 412, 429].includes(code)) this.noteRisk(code);
+    if ([412, 429].includes(code)) this.noteRisk(code);
     this.cdnFail = (this.cdnFail || 0) + 1;
-    if (this.cdnFail >= 6) {
+    if (this.cdnFail >= 8) {
       this.cdnFail = 0;
       this.cooldownUntil = Math.max(this.cooldownUntil || 0, Date.now() + 25000);
     }
@@ -247,7 +273,8 @@ class Bilibili {
         }
         if (st !== 200 && st !== 206) {
           res.resume();
-          if ([403, 412, 429].includes(st) || st >= 500) this.noteCdnFail(st);
+          if ([403, 404, 410].includes(st)) this.markBadHost(u.href);
+          if ([412, 429].includes(st) || st >= 500) this.noteCdnFail(st);
           const e = new Error(`CDN HTTP ${st}`);
           e.biliCode = st; e.biliBlocked = [403, 412, 429].includes(st);
           return reject(e);
@@ -332,7 +359,7 @@ class Bilibili {
           this._rangeOpen(next, start, end, timeoutMs, redirects + 1, shouldStop).then(resolve, reject);
           return;
         }
-        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); if ([403, 412, 429].includes(st) || st >= 500) this.noteCdnFail(st); return reject(Object.assign(new Error('CDN Range HTTP ' + st), { biliCode: st, biliBlocked: [403, 412, 429].includes(st) })); }
+        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); if ([403, 404, 410].includes(st)) this.markBadHost(u.href); if ([412, 429].includes(st) || st >= 500) this.noteCdnFail(st); return reject(Object.assign(new Error('CDN Range HTTP ' + st), { biliCode: st, biliBlocked: [403, 412, 429].includes(st) })); }
         resolve({ res, u });
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
@@ -352,9 +379,9 @@ class Bilibili {
     return 0;
   }
 
-  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes, append = false, shouldStop = null) {
+  async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes, append = false, shouldStop = null, connKey = '') {
     if (shouldStop && shouldStop()) throw abortError();
-    await this.acquireConn();
+    await this.acquireConn(connKey);
     try {
       if (shouldStop && shouldStop()) throw abortError();
       const { res } = await this._rangeOpen(url, start, end, timeoutMs, 0, shouldStop);
@@ -393,11 +420,12 @@ class Bilibili {
       try { await pipeline(res, ws); } finally { clearInterval(stall); }
       if (shouldStop && shouldStop()) throw abortError();
       if (got !== end - start + 1) throw new Error('分片长度不完整');
-    } finally { this.releaseConn(); }
+    } finally { this.releaseConn(connKey); }
   }
 
   // 分块并发多线程下载：Range 探测支持 + 分片并发 + 任一失败自动回退顺序续传下载
   async downloadParallel(urls, dest, { threads = 4, timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null, shouldStop = null } = {}) {
+    const connKey = dest;
     const aborted = () => !!(shouldStop && shouldStop());
     if (aborted()) throw abortError();
     const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).trim()))];
@@ -406,6 +434,9 @@ class Bilibili {
     if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     const pathMod = require('node:path');
     try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
+    // 优先用健康镜像（403/404 的镜像已被拉黑 10 分钟），全部拉黑才退回完整列表
+    const mirrors = list.filter((u) => !this.isBadHost(u));
+    const pool = mirrors.length ? mirrors : list;
     // 选支持 Range 的线路探测总大小：前 4 条并行探测，谁先返回用谁（省掉串行等慢线路的时间）
     let url = '', total = 0;
     const probeOne = async (u) => {
@@ -414,7 +445,7 @@ class Bilibili {
       throw new Error('不支持 Range');
     };
     try {
-      const r = await Promise.any(list.slice(0, 6).map((u) => probeOne(u)));
+      const r = await Promise.any(pool.slice(0, 6).map((u) => probeOne(u)));
       url = r.u; total = r.t;
     } catch { }
     if (!url || !total) {
@@ -487,8 +518,8 @@ class Bilibili {
                 if (have < len) {
                   // 分片分散到不同线路：第 i 个分片首选 list[i]，重试/下一轮依次轮换
                   // （主地址、backupUrl、镜像站、http 协议都在 list 里，单节点限流不影响整条下载）
-                  const alt = list[(i + a + pass) % list.length] || url;
-                  await this._downloadChunk(alt, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop);
+                  const alt = pool[(i + a + pass) % pool.length] || url;
+                  await this._downloadChunk(alt, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop, connKey);
                 }
                 let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
                 if (now !== len) throw new Error('分片长度不完整');
@@ -530,7 +561,8 @@ class Bilibili {
     if (chunkErr) {
       try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
       try { fs.rmSync(dest + '.part', { force: true }); } catch { }
-      return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
+      const ordered = [...pool, ...list.filter((u) => !pool.includes(u))];
+      return this.download(ordered, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     }
     try {
       // 合并分片 → dest.part → dest
@@ -618,8 +650,10 @@ class Bilibili {
 
   // 多线路重试下载：主地址 + 全部备用镜像，每条线路重试 attempts 次，任一路成功即返回字节数
   async download(urls, dest, { timeoutMs = 300000, attempts = 2, minSize = 1, onProgress = null, shouldStop = null } = {}) {
-    const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).trim()))];
-    if (!list.length) throw new Error('没有可用的下载地址');
+    const raw = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x).trim()))];
+    if (!raw.length) throw new Error('没有可用的下载地址');
+    const good = raw.filter((u) => !this.isBadHost(u));
+    const list = good.length ? [...good, ...raw.filter((u) => !good.includes(u))] : raw;
     let lastErr = null;
     for (const url of list) {
       for (let a = 0; a < attempts; a++) {
