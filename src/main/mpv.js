@@ -684,9 +684,9 @@ class MpvEngine extends EventEmitter {
     this.ovRect = rect;
     // 浮层停在屏外时不要挪它，等显示时再放回原位
     if (this.ovParked) return;
+    // 只改几何不改 z-order：moveTop 会触发整窗重绘，缩放时每帧调会明显卡顿；
+    // 层级交给 applySurface / raiseOverlay / 焦点切换时维护。
     this.setRectOf(o, rect);
-    // 浮层窗口必须始终压在画面窗口之上，否则画面会盖住浮层
-    try { o.moveTop(); } catch { }
   }
 
   setRectOf(win, rect) {
@@ -694,8 +694,10 @@ class MpvEngine extends EventEmitter {
     const h = Math.max(2, Math.round(rect.height));
     const x = Math.round(rect.x);
     const y = Math.round(rect.y);
-    const cur = win.getBounds();
-    if (cur.x === x && cur.y === y && cur.width === w && cur.height === h) return;
+    // 用自己缓存的上一帧几何，省掉每次 getBounds 的同步跨进程调用
+    const cur = win.__idyRect;
+    if (cur && cur.x === x && cur.y === y && cur.width === w && cur.height === h) return;
+    win.__idyRect = { x, y, width: w, height: h };
     try { win.setBounds({ x, y, width: w, height: h }); } catch { }
   }
 
@@ -731,6 +733,8 @@ class MpvEngine extends EventEmitter {
         try { o.moveTop(); } catch { }
       } else {
         this.ovParked = true;
+        // 直接挪到屏外后缓存作废，恢复显示时 setRectOf 才会真的把位置写回去
+        o.__idyRect = null;
         try { o.setBounds({ x: -32000, y: -32000, width: 320, height: 320 }); } catch { }
       }
     }

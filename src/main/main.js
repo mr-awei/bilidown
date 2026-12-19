@@ -294,26 +294,32 @@ function mpvEngine() {
   return mpv;
 }
 
-// CSS px（视口坐标）→ 屏幕坐标，画面窗口按这个矩形贴上去
+// CSS px（视口坐标）→ 屏幕坐标，画面窗口按这个矩形贴上去。
+// 全屏/拖拽窗口时 resize 事件 1 帧能来好几次，逐次同步两个透明子窗口会把 DWM 拖爆，合并到下一帧只应用最新值。
+let mpvRectTimer = 0;
 function applyMpvRect() {
-  if (!mpv || !win || win.isDestroyed()) return;
-  const cb = win.getContentBounds();
-  if (mpvCssRect) {
-    mpv.setSurfaceRect({
-      x: cb.x + mpvCssRect.x,
-      y: cb.y + mpvCssRect.y,
-      width: mpvCssRect.width,
-      height: mpvCssRect.height,
-    });
-  }
-  if (mpvOverlayRect) {
-    mpv.setOverlayRect({
-      x: cb.x + mpvOverlayRect.x,
-      y: cb.y + mpvOverlayRect.y,
-      width: mpvOverlayRect.width,
-      height: mpvOverlayRect.height,
-    });
-  }
+  if (mpvRectTimer) return;
+  mpvRectTimer = setTimeout(() => {
+    mpvRectTimer = 0;
+    if (!mpv || !win || win.isDestroyed()) return;
+    const cb = win.getContentBounds();
+    if (mpvCssRect) {
+      mpv.setSurfaceRect({
+        x: cb.x + mpvCssRect.x,
+        y: cb.y + mpvCssRect.y,
+        width: mpvCssRect.width,
+        height: mpvCssRect.height,
+      });
+    }
+    if (mpvOverlayRect) {
+      mpv.setOverlayRect({
+        x: cb.x + mpvOverlayRect.x,
+        y: cb.y + mpvOverlayRect.y,
+        width: mpvOverlayRect.width,
+        height: mpvOverlayRect.height,
+      });
+    }
+  }, 16);
 }
 
 // 播放时把主窗口放大到屏幕（工作区）80% 并居中，关闭播放器恢复原窗口

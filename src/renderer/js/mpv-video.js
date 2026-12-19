@@ -321,7 +321,8 @@ function mpvOnInput(e) {
 
 function mpvTick(ts) {
   if (!mpvOn) return;
-  if (!mpvTickAt || ts - mpvTickAt > 60) {
+  // 每帧（~16ms）跟一次画面矩形：切换全屏/比例时视频窗口贴着新布局走，不再隔 60ms 才追一帧造成跳变
+  if (!mpvTickAt || ts - mpvTickAt >= 16) {
     mpvTickAt = ts;
     mpvSyncBox();
     if (mpvOverlayOn) {

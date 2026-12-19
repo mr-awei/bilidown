@@ -45,7 +45,7 @@ async function renderCol(id) {
   const isTag = c.kind === 'tag';
   const ctype = isTag ? '标签' : '合集';
   const total = Number(c.count || 0);
-  $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button>`, true) +
+  $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button>`) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空${ctype}</div>`);
   $('#colRename').onclick = async () => {
     const name = await askText('重命名', { value: c.name });
@@ -98,7 +98,7 @@ async function renderTrash() {
   if (!routeAlive(epoch)) return;
   page.innerHTML = pageShell('回收站', '软删除只改索引，磁盘文件不动 · 30 天后自动清记录',
     `<span class="muted">${fmtCount(r.total || 0)} 条</span>
-     <button class="btn sm ghost" id="trashPurge">清空回收站</button>`, true) +
+     <button class="btn sm ghost" id="trashPurge">清空回收站</button>`) +
     `<div class="pg"><div class="panel" id="trashList"></div></div>`;
   const box = $('#trashList');
   const truncNote = r.total > r.items.length ? `<div class="muted" style="padding:8px 14px">仅显示前 ${r.items.length} 条（共 ${fmtCount(r.total)} 条），可逐条恢复或清空</div>` : '';
@@ -148,7 +148,7 @@ async function renderDashboard() {
   const t = d.trend || { items: [], ok: 0, total: 0, avgMs: 0 };
   const maxMs = Math.max(1, ...t.items.map((x) => x.ms));
   const rate = t.total ? Math.round((t.ok / t.total) * 100) : 0;
-  $('#page').innerHTML = pageShell('采集看板', '扫描成功率 / 耗时 / B站通道状态', `<button class="btn sm ghost" id="dbRefresh">刷新</button>`, true) +
+  $('#page').innerHTML = pageShell('采集看板', '扫描成功率 / 耗时 / B站通道状态', `<button class="btn sm ghost" id="dbRefresh">刷新</button>`) +
     `<div class="pg">
       <div class="stat-grid-lg">
         <div class="cell"><b>${rate}%</b><span>扫描成功率（近 ${t.total} 次）</span></div>
@@ -180,7 +180,7 @@ async function renderLogs() {
   page.innerHTML = pageShell('运行日志', '主进程异常与深链拦截 · 只显示尾部', `<input id="logQ" class="ipt" placeholder="过滤关键词" style="width:180px">
     <button class="btn sm ghost" id="logRefresh">刷新</button>
     <button class="btn sm ghost" id="logCopy">复制</button>
-    <button class="btn sm ghost" id="logClear">清空</button>`, true) +
+    <button class="btn sm ghost" id="logClear">清空</button>`) +
     `<div class="pg"><pre class="log-box" id="logBox" style="margin-top:12px"></pre></div>`;
   let raw = [];
   const paint = () => {
@@ -234,7 +234,7 @@ async function renderRepair() {
             <button class="btn sm ghost" data-copy-video="${esc(m.url)}">复制链接</button></span>
           </div>`).join('')}${missing.length > 50 ? `<div class="muted" style="padding:6px 0">共 ${missing.length} 条，可在本列表内滚动查看</div>` : ''}</div>`
       : '<div class="panel-bd muted" style="padding-top:8px">没有缺失的置顶视频</div>';
-  $('#page').innerHTML = pageShell('UP主资料修复', '缺 MID / 缺头像 / 置顶未同步，集中处理', '', true) +
+  $('#page').innerHTML = pageShell('UP主资料修复', '缺 MID / 缺头像 / 置顶未同步，集中处理', '') +
     `<div class="pg">
       <div class="panel"><div class="panel-hd"><span class="t">待修复UP主</span><span class="s">${authors.length} 位</span>
         <div class="acts"><button class="btn sm" id="repairPins">补齐置顶</button></div></div>
@@ -340,7 +340,7 @@ async function renderStorage() {
   const s = await window.idy.storageStats().catch(() => null);
   if (!routeAlive(epoch)) return;
   if (!s) { $('#page').innerHTML = `<div class="empty"><div class="big">!</div>存储分析失败</div>`; return; }
-  $('#page').innerHTML = pageShell('存储分析', '按UP主与类型统计，检测重复文件', '', true) +
+  $('#page').innerHTML = pageShell('存储分析', '按UP主与类型统计，检测重复文件', '') +
     `<div class="pg">
       <div class="stat-grid-lg">
         <div class="cell"><b>${fmtBytes(s.total.bytes)}</b><span>素材总体积</span></div>
@@ -426,13 +426,13 @@ async function renderStorage() {
 async function renderHealth() {
   const epoch = ROUTE_EPOCH;
   const page = $('#page');
-  page.innerHTML = pageShell('数据体检', '索引 / 缓存 / 日志一次看清，可修的直接修', '', true) +
+  page.innerHTML = pageShell('数据体检', '索引 / 缓存 / 日志一次看清，可修的直接修', '') +
     `<div class="pg"><div class="panel"><div class="panel-row"><span class="k">检查中</span><span class="v"><span class="spin"></span> 正在统计索引与文件状态…</span></div></div></div>`;
   const h = await window.idy.healthCheck().catch((e) => ({ error: e.message }));
   if (!routeAlive(epoch)) return;
   if (!h || h.error) { page.innerHTML = `<div class="empty"><div class="big">!</div>体检失败：${esc((h && h.error) || '')}</div>`; return; }
   const bad = (n, v) => `<span class="${n ? 'hc-bad' : 'hc-ok'}">${esc(v)}</span>`;
-  page.innerHTML = pageShell('数据体检', '索引 / 缓存 / 日志一次看清，可修的直接修', `<button class="btn sm ghost" id="hcAgain">重新体检</button>`, true) +
+  page.innerHTML = pageShell('数据体检', '索引 / 缓存 / 日志一次看清，可修的直接修', `<button class="btn sm ghost" id="hcAgain">重新体检</button>`) +
     `<div class="pg">
       <div class="stat-grid-lg">
         <div class="cell"><b>${fmtCount(h.total)}</b><span>索引视频</span></div>

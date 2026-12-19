@@ -170,6 +170,10 @@ async function renderRoute() {
   if (si) si.placeholder = '搜索你感兴趣的视频';
   const railRoute = route.startsWith('#/author/') ? '#/authors' : route.startsWith('#/dy/') ? '#/me' : route;
   $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route === railRoute));
+  // 顶部导航直达的一级页不需要返回；只有详情/子页才显示
+  const TOP_ROUTES = ['#/', '#/home', '#/hot', '#/fav', '#/collections', '#/history', '#/authors', '#/me', '#/collect', '#/settings'];
+  const rb = $('#railBack');
+  if (rb) rb.classList.toggle('hidden', TOP_ROUTES.includes(route));
   $$('.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
 
   let fn;

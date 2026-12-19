@@ -1179,7 +1179,7 @@ async function renderAuthor(id) {
     ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘贴主页链接补 MID</button>'}</div>`;
   const monLabel = (t) => `${t.year}-${String(t.month).padStart(2, '0')}`;
   page.innerHTML = `
-    <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}<button class="btn sm ghost back-float" onclick="goBack()">← 返回</button></div>
+    <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}</div>
     <div class="author-head">
       <div class="author-row">${avatarHTML(a.name, 'big-avatar', a.id)}
         <div style="flex:1"><div class="author-name">${esc(a.name)}</div>
@@ -1305,7 +1305,7 @@ async function renderMix(id) {
   const total = await window.idy.mixCount(id).catch(() => 0);
   if (!routeAlive(epoch)) return;
   if (feed) { feed.destroy(); feed = null; }
-  $('#page').innerHTML = pageShell('合集', `${fmtCount(total || 0)} 条`, '', true) +
+  $('#page').innerHTML = pageShell('合集', `${fmtCount(total || 0)} 条`, '') +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`
       : `<div class="empty"><div class="big">⊞</div>合集里还没有视频</div>`);
   if (total) feed = new VirtualFeed($('#page'), {
@@ -1332,7 +1332,6 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
   const foundTxt = tab === 'author' ? `找到 <b>${aCount}</b> 位UP主`
     : `找到 <b>${fmtCount(res.total || 0)}</b> 条视频${tab === 'all' && aCount ? `、${aCount} 位UP主` : ''}`;
   page.innerHTML = `<div class="search-page">
-    <div class="page-back"><button class="btn sm ghost" onclick="goBack()">← 返回</button></div>
     <div class="search-head">“${esc(query)}” · ${authorId ? `仅在 <b>${esc(authorName || '该UP主')}</b> 的视频中搜索 · ` : ''}${foundTxt}${res.error ? ' · ' + esc(res.error) : ''}${authorId ? ` <span class="tag-pill" data-scope-clear>× 取消限定</span>` : ''}</div>
     <div class="search-tabs">${[['all', '综合'], ['video', '视频'], ...(authorId ? [] : [['author', 'UP主']])].map(([k, v]) => `<div class="t ${tab === k ? 'on' : ''}" data-stab="${k}">${v}</div>`).join('')}
       <span style="flex:1"></span>
@@ -1463,7 +1462,7 @@ async function renderDyList(kind) {
   const title = '我的关注';
   const page = $('#page');
   const subHint = '数据实时取自B站（需登录）';
-  page.innerHTML = pageShell(title, subHint, '<span class="muted" id="dyListCount">加载中…</span>', true) +
+  page.innerHTML = pageShell(title, subHint, '<span class="muted" id="dyListCount">加载中…</span>') +
     `<div class="pg" id="dyListBody"><div class="empty"><div class="big">…</div>正在拉取</div></div>`;
   const st = await window.idy.dyStatus().catch(() => ({ loggedIn: false }));
   if (!routeAlive(epoch)) return;
@@ -1541,7 +1540,7 @@ async function renderDyList(kind) {
 async function renderProjects() {
   const epoch = ROUTE_EPOCH;
   const page = $('#page');
-  page.innerHTML = pageShell('UP主项目管理', '新增 / 修改 / 删除 / 彻底删除项目 / 暂时屏蔽 / 迁移目录 / 更新原始昵称 / 查重', '', true) + `
+  page.innerHTML = pageShell('UP主项目管理', '新增 / 修改 / 删除 / 彻底删除项目 / 暂时屏蔽 / 迁移目录 / 更新原始昵称 / 查重', '') + `
   <div class="pg">
     <div class="panel pj-card">
       <div class="pj-add-hd">

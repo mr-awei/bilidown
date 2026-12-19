@@ -881,7 +881,7 @@ async function renderSettings() {
 }
 async function renderSource() {
   const s = STATE.stats;
-  $('#page').innerHTML = `<div class="me-wrap" style="max-width:900px"><div class="feed-title"><button class="btn sm ghost page-back-btn" onclick="goBack()">← 返回</button><h2>数据源</h2><div class="desc">本地数据源 · 只读</div></div>
+  $('#page').innerHTML = `<div class="me-wrap" style="max-width:900px"><div class="feed-title"><h2>数据源</h2><div class="desc">本地数据源 · 只读</div></div>
     <div class="panel"><div class="panel-row"><span class="k">状态</span><span class="v">${STATE.scanning ? '<span class="spin"></span> 扫描中' : '已就绪'}</span></div>
     <div class="panel-row"><span class="k">根目录</span><span class="v">${esc(STATE.sourceRoot)}</span></div>
     <div class="panel-row"><span class="k">最近扫描</span><span class="v">${esc(s.lastScan || '尚未扫描')}</span></div>
