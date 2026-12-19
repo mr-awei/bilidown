@@ -140,12 +140,13 @@ class Bilibili {
   effThreads(threads) {
     const want = Math.max(1, Math.min(8, Number(threads) || 1));
     const active = Math.max(1, Number(this.activeFiles) || 1);
-    // 总连接预算约 10：3 个文件同时下时每个 3 线程；单文件时用用户设定值
-    return Math.max(2, Math.min(want, Math.floor(10 / active)));
+    // 总连接预算 18：单/双文件时可放宽到最多 8 连接（用户设定值的 2 倍封顶）；并发文件多时按预算摊薄
+    const budget = this.maxConns || (this.maxConns = 18);
+    return Math.max(1, Math.min(Math.min(8, want * 2), Math.floor(budget / active)));
   }
-  // 全局连接上限：每个文件线程数固定（暂停续传要求分片 meta.n 不变），3 位作者并发时靠这里限总连接数
+  // 全局连接上限：每个文件线程数可随并发文件数调整（分片布局按体积固定，暂停/恢复复用分片），总连接数靠这里封顶
   async acquireConn() {
-    const max = this.maxConns || (this.maxConns = 10);
+    const max = this.maxConns || (this.maxConns = 18);
     if ((this.connActive || 0) < max) { this.connActive = (this.connActive || 0) + 1; return; }
     await new Promise((resolve) => { (this.connWaiters || (this.connWaiters = [])).push(resolve); });
   }
@@ -264,9 +265,9 @@ class Bilibili {
         let chunkBytes = 0, windowAt = Date.now();
         let lastDataAt = Date.now();
         const limit = this.speedLimitKB;
-        // 卡死看门狗：45 秒一个字节都没到就断开换线路，别让用户对着 0% 干等 5 分钟
+        // 卡死看门狗：12 秒一个字节都没到就断开换线路，别让用户对着 0% 干等 5 分钟
         const stall = setInterval(() => {
-          if (Date.now() - lastDataAt > 30000) {
+          if (Date.now() - lastDataAt > 12000) {
             clearInterval(stall);
             const e = new Error('连接长时间无数据（已自动换线路重试）');
             e.stalled = true;
@@ -301,7 +302,7 @@ class Bilibili {
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
       req.on('error', reject);
-      respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（20 秒无响应，已换线路）')); } catch { } }, 20000);
+      respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（10 秒无响应，已换线路）')); } catch { } }, 10000);
       req.end();
     });
   }
@@ -336,7 +337,7 @@ class Bilibili {
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
       req.on('error', (e) => { clearStopIv(); reject(e); });
-      respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（20 秒无响应，已换线路）')); } catch { } }, 20000);
+      respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（10 秒无响应，已换线路）')); } catch { } }, 10000);
       if (shouldStop) stopIv = setInterval(() => { if (shouldStop()) { clearStopIv(); try { req.destroy(abortError()); } catch { } } }, 250);
       req.end();
     });
@@ -360,15 +361,29 @@ class Bilibili {
       const ws = fs.createWriteStream(outFile, { flags: append ? 'a' : 'w' });
       let got = 0;
       let lastDataAt = Date.now();
-      // 分片看门狗：30 秒一个字节都没到直接断开，换线路重试（否则死连接要等满 5 分钟 socket 超时）
+      const startedAt = Date.now();
+      let tickGot = 0, slowTicks = 0;
+      // 分片看门狗：12 秒无数据断开换线路；连续 3 个 4 秒窗口都 < 24KB/s 视为被限速节点，也换线路
       const stall = setInterval(() => {
-        if (Date.now() - lastDataAt > 30000) {
+        const now = Date.now();
+        if (now - lastDataAt > 12000) {
           clearInterval(stall);
           const e = new Error('CDN 长时间无数据（已自动换线路）');
           e.stalled = true;
           res.destroy(e);
+          return;
         }
-      }, 5000);
+        if (now - startedAt > 8000 && got - tickGot < 96 * 1024) {
+          slowTicks++;
+          if (slowTicks >= 3) {
+            clearInterval(stall);
+            const e = new Error('CDN 节点过慢（已自动换线路）');
+            e.stalled = true;
+            res.destroy(e);
+          }
+        } else slowTicks = 0;
+        tickGot = got;
+      }, 4000);
       res.on('close', () => clearInterval(stall));
       res.on('data', (c) => {
         if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
@@ -391,34 +406,42 @@ class Bilibili {
     if (n < 2) return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     const pathMod = require('node:path');
     try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
-    // 选第一条支持 Range 的线路探测总大小（最多试 6 条，避免探测本身耗掉几分钟）
+    // 选支持 Range 的线路探测总大小：前 4 条并行探测，谁先返回用谁（省掉串行等慢线路的时间）
     let url = '', total = 0;
-    for (const u of list.slice(0, 6)) {
-      try { const t = await this._probeRange(u, 20000); if (t >= 2 * 1024 * 1024) { url = u; total = t; break; } } catch { }
-    }
+    const probeOne = async (u) => {
+      const t = await this._probeRange(u, 8000);
+      if (t >= 2 * 1024 * 1024) return { u, t };
+      throw new Error('不支持 Range');
+    };
+    try {
+      const r = await Promise.any(list.slice(0, 6).map((u) => probeOne(u)));
+      url = r.u; total = r.t;
+    } catch { }
     if (!url || !total) {
       try { fs.rmSync(dest + '.part', { force: true }); } catch { }
       return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     }
     const partDir = dest + '.chunks';
-    const pathMod2 = require('node:path');
-    const metaFile = pathMod2.join(partDir, 'meta.json');
+    const metaFile = pathMod.join(partDir, 'meta.json');
+    // 分片数按体积固定（约 8MB 一片，4~24 片），与并发线程数无关：
+    // 线程数可按当前同时下载的文件数动态放宽/摊薄，暂停恢复也不会因分片布局变化而重下
+    const chunkCount = Math.max(4, Math.min(24, Math.ceil(total / (8 * 1024 * 1024))));
     let canResume = false;
     try {
       if (fs.existsSync(metaFile)) {
         const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-        canResume = !!(meta && Number(meta.total) === total && Number(meta.n) === n);
+        canResume = !!(meta && Number(meta.total) === total && Number(meta.chunks) === chunkCount);
       }
     } catch { canResume = false; }
     try {
       if (!canResume) {
         fs.rmSync(partDir, { recursive: true, force: true });
         fs.mkdirSync(partDir, { recursive: true });
-        fs.writeFileSync(metaFile, JSON.stringify({ total, n }), 'utf8');
+        fs.writeFileSync(metaFile, JSON.stringify({ total, chunks: chunkCount }), 'utf8');
       } else fs.mkdirSync(partDir, { recursive: true });
     } catch { }
-    const chunk = Math.ceil(total / n);
-    const sizes = new Array(n).fill(0);
+    const chunk = Math.ceil(total / chunkCount);
+    const sizes = new Array(chunkCount).fill(0);
     let lastEmit = 0;
     const emit = (force = false) => {
       const now = Date.now();
@@ -436,22 +459,31 @@ class Bilibili {
         if (wait > 0) await sleep(wait + 300 + Math.round(Math.random() * 500));
       }
       try {
-        const tasks = [];
-        for (let i = 0; i < n; i++) {
+        // 待下载分片队列 + 固定数量 worker 并发拉取：分片数 > 连接数，慢分片/失败分片可被换线路快速接管
+        const queue = [];
+        for (let i = 0; i < chunkCount; i++) {
           const start = i * chunk;
           const end = Math.min(total - 1, start + chunk - 1);
           if (end < start) continue;
-          const pf = require('node:path').join(partDir, 'p' + i);
+          const pf = pathMod.join(partDir, 'p' + i);
           const len = end - start + 1;
-          tasks.push((async () => {
+          let have = 0;
+          try { have = fs.existsSync(pf) ? fs.statSync(pf).size : 0; } catch { have = 0; }
+          if (have > len) { have = 0; try { fs.rmSync(pf, { force: true }); } catch { } }
+          if (have >= len) { sizes[i] = len; continue; }
+          sizes[i] = have;
+          queue.push({ i, start, end, pf, len, have });
+        }
+        emit(true);
+        if (queue.length) {
+          let qi = 0;
+          const runChunk = async (job) => {
+            const { i, start, end, pf, len } = job;
+            let have = job.have;
             let lastErr = null;
-            let have = 0;
-            try { have = fs.existsSync(pf) ? fs.statSync(pf).size : 0; } catch { have = 0; }
-            if (have > len) { have = 0; try { fs.rmSync(pf, { force: true }); } catch { } }
-            sizes[i] = have;
-            if (have === len) { emit(); return; }
             for (let a = 0; a < 3; a++) {
               try {
+                if (aborted()) throw abortError();
                 if (have < len) {
                   // 分片分散到不同线路：第 i 个分片首选 list[i]，重试/下一轮依次轮换
                   // （主地址、backupUrl、镜像站、http 协议都在 list 里，单节点限流不影响整条下载）
@@ -468,16 +500,23 @@ class Bilibili {
                 try { have = fs.existsSync(pf) ? Math.min(len, fs.statSync(pf).size) : 0; } catch { have = 0; }
                 sizes[i] = have;
                 if (have >= len) return;
-                await sleep(500 + a * 800);
+                await sleep(400 + a * 700);
               }
             }
             throw lastErr || new Error('分片下载失败');
-          })());
+          };
+          const worker = async () => {
+            for (;;) {
+              const job = queue[qi++];
+              if (!job) return;
+              await runChunk(job);
+            }
+          };
+          // 等所有 worker 真正收尾（暂停/失败时也要等写入流关闭），否则立即继续可能并发写同一个分片文件
+          const settled = await Promise.allSettled(Array.from({ length: Math.min(n, queue.length) }, () => worker()));
+          const bad = settled.find((s) => s.status === 'rejected');
+          if (bad) throw bad.reason;
         }
-        // 等所有分片任务真正收尾（暂停/失败时也要等写入流关闭），否则立即继续可能并发写同一个分片文件
-        const settled = await Promise.allSettled(tasks);
-        const bad = settled.find((s) => s.status === 'rejected');
-        if (bad) throw bad.reason;
         emit(true);
         chunkErr = null;
         break;
@@ -498,8 +537,8 @@ class Bilibili {
       const tmp = dest + '.part';
       try { fs.rmSync(tmp, { force: true }); } catch { }
       const ws = fs.createWriteStream(tmp);
-      for (let i = 0; i < n; i++) {
-        const pf = require('node:path').join(partDir, 'p' + i);
+      for (let i = 0; i < chunkCount; i++) {
+        const pf = pathMod.join(partDir, 'p' + i);
         if (!fs.existsSync(pf)) continue;
         await new Promise((resolve, reject) => {
           const rs = fs.createReadStream(pf);
@@ -592,7 +631,7 @@ class Bilibili {
         } catch (e) {
           if (e && e.aborted) throw e;
           lastErr = e;
-          if (e && e.stalled) throw e;   // 卡死换线路：同一条线路重试只会继续卡
+          if (e && e.stalled) break;   // 卡死/过慢换线路：同一条线路重试只会继续卡
         }
         if (shouldStop && shouldStop()) throw abortError();
         if (a < attempts - 1 || url !== list[list.length - 1]) {

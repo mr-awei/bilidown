@@ -1290,27 +1290,32 @@ class Library {
         await sleep(Math.min(left, 60000) + 200);
       }
       if (aborted()) throw abortErr();
-      // 线程数固定（暂停续传要求分片 meta.n 不变），总连接数由 bili.acquireConn 统一限在 10 条内
-      const dls = threads;
-      if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
-        try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
-        catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
-      }
-      if (aborted()) throw abortErr();
-      const opt = { ...o, shouldStop };
-      // 方案1：分块并发 + 分片分散到不同镜像线路（主地址/backup/镜像站/http 轮换）
-      if (dls > 1 && typeof bili.downloadParallel === 'function') {
-        try {
-          const n = await bili.downloadParallel(urls, dest, { ...opt, threads: dls });
-          if (aborted()) throw abortErr();
-          return n;
-        } catch (e) {
-          if (e && e.aborted) throw e;
-          try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
+      // 线程数按当前同时下载文件数动态分配（分片布局与线程数无关，暂停续传不受影响），总连接数由 acquireConn 封顶
+      const dls = (bili.effThreads && bili.effThreads(threads)) || threads;
+      if (typeof bili.beginFile === 'function') bili.beginFile();
+      try {
+        if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
+          try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
+          catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
         }
+        if (aborted()) throw abortErr();
+        const opt = { ...o, shouldStop };
+        // 方案1：分块并发 + 分片分散到不同镜像线路（主地址/backup/镜像站/http 轮换）
+        if (dls > 1 && typeof bili.downloadParallel === 'function') {
+          try {
+            const n = await bili.downloadParallel(urls, dest, { ...opt, threads: dls });
+            if (aborted()) throw abortErr();
+            return n;
+          } catch (e) {
+            if (e && e.aborted) throw e;
+            try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
+          }
+        }
+        // 方案2：单流 + Range 断点续传，逐条线路重试
+        return await bili.download(urls, dest, opt);
+      } finally {
+        if (typeof bili.endFile === 'function') bili.endFile();
       }
-      // 方案2：单流 + Range 断点续传，逐条线路重试
-      return await bili.download(urls, dest, opt);
     };
     // 设置文件时间为视频发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {

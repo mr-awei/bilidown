@@ -2928,6 +2928,11 @@ app.whenReady().then(async () => {
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
         let totalWorks = profileWorkCount || 0, totalPages = 0;
+        // 每处理/下载完一条就刷新作者状态，行内页数/已采个数实时变化（不会整页卡在“已采 0 个”）
+        const syncAuthorState = () => {
+          if (!t.id) return;
+          authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
+        };
         let foreignItems = 0;   // 联合投稿等「非本UP主」条目：核对 STAFF 后照常下载；只跳过确认无关的
         let collabItems = 0, unrelatedItems = 0;
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
@@ -2958,7 +2963,7 @@ app.whenReady().then(async () => {
           lastPage = p;
           totalWorks = Number(p.total) || profileWorkCount || totalWorks || 0;
           totalPages = Number(p.pages) || (totalWorks && p.pageSize ? Math.ceil(totalWorks / p.pageSize) : totalPages);
-          if (t.id) authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
+          syncAuthorState();
           let pageFresh = 0, pageFailed = 0, pageExisting = 0;
           for (const it of p.items) {
             if (stopped()) break;
@@ -2999,6 +3004,7 @@ app.whenReady().then(async () => {
             }
             if (limit && fresh >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
+            syncAuthorState();
             // 起始日期之前的视频：帖子按发布时间倒序，连续 3 条都早于起始日期就不再往前翻（置顶除外）
             const tms = Number(it.createTime) || 0;
             if (startMs && tms && tms < startMs && !it.isTop) {
@@ -3049,7 +3055,7 @@ app.whenReady().then(async () => {
               };
               try {
                 const res = await downloadOne(unit, dir, ownSec, true, onProg);
-                downloaded++; fresh++; pageFresh++;
+                downloaded++; fresh++; pageFresh++; syncAuthorState();
                 if (diskIds) diskIds.add(String(it.awemeId));
                 recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
               } catch (err) {
@@ -3059,7 +3065,7 @@ app.whenReady().then(async () => {
                   recentSave();
                   break;
                 }
-                failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message;
+                failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message; syncAuthorState();
                 recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
                 push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
               }
@@ -3068,7 +3074,7 @@ app.whenReady().then(async () => {
               await sleep(jitter(pace.itemMin, pace.itemSpan));
             }
           }
-          if (t.id) authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
+          syncAuthorState();
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
           // 日常增量：视频按时间倒序，连续 N 页全部已在本地，就认为已追到上次采集位置。
           // 这不能证明更老的历史页无遗漏；需要补漏时由手动「全量补漏」深翻。

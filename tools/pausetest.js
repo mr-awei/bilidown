@@ -26,7 +26,8 @@ app.whenReady().then(async () => {
     const opts = () => ({ quality: 127, mediaMode: 'all', codecPriority: 'avc', audioPrefer: 'dolby', threads: 4, retries: 3, dirRel: 't', shouldStop: () => paused, hardStop: () => false });
     // 第一轮：1.2 秒后模拟点暂停
     const t0 = Date.now();
-    setTimeout(() => { paused = true; }, 1200);
+    const pauseMs = Number(process.env.PAUSE_MS) || 1200;
+    setTimeout(() => { paused = true; }, pauseMs);
     let abortedMs = 0;
     try {
       await lib.downloadAweme({ ...det }, () => { }, opts());
@@ -39,8 +40,20 @@ app.whenReady().then(async () => {
     const dashDir = path.join(tmp, 'data', 'transcode');
     const dirs = fs.existsSync(dashDir) ? fs.readdirSync(dashDir) : [];
     let kept = 0;
-    for (const d of dirs) { const p = path.join(dashDir, d); try { for (const f of fs.readdirSync(p)) { const s = fs.statSync(path.join(p, f)); if (f.startsWith('v.m4s')) { kept += s.size; console.log('保留:', f, s.size); } } } catch { } }
-    console.log('保留视频流字节:', kept);
+    for (const d of dirs) {
+      const p = path.join(dashDir, d);
+      try {
+        for (const f of fs.readdirSync(p)) {
+          const fp = path.join(p, f);
+          if (f === 'v.m4s' || f === 'v.m4s.part') { kept += fs.statSync(fp).size; continue; }
+          if (f === 'v.m4s.chunks') {
+            for (const cf of fs.readdirSync(fp)) { if (cf.startsWith('p')) kept += fs.statSync(path.join(fp, cf)).size; }
+          }
+        }
+      } catch { }
+    }
+    console.log('保留视频流字节:', kept, '平均速度', (kept / 1048576 / (abortedMs / 1000)).toFixed(1) + 'MB/s');
+    if (process.env.ONLY_FIRST) { lib.db.close(); clearInterval(iv); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { } app.exit(0); return; }
     // 第二轮：继续，断点续传直到完成
     paused = false;
     const t1 = Date.now();
@@ -50,7 +63,7 @@ app.whenReady().then(async () => {
   } catch (e) { code = 1; console.log('FAIL', e && e.message); }
   clearInterval(iv);
   console.log('maxConnActive', maxConn);
-  if (maxConn > 10) { code = 1; console.log('FAIL 连接数超限'); }
+  if (maxConn > 18) { code = 1; console.log('FAIL 连接数超限'); }
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { }
   app.exit(code);
 });

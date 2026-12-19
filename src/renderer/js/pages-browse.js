@@ -110,8 +110,8 @@ async function renderCollect() {
     const sum = $('#caSum');
     if (sum) {
       const visible = caItems.filter((a) => !a.hidden);
-      const runPos = visible.findIndex((a) => a.status === 'running');
-      const runText = runPos >= 0 ? ` · 当前第 ${runPos + 1}/${visible.length} 位` : '';
+      const runN = visible.filter((a) => a.status === 'running').length;
+      const runText = runN ? ` · 并行下载 ${runN} 位` : '';
       const sumSeen = avail.reduce((n, a) => n + (Number(a.seen) || 0), 0);
       const sumTotal = avail.reduce((n, a) => n + (Number(a.total) || 0), 0);
       const workText = sumTotal ? ` · 已采 ${sumSeen}/${sumTotal} 个作品` : '';
