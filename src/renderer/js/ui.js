@@ -451,13 +451,22 @@ $('#muteBtn').onclick = () => {
   $('#muteBtn').textContent = v.muted ? '🔇' : '🔊';
 };
 $('#vol').oninput = () => setVolume($('#vol').value);
+function setPlaybackRate(rate) {
+  const v = Math.min(4, Math.max(0.1, Math.round(Number(rate || 1) * 10) / 10));
+  $('#vid').playbackRate = v;
+  $('#speedBtn').textContent = Number(v.toFixed(2)) + 'x';
+  toast('倍速 ' + v.toFixed(1) + 'x');
+  return v;
+}
+function nudgeSpeed(delta) {
+  const cur = Math.round((Number($('#vid').playbackRate) || 1) * 10) / 10;
+  return setPlaybackRate(cur + delta);
+}
 function cycleSpeed() {
   const rates = [1, 1.25, 1.5, 2, 3, 0.75, 0.5];
   const cur = $('#vid').playbackRate || 1;
   const next = rates[(rates.indexOf(cur) + 1) % rates.length] || 1;
-  $('#vid').playbackRate = next;
-  $('#speedBtn').textContent = Number(next.toFixed(2)) + 'x';
-  toast('倍速 ' + next + 'x');
+  setPlaybackRate(next);
 }
 $('#speedBtn').onclick = cycleSpeed;
 async function openTrackPicker(kind) {

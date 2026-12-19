@@ -761,6 +761,7 @@ app.whenReady().then(async () => {
   rpc('mpv:pause', () => { mpvEngine().pause(); return true; });
   rpc('mpv:seek', (_e, ms) => { mpvEngine().seek(Math.max(0, Math.round(ms || 0))); return true; });
   rpc('mpv:speed', (_e, n) => { mpvEngine().setSpeed(n); return true; });
+  rpc('mpv:frame', async (_e, n) => mpvEngine().frameStep(Number(n) < 0 ? -1 : 1));
   rpc('mpv:volume', (_e, n) => { mpvEngine().setVolume(n); return true; });
   rpc('mpv:mute', (_e, on) => { mpvEngine().setMute(!!on); return true; });
   rpc('mpv:stop', () => { mpvEngine().stop(); return true; });

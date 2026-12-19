@@ -7,14 +7,17 @@ const KEY_DEFS = [
   { id: 'play', label: '播放 / 暂停', def: ' ' },
   { id: 'seekBack', label: '后退 5 秒', def: 'ArrowLeft' },
   { id: 'seekFwd', label: '前进 5 秒', def: 'ArrowRight' },
-  { id: 'frameBack', label: '逐帧后退', def: ',' },
-  { id: 'frameFwd', label: '逐帧前进', def: '.' },
+  { id: 'speedDown', label: '减速 0.1x', def: 'z' },
+  { id: 'speedReset', label: '正常速度 1.0x', def: 'x' },
+  { id: 'speedUp', label: '加速 0.1x', def: 'c' },
+  { id: 'frameBack', label: '上一帧', def: 'd' },
+  { id: 'frameFwd', label: '下一帧', def: 'f' },
   { id: 'volUp', label: '音量 +5%', def: 'ArrowUp' },
   { id: 'volDown', label: '音量 -5%', def: 'ArrowDown' },
   { id: 'mute', label: '静音切换', def: 'm' },
   { id: 'speed', label: '循环倍速', def: 's' },
-  { id: 'full', label: '全屏', def: 'f' },
-  { id: 'collect', label: '加入合集 / 标签', def: 'c' },
+  { id: 'full', label: '全屏', def: 'Enter' },
+  { id: 'collect', label: '加入合集 / 标签', def: 'b' },
   { id: 'nextWork', label: '下一条', def: 'PageDown' },
   { id: 'prevWork', label: '上一条', def: 'PageUp' },
   { id: 'focusSearch', label: '聚焦搜索框', def: '/' },
@@ -41,6 +44,9 @@ const KEY_ACTIONS = {
   play: () => { if (playerWork) $('#playBtn').click(); },
   seekBack: () => { if (playerWork) $('#vid').currentTime -= 5; },
   seekFwd: () => { if (playerWork) $('#vid').currentTime += 5; },
+  speedDown: () => nudgeSpeed(-0.1),
+  speedReset: () => setPlaybackRate(1),
+  speedUp: () => nudgeSpeed(0.1),
   frameBack: () => (tl ? tlStep(-1) : stepFrame(-1)),
   frameFwd: () => (tl ? tlStep(1) : stepFrame(1)),
   volUp: () => setVolume(savedVolume() + 0.05),
@@ -99,11 +105,15 @@ document.addEventListener('keydown', (e) => {
   if (fn) fn();
 });
 
-/* 逐帧 */
-function stepFrame(n) {
+/* 逐帧：mpv 内核走精确的 frame-step / frame-back-step；原生 <video> 退回按 30fps 估算步进 */
+async function stepFrame(n) {
   if (!playerWork) return;
   const v = $('#vid');
   v.pause();
+  if (typeof mpvOn !== 'undefined' && mpvOn && window.idy.mpv.frame) {
+    const r = await window.idy.mpv.frame(n).catch(() => null);
+    if (r && r.ok) return;
+  }
   const step = 1 / 30;
   v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + n * step));
   const ms = Math.round(v.currentTime * 1000);

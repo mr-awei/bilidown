@@ -533,6 +533,21 @@ class MpvEngine extends EventEmitter {
     this.push(true);
   }
 
+  // 精确逐帧（暂停状态下前进/后退一帧）
+  async frameStep(dir) {
+    this.pause();
+    const r = await this.command(dir < 0 ? 'frame-back-step' : 'frame-step');
+    setTimeout(() => {
+      this.command('get_property', 'time-pos').then((q) => {
+        if (q && q.ok && typeof q.data === 'number') {
+          this.state.timePos = q.data;
+          this.push(true);
+        }
+      });
+    }, 80);
+    return r;
+  }
+
   setVolume(v) {
     const n = Math.min(1, Math.max(0, Number(v) || 0));
     this.state.volume = n;
