@@ -43,8 +43,9 @@ function setDensity(v) { localStorage.setItem(DENSITY_KEY, v); }
 function setDensityUI() {
   $$('[data-density]').forEach((b) => b.classList.toggle('on', b.dataset.density === density()));
 }
-const CARD_SHAPE_KEY = 'idy-card-shape';
-function cardShape() { return localStorage.getItem(CARD_SHAPE_KEY) === 'landscape' ? 'landscape' : 'portrait'; }
+// v2：默认横版 16:9（旧 key 是默认竖版时期留下的，直接弃用）
+const CARD_SHAPE_KEY = 'idy-card-shape-v2';
+function cardShape() { return localStorage.getItem(CARD_SHAPE_KEY) === 'portrait' ? 'portrait' : 'landscape'; }
 function applyCardShape() {
   const shape = cardShape();
   document.documentElement.dataset.cardShape = shape;

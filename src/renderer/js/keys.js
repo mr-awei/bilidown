@@ -179,7 +179,11 @@ window.addEventListener('hashchange', () => {
   if (playerWork) closePlayer();
   renderRoute();
 });
-window.addEventListener('resize', () => { if (feed) feed.layout(); });
+window.addEventListener('resize', () => {
+  // 播放页是不透明整屏浮层：进/出播放页时的窗口缩放没必要重排背后看不见的列表，关掉播放再排
+  const player = document.getElementById('player');
+  if (feed && (!player || player.classList.contains('hidden'))) feed.layout();
+});
 window.idy.onDyLogin((p) => {
   paintLoginBtn(p && p.user, !!(p && p.loggedIn));
   if (location.hash === '#/me' || location.hash.startsWith('#/dy/') || location.hash === '#/settings') renderRoute();

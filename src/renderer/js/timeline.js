@@ -280,6 +280,7 @@ if ($('#pSearchBox')) $('#pSearchBox').onclick = () => { if ($('#pSearchInput'))
 let playerOpenSeq = 0;
 function openPlayer(w, keepPos = false, refetched = false) {
   const seq = ++playerOpenSeq;
+  if (typeof stopHoverPreview === 'function') stopHoverPreview();
   if (playerWork && playerWork.id !== w.id) saveProgress(true);
   closeMore();
   playerWork = w;

@@ -262,8 +262,13 @@ let mpvOverlayRect = null; // 渲染层传来的浮层窗口矩形（整个画�
 
 function mpvEngine() {
   if (mpv) return mpv;
+  // libplacebo 的 HLSL→DXBC 着色器编译一次要 0.5~0.7s；不给缓存目录时每次新格式/尺寸都重编，
+  // 表现为从列表进播放页黑屏卡 1~2 秒才出第一帧。固定一个持久缓存目录，编过一次后续直接读缓存
+  const shaderCache = path.join(DATA_DIR, 'mpv-shader-cache');
+  try { fs.mkdirSync(shaderCache, { recursive: true }); } catch { }
   mpv = new MpvEngine({
     getWindow: () => win,
+    extraArgs: [`--gpu-shader-cache-dir=${shaderCache}`],
     // 画面窗口（只放 mpv 原生画面）与浮层窗口（压在画面之上、接收鼠标）分开
     surfaceHtml: path.join(__dirname, '..', 'renderer', 'mpv-video.html'),
     overlayHtml: path.join(__dirname, '..', 'renderer', 'mpv-surface.html'),
