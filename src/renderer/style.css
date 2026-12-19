@@ -363,6 +363,10 @@ button,.btn,.chip,.t,.tab,.seg button,.card,.cover,.avatar,.rail-item,.tb-btn,.p
 /* player */
 .player{position:fixed;top:48px;left:0;right:0;bottom:0;background:#000;z-index:80;display:flex;flex-direction:column}
 /* B站式：顶栏搜索栏在播放器之上，播放器区域全部是画面，浮层压在画面上 */
+/* 播放器全屏时隐藏顶部标题/标签状态条，画面占满整屏 */
+html:fullscreen .titlebar{display:none!important}
+html:fullscreen .player{top:0!important;bottom:0!important}
+html:fullscreen body{overflow:hidden}
 .p-back{position:absolute;left:18px;top:14px;height:38px;min-width:88px;padding:0 16px;border-radius:19px;background:rgba(0,0,0,.68);border:1px solid rgba(255,255,255,.45);color:#fff;font-size:14px;font-weight:600;line-height:1;cursor:pointer;z-index:20;display:flex;align-items:center;gap:4px;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .p-back:hover{background:#fb7299;border-color:#fb7299;color:#fff}
 .stage{position:relative;flex:1 1 auto;width:100%;background:#000;overflow:hidden}
@@ -382,8 +386,6 @@ body.mpv-ov .scan-bar{display:none}
 .p-searchbox input::placeholder{color:rgba(255,255,255,.55)}
 .p-info{position:absolute;left:24px;bottom:78px;width:min(430px,42vw);z-index:6;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.5)}
 .pi-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.pi-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.pi-badge{font-size:12px;font-weight:700;line-height:1;padding:4px 8px;border-radius:4px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.38);color:#fff}
 .p-qtag{font-size:12px;font-weight:600;line-height:1;padding:5px 9px;border-radius:4px;background:rgba(251,114,153,.22);border:1px solid rgba(251,114,153,.65);color:#fff;white-space:nowrap;margin-right:2px}
 .pi-av{width:38px;height:38px;flex:0 0 38px;border-radius:50%;overflow:hidden;background:#333}
 .pi-who{min-width:0;flex:1}

@@ -216,21 +216,18 @@ $('#tlOk').onclick = async () => {
 };
 
 function updatePlayerQuality(w) {
-  const metaEl = $('#pInfoMeta');
   const bits = [];
   const q = w.qualityLabel || '';
   const res = (w.width && w.height) ? `${w.width}×${w.height}` : '';
   if (q) bits.push(q);
   if (res && res !== q) bits.push(res);
   const audio = w.audioLabel || (w.audioCodec ? audioLabelFromCodecText(w.audioCodec) : '');
-  if (metaEl) {
-    metaEl.innerHTML = bits.map((b) => `<span class="pi-badge">${esc(b)}</span>`).join('');
-    metaEl.classList.toggle('hidden', !bits.length);
-  }
+  // 只在底部控制条保留一处精简的音画质标识，左下信息区不再重复显示
   const tag = $('#pQualityTag');
   if (tag) {
-    const line = [q || res, res && q ? res : '', audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
+    const line = [q || res, audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
     tag.textContent = line;
+    tag.title = bits.concat(audio ? ['音质 ' + audio] : []).join(' · ');
     tag.classList.toggle('hidden', !line);
   }
 }
