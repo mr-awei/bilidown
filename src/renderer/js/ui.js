@@ -71,6 +71,14 @@ document.addEventListener('pointerdown', (e) => {
   showHistPop(false);
 });
 $('#themeBtn').onclick = toggleTheme;
+if ($('#coverFillTop')) $('#coverFillTop').onclick = async (e) => {
+  e.stopPropagation();
+  const r = await window.idy.coverFill().catch((err) => ({ ok: false, error: err.message }));
+  if (!r || r.error) return toast('启动失败：' + ((r && r.error) || '未知错误'));
+  if (r.running) return toast('封面任务已在运行，进度见任务中心');
+  if (r.none) return toast('封面已经齐了，无需补齐');
+  toast(`已开始补齐封面（${r.total || 0} 条），进度见任务中心`);
+};
 const loginBtnEl = $('#loginBtn');
 // 左下角账号按钮：已登录显示B站头像（加载失败退回昵称首字），未登录显示「登录」
 function paintLoginBtn(user, loggedIn) {

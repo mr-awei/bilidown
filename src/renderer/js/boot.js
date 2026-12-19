@@ -195,6 +195,8 @@ window.addEventListener('drop', async (e) => {
   });
   window.idy.onCoverFill((p) => {
     const v = $('#coverFillVal');
+    const dot = $('#coverFillDot');
+    if (dot) dot.classList.toggle('hidden', !!(p && p.finished));
     if (!p || !v) return;
     const btn = $('#coverFillBtn'), stop = $('#coverFillStopBtn');
     if (p.finished) {

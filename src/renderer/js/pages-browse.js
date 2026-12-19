@@ -8,8 +8,7 @@ async function renderCollect() {
   page.innerHTML = pageShell('采集列表', '开始采集＝只追新，快；全量补漏＝翻完历史补缺；本地已有的自动跳过', `<span class="muted" id="colState">空闲</span>
     <button class="btn sm" id="colProjectsBtn">UP主管理</button>
     <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>
-    <button class="btn sm ghost" id="colCoverBtn" title="给缺官方封面的视频补齐 B 站 UP 主上传的原封面">补齐封面</button>
-    <button class="btn sm ghost" id="colExportBtn">导出采集</button>
+        <button class="btn sm ghost" id="colExportBtn">导出采集</button>
     <button class="btn sm ghost" id="colImportBtn">导入采集</button>`) +
     `<div class="cl-wrap">
       <div class="cl-bar">
@@ -668,13 +667,6 @@ async function renderCollect() {
   };
   $('#colSettingsBtn').onclick = () => { settingsSec = 'collect'; location.hash = '#/settings'; };
   $('#colProjectsBtn').onclick = () => { location.hash = '#/projects'; };
-  $('#colCoverBtn').onclick = async () => {
-    const r = await window.idy.coverFill().catch((e) => ({ ok: false, error: e.message }));
-    if (!r || r.error) return toast('启动失败：' + ((r && r.error) || '未知错误'));
-    if (r.running) return toast('封面任务已在运行，进度见任务中心');
-    if (r.none) return toast('封面已经齐了，无需补齐');
-    toast(`已开始补齐封面（${r.total || 0} 条），进度见任务中心`);
-  };
   const showImportResult = (r, verb) => {
     if (!r || !r.ok) { if (r && r.canceled) return; toast((verb || '导入') + '失败：' + ((r && r.error) || '未知错误')); return; }
     const parts = [];
