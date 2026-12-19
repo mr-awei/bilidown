@@ -164,6 +164,7 @@ async function renderRoute() {
   ROUTE_EPOCH = token;
   const hash = location.hash || '#/home';
   const route = hash.split('?')[0];
+  if (route === '#/featured') { location.hash = '#/home'; return; }   // 精选并入推荐，旧入口/托盘跳转统一回推荐
   HY = '';
   const si = $('#searchInput');
   if (si) si.placeholder = '搜索你感兴趣的视频';
@@ -172,8 +173,7 @@ async function renderRoute() {
   $$('.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
 
   let fn;
-  if (route === '#/featured') fn = () => renderHome('featured');
-  else if (route === '#/hot') fn = () => renderHome('hot');
+  if (route === '#/hot') fn = () => renderHome('hot');
   else if (route === '#/home' || route === '#/') fn = () => renderHome('new');
   else if (route === '#/authors') fn = renderAuthors;
   else if (route === '#/collect') fn = renderCollect;
