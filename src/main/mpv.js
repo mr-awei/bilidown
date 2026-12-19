@@ -142,9 +142,13 @@ class MpvEngine extends EventEmitter {
       '--keep-open=no',
       '--keepaspect-window=yes',
       '--background-color=#000000',
-      // 解码：硬解优先，失败自动回落；缓存拉大一点，来回拖时间条不卡
+      // 解码：硬解优先（d3d11va 零拷贝），失败自动回落
       '--hwdec=auto-safe',
-      '--vo=gpu',
+      // 渲染内核：gpu-next（libplacebo）画质/色彩管理/HDR 映射最好，走 D3D11 直出 + flip 低延迟
+      '--vo=gpu-next',
+      '--gpu-api=d3d11',
+      '--gpu-context=d3d11',
+      '--d3d11-flip=yes',
       // 画质全开：4K 源缩小到窗口时默认降采样是 hermite（偏软），改用 ewa_lanczossharp + 抗振铃；
       // 色度平面同样用高质量采样，去色带，保证观感接近/超过 B 站网页播放器。
       '--profile=high-quality',
@@ -153,11 +157,14 @@ class MpvEngine extends EventEmitter {
       '--cscale=ewa_lanczossharp',
       '--cscale-antiring=0.6',
       '--deband=yes',
+      // HDR 显示器直通 HDR 元数据；SDR 显示器下无副作用
+      '--target-colorspace-hint=auto',
+      '--hdr-compute-peak=yes',
       // 帧同步到显示器刷新率，避免 24/30fps 在 60Hz 屏上抖动显得“糊”
       '--video-sync=display-resample',
       '--cache=yes',
-      '--demuxer-max-bytes=256MiB',
-      '--demuxer-readahead-secs=20',
+      '--demuxer-max-bytes=512MiB',
+      '--demuxer-readahead-secs=60',
       // 键盘/鼠标全归渲染层，mpv 只当解码器
       '--osc=no',
       '--osd-level=0',
@@ -166,8 +173,11 @@ class MpvEngine extends EventEmitter {
       '--no-window-dragging',
       '--title=bilidown 播放器',
       '--audio-client-name=bilidown',
-      // 音质全开：不再强制 loudnorm 动态压缩响度（会改变原始动态/引入泵动），保留原始 AAC/杜比/Hi-Res 音轨
+      // 音质全开：WASAPI 独占模式（绕过 Windows 混音器重采样，原生采样率 bit-perfect 输出）；
+      // 设备被其他程序独占占用时 mpv 会自动回退到备用音频输出
+      '--audio-exclusive=yes',
       '--audio-channels=auto-safe',
+      '--audio-pitch-correction=yes',
       '--volume-max=100',
       // 在线直链也走 mpv，带 referer 才能稳定取流。
       '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
