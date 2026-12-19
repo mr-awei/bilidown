@@ -2789,25 +2789,34 @@ app.whenReady().then(async () => {
     };
 
     // 单条下载：网络抖动重试 N 次；「没有可用地址」这类是视频本身的问题，不重试
+    // 暂停时立刻中断在途下载（分片保留），继续后从断点续传，不消耗重试次数
     const downloadOne = async (item, dir, expectedSecUid = '', requireAuthorMatch = false, onProgress = () => { }, pick = null) => {
       let lastErr = null;
-      for (let attempt = 0; attempt < st.retries; attempt++) {
+      for (let attempt = 0; attempt < st.retries;) {
         await pauseGate();
+        if (stopped()) throw Object.assign(new Error('已手动停止下载'), { aborted: true });
         try {
           return await lib.downloadAweme(item, onProgress, downloadOptionsFromSettings(st, {
             group, dirRel: dir.dirRel, year: dir.year, quarter: dir.quarter,
             expectedSecUid, requireAuthorMatch,
             streamPick: pick,
-            shouldStop: stopped,
+            shouldStop: () => collectState.stop || collectState.paused,
+            hardStop: stopped,
           }));
         } catch (e) {
           lastErr = e;
+          if (stopped()) break;
+          if (collectState.paused && e && e.aborted) {
+            try { onProgress({ paused: true, phase: 'paused', percent: 0 }); } catch { }
+            await pauseGate();
+            continue;
+          }
+          attempt++;
           if (e && (e.aborted || e.retryable === false)) break;   // 停止 / 合并失败 / 空间不足：重试只会重下整条
           if (/没有可用的视频地址|缺少视频 ID/.test(e.message)) break;
-          if (stopped()) break;
           // 接口/CDN 风控冷却中：先等冷却结束（顶部有倒计时提示）再重试，别硬撞
           if ((e && (e.dyBlocked || e.biliBlocked)) || (dy.riskLeft && dy.riskLeft() > 0)) await riskWait();
-          await sleep(jitter(1200, 1800) * gapK * (attempt + 1));
+          await sleep(jitter(1200, 1800) * gapK * attempt);
         }
       }
       throw lastErr || new Error('下载失败');
@@ -2913,11 +2922,12 @@ app.whenReady().then(async () => {
             }
           }
         }
-        if (t.id) authorStateSet(t.id, { status: 'running', reason: '' });
+        if (t.id) authorStateSet(t.id, { status: 'running', reason: '', page: 0, pages: 0, total: profileWorkCount || 0, seen: 0, fresh: 0, skipped: 0, failed: 0, dir: authorDirName });
         // 风控空响应、UP主清空视频和 SEC 失效无法靠单次详情/搜索可靠区分。
         // 采集期禁止自动改绑 SEC，避免把同名或推荐账号的视频写进当前UP主目录；
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
+        let totalWorks = profileWorkCount || 0, totalPages = 0;
         let foreignItems = 0;   // 联合投稿等「非本UP主」条目：核对 STAFF 后照常下载；只跳过确认无关的
         let collabItems = 0, unrelatedItems = 0;
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
@@ -2946,7 +2956,9 @@ app.whenReady().then(async () => {
             break;
           }
           lastPage = p;
-          if (t.id) authorStateSet(t.id, { status: 'running', page, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
+          totalWorks = Number(p.total) || profileWorkCount || totalWorks || 0;
+          totalPages = Number(p.pages) || (totalWorks && p.pageSize ? Math.ceil(totalWorks / p.pageSize) : totalPages);
+          if (t.id) authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
           let pageFresh = 0, pageFailed = 0, pageExisting = 0;
           for (const it of p.items) {
             if (stopped()) break;
@@ -3014,19 +3026,26 @@ app.whenReady().then(async () => {
               : [full];
             for (const unit of units) {
               if (stopped()) break;
+              await pauseGate();
+              if (stopped()) break;
               await riskWait();
               const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
               let lastPct = -1, lastAt = 0;
               const onProg = (p) => {
                 if (!p) return;
+                if (p.paused) {
+                  lastPct = -1; lastAt = Date.now();
+                  recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+                  return;
+                }
                 const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
                 if (pct < lastPct) lastPct = -1;
                 const meta = recentMetaPatch(entry, p);
-                if (pct === lastPct && p.phase === entry.phase && !meta) return;
+                if (pct === lastPct && p.phase === entry.phase && !meta && entry.status === 'downloading') return;
                 const now = Date.now();
                 if (!meta && now - lastAt < 120 && pct < 100) return;
                 lastAt = now; lastPct = pct;
-                recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(meta || {}) });
+                recentUpdate(entry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(meta || {}) });
               };
               try {
                 const res = await downloadOne(unit, dir, ownSec, true, onProg);
@@ -3049,6 +3068,7 @@ app.whenReady().then(async () => {
               await sleep(jitter(pace.itemMin, pace.itemSpan));
             }
           }
+          if (t.id) authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
           // 日常增量：视频按时间倒序，连续 N 页全部已在本地，就认为已追到上次采集位置。
           // 这不能证明更老的历史页无遗漏；需要补漏时由手动「全量补漏」深翻。
@@ -3086,7 +3106,7 @@ app.whenReady().then(async () => {
             ? '已停止，下次继续'
             : (incompleteReason || '没拉到视频：可能需要先登录 B 站，或触发风控；不会自动改绑 MID，可在UP主页用主页链接人工核对。');
           if (!interrupted) failed++;
-          if (t.id) authorStateSet(t.id, { status: interrupted ? 'wait' : 'fail', fresh, skipped: 0, failed: authorFailed, reason, dir: authorDirName });
+          if (t.id) authorStateSet(t.id, { status: interrupted ? 'wait' : 'fail', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: 0, failed: authorFailed, reason, dir: authorDirName });
           if (interrupted) push({ target: t.raw || authorName, ok: true, author: authorName, summary: '已停止，下次继续' });
           else push({ target: t.raw || authorName, ok: false, author: authorName, reason });
           recordAuthor(authorName, interrupted ? 'stopped' : 'fail', reason);
@@ -3102,6 +3122,7 @@ app.whenReady().then(async () => {
           if (!interrupted && !listIncomplete) clearRiskStreak();
           if (t.id) authorStateSet(t.id, {
             status: interrupted ? 'wait' : (finalFail ? 'fail' : 'done'),
+            page, pages: totalPages, total: totalWorks, seen,
             fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
@@ -3117,6 +3138,7 @@ app.whenReady().then(async () => {
           const idx = nextIdx++;
           if (idx >= authorList.length) return;
           await acquire();
+          await pauseGate();
           if (stopped()) { release(); return; }
           try {
             await collectOneAuthor(authorList[idx]);
@@ -3147,6 +3169,8 @@ app.whenReady().then(async () => {
       // 第一遍：处理短链/单视频/未知类型；UP主目标收集起来交给并发池
       const authorTargets = [];
       for (let ti = 0; ti < targets.length; ti++) {
+        if (stopped()) break;
+        await pauseGate();
         if (stopped()) break;
         let t = targets[ti];
         if (t.type === 'short') {
@@ -3181,14 +3205,19 @@ app.whenReady().then(async () => {
             let lastPct = -1, lastAt = 0;
             const onProg = (p) => {
               if (!p) return;
+              if (p.paused) {
+                lastPct = -1; lastAt = Date.now();
+                recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+                return;
+              }
               const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
               if (pct < lastPct) lastPct = -1;
               const meta = recentMetaPatch(entry, p);
-              if (pct === lastPct && p.phase === entry.phase && !meta) return;
+              if (pct === lastPct && p.phase === entry.phase && !meta && entry.status === 'downloading') return;
               const now = Date.now();
               if (!meta && now - lastAt < 120 && pct < 100) return;
               lastAt = now; lastPct = pct;
-              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(meta || {}) });
+              recentUpdate(entry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(meta || {}) });
             };
             try {
               const res = await downloadOne(full, dir, '', false, onProg);
@@ -3235,14 +3264,19 @@ app.whenReady().then(async () => {
           let sPct = -1, sAt = 0;
           const sProg = (p) => {
             if (!p) return;
+            if (p.paused) {
+              sPct = -1; sAt = Date.now();
+              recentUpdate(sEntry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+              return;
+            }
             const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
             if (pct < sPct) sPct = -1;
             const sMeta = recentMetaPatch(sEntry, p);
-            if (pct === sPct && p.phase === sEntry.phase && !sMeta) return;
+            if (pct === sPct && p.phase === sEntry.phase && !sMeta && sEntry.status === 'downloading') return;
             const now = Date.now();
             if (!sMeta && now - sAt < 120 && pct < 100) return;
             sAt = now; sPct = pct;
-            recentUpdate(sEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(sMeta || {}) });
+            recentUpdate(sEntry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(sMeta || {}) });
           };
           // 多 P 视频：?p=N 或探流里选的分 P 只下指定分 P；不带 p 下载全部分 P
           const partSel = Number(t.part) || Number(pick && pick.part) || 0;
@@ -3261,14 +3295,19 @@ app.whenReady().then(async () => {
               let pLast = -1, pAt = 0;
               const pProg = (p) => {
                 if (!p) return;
+                if (p.paused) {
+                  pLast = -1; pAt = Date.now();
+                  recentUpdate(pEntry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+                  return;
+                }
                 const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
                 if (pct < pLast) pLast = -1;
                 const pMeta = recentMetaPatch(pEntry, p);
-                if (pct === pLast && p.phase === pEntry.phase && !pMeta) return;
+                if (pct === pLast && p.phase === pEntry.phase && !pMeta && pEntry.status === 'downloading') return;
                 const now = Date.now();
                 if (!pMeta && now - pAt < 120 && pct < 100) return;
                 pAt = now; pLast = pct;
-                recentUpdate(pEntry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(pMeta || {}) });
+                recentUpdate(pEntry, { status: 'downloading', progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, reason: '', ...(pMeta || {}) });
               };
               try {
                 const res = await downloadOne(full, singleDir, '', false, pProg, pick);

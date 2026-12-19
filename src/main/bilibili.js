@@ -143,6 +143,16 @@ class Bilibili {
     // 总连接预算约 10：3 个文件同时下时每个 3 线程；单文件时用用户设定值
     return Math.max(2, Math.min(want, Math.floor(10 / active)));
   }
+  // 全局连接上限：每个文件线程数固定（暂停续传要求分片 meta.n 不变），3 位作者并发时靠这里限总连接数
+  async acquireConn() {
+    const max = this.maxConns || (this.maxConns = 10);
+    if ((this.connActive || 0) < max) { this.connActive = (this.connActive || 0) + 1; return; }
+    await new Promise((resolve) => { (this.connWaiters || (this.connWaiters = [])).push(resolve); });
+  }
+  releaseConn() {
+    const next = (this.connWaiters || []).shift();
+    if (next) next(); else this.connActive = Math.max(0, (this.connActive || 0) - 1);
+  }
 
   // CDN 连续失败（403/412/429/空数据）：累计到阈值就全局停一会儿，别继续往限流墙上撞
   noteCdnFail(status) {
@@ -309,7 +319,10 @@ class Bilibili {
       const ro = { method: 'GET', headers };
       if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
       let respTimer = null;
+      let stopIv = null;
+      const clearStopIv = () => { if (stopIv) { clearInterval(stopIv); stopIv = null; } };
       const req = mod.request(u, ro, (res) => {
+        clearStopIv();
         if (respTimer) { clearTimeout(respTimer); respTimer = null; }
         const st = res.statusCode || 0;
         if ([301, 302, 303, 307, 308].includes(st) && res.headers.location && redirects < 4) {
@@ -322,8 +335,9 @@ class Bilibili {
         resolve({ res, u });
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
-      req.on('error', reject);
+      req.on('error', (e) => { clearStopIv(); reject(e); });
       respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（20 秒无响应，已换线路）')); } catch { } }, 20000);
+      if (shouldStop) stopIv = setInterval(() => { if (shouldStop()) { clearStopIv(); try { req.destroy(abortError()); } catch { } } }, 250);
       req.end();
     });
   }
@@ -338,27 +352,33 @@ class Bilibili {
   }
 
   async _downloadChunk(url, start, end, outFile, timeoutMs, onBytes, append = false, shouldStop = null) {
-    const { res } = await this._rangeOpen(url, start, end, timeoutMs, 0, shouldStop);
-    const ws = fs.createWriteStream(outFile, { flags: append ? 'a' : 'w' });
-    let got = 0;
-    let lastDataAt = Date.now();
-    // 分片看门狗：30 秒一个字节都没到直接断开，换线路重试（否则死连接要等满 5 分钟 socket 超时）
-    const stall = setInterval(() => {
-      if (Date.now() - lastDataAt > 30000) {
-        clearInterval(stall);
-        const e = new Error('CDN 长时间无数据（已自动换线路）');
-        e.stalled = true;
-        res.destroy(e);
-      }
-    }, 5000);
-    res.on('close', () => clearInterval(stall));
-    res.on('data', (c) => {
-      if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
-      lastDataAt = Date.now();
-      got += c.length; if (onBytes) onBytes(c.length);
-    });
-    try { await pipeline(res, ws); } finally { clearInterval(stall); }
-    if (got !== end - start + 1) throw new Error('分片长度不完整');
+    if (shouldStop && shouldStop()) throw abortError();
+    await this.acquireConn();
+    try {
+      if (shouldStop && shouldStop()) throw abortError();
+      const { res } = await this._rangeOpen(url, start, end, timeoutMs, 0, shouldStop);
+      const ws = fs.createWriteStream(outFile, { flags: append ? 'a' : 'w' });
+      let got = 0;
+      let lastDataAt = Date.now();
+      // 分片看门狗：30 秒一个字节都没到直接断开，换线路重试（否则死连接要等满 5 分钟 socket 超时）
+      const stall = setInterval(() => {
+        if (Date.now() - lastDataAt > 30000) {
+          clearInterval(stall);
+          const e = new Error('CDN 长时间无数据（已自动换线路）');
+          e.stalled = true;
+          res.destroy(e);
+        }
+      }, 5000);
+      res.on('close', () => clearInterval(stall));
+      res.on('data', (c) => {
+        if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
+        lastDataAt = Date.now();
+        got += c.length; if (onBytes) onBytes(c.length);
+      });
+      try { await pipeline(res, ws); } finally { clearInterval(stall); }
+      if (shouldStop && shouldStop()) throw abortError();
+      if (got !== end - start + 1) throw new Error('分片长度不完整');
+    } finally { this.releaseConn(); }
   }
 
   // 分块并发多线程下载：Range 探测支持 + 分片并发 + 任一失败自动回退顺序续传下载
@@ -454,7 +474,10 @@ class Bilibili {
             throw lastErr || new Error('分片下载失败');
           })());
         }
-        await Promise.all(tasks);
+        // 等所有分片任务真正收尾（暂停/失败时也要等写入流关闭），否则立即继续可能并发写同一个分片文件
+        const settled = await Promise.allSettled(tasks);
+        const bad = settled.find((s) => s.status === 'rejected');
+        if (bad) throw bad.reason;
         emit(true);
         chunkErr = null;
         break;
@@ -742,7 +765,7 @@ class Bilibili {
       const list = (data && data.list && data.list.vlist) || [];
       const total = (data && data.page && data.page.count) || 0;
       const items = list.map(normalizeSpaceItem);
-      return { items, hasMore: pn * ps < total, cursor: pn };
+      return { items, hasMore: pn * ps < total, cursor: pn, total, pageSize: ps, pages: total ? Math.ceil(total / ps) : 0 };
     });
   }
 

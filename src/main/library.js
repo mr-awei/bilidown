@@ -1271,6 +1271,8 @@ class Library {
     if (!bili || typeof bili.download !== 'function') throw new Error('当前环境不支持下载');
     // 统一走 Node https 多线路重试下载（带分区 Cookie / Referer），失败返回 0 由上层决定是否中止
     const shouldStop = typeof opts.shouldStop === 'function' ? opts.shouldStop : null;
+    // hardStop 只在「停止」时为真；暂停不会打断合并（在途文件合并完这一条就算完成）
+    const hardStop = typeof opts.hardStop === 'function' ? opts.hardStop : (shouldStop || (() => false));
     const aborted = () => !!(shouldStop && shouldStop());
     const abortErr = () => { const e = new Error('已手动停止下载'); e.aborted = true; return e; };
     const get = async (url, dest, onP = null) => {
@@ -1288,32 +1290,27 @@ class Library {
         await sleep(Math.min(left, 60000) + 200);
       }
       if (aborted()) throw abortErr();
-      // 同时下载文件数 → 自动摊薄每个文件的线程数，控制总连接数
-      const dls = (bili.effThreads && bili.effThreads(threads)) || threads;
-      if (typeof bili.beginFile === 'function') bili.beginFile();
-      try {
-        if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
-          try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
-          catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
-        }
-        if (aborted()) throw abortErr();
-        const opt = { ...o, shouldStop };
-        // 方案1：分块并发 + 分片分散到不同镜像线路（主地址/backup/镜像站/http 轮换）
-        if (dls > 1 && typeof bili.downloadParallel === 'function') {
-          try {
-            const n = await bili.downloadParallel(urls, dest, { ...opt, threads: dls });
-            if (aborted()) throw abortErr();
-            return n;
-          } catch (e) {
-            if (e && e.aborted) throw e;
-            try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
-          }
-        }
-        // 方案2：单流 + Range 断点续传，逐条线路重试
-        return await bili.download(urls, dest, opt);
-      } finally {
-        if (typeof bili.endFile === 'function') bili.endFile();
+      // 线程数固定（暂停续传要求分片 meta.n 不变），总连接数由 bili.acquireConn 统一限在 10 条内
+      const dls = threads;
+      if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
+        try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
+        catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
       }
+      if (aborted()) throw abortErr();
+      const opt = { ...o, shouldStop };
+      // 方案1：分块并发 + 分片分散到不同镜像线路（主地址/backup/镜像站/http 轮换）
+      if (dls > 1 && typeof bili.downloadParallel === 'function') {
+        try {
+          const n = await bili.downloadParallel(urls, dest, { ...opt, threads: dls });
+          if (aborted()) throw abortErr();
+          return n;
+        } catch (e) {
+          if (e && e.aborted) throw e;
+          try { fs.rmSync(dest + '.chunks', { recursive: true, force: true }); } catch { }
+        }
+      }
+      // 方案2：单流 + Range 断点续传，逐条线路重试
+      return await bili.download(urls, dest, opt);
     };
     // 设置文件时间为视频发布时间（资源管理器里按时间排序 = B站发布时间）
     const fixTime = async (file) => {
@@ -1534,6 +1531,16 @@ class Library {
             if (aborted()) throw abortErr();
             const vUrls = this._streamUrls([cand.url, ...(cand.backupUrls || []), cand.backupUrl]);
             try {
+              // 中断/暂停前视频流已完整下好：校验远端总长度一致就直接复用，不重下几 GB
+              if (fs.existsSync(vFile)) {
+                const have = fs.statSync(vFile).size || 0;
+                if (have > 0) {
+                  const need = await bili._probeRange(vUrls[0], 15000).catch(() => 0);
+                  if (need > 0 && have === need) { vSize = have; v = cand; break; }
+                }
+              }
+            } catch { }
+            try {
               vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) });
               if (vSize > 0) { v = cand; break; }
             } catch (e) { if (e && e.aborted) throw e; vErr = e; }
@@ -1584,7 +1591,7 @@ class Library {
           }
         }
         usedUrl = (v && v.url) || '';
-        if (aborted()) throw abortErr();
+        if (hardStop()) throw abortErr();
         onProgress({ phase: 'merge', percent: 92 });
         if (mediaMode === 'audio') {
           const okAudio = await this._ff(['-y', '-v', 'error', '-i', aFile, '-vn', '-c:a', 'copy', '-movflags', '+faststart', file]) && fs.existsSync(file) && fs.statSync(file).size > 0;
@@ -1594,10 +1601,10 @@ class Library {
             if (!ok2) throw new Error('音频封装失败');
           }
         } else {
-          if (aborted()) throw abortErr();
+          if (hardStop()) throw abortErr();
           onProgress({ phase: 'merge', percent: 92 });
-          const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file, shouldStop);
-          if (aborted()) {
+          const merged = await this._mergeDash(vFile, mediaMode === 'video' ? '' : aFile, file, hardStop);
+          if (hardStop()) {
             // 合并途中被停止：已合并完的文件保留；源流缺失/未开始合并则按中止处理
             if (!merged || !fs.existsSync(file) || fs.statSync(file).size <= 0) { try { fs.rmSync(file, { force: true }); } catch { } throw abortErr(); }
           }

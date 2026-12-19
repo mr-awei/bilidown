@@ -79,11 +79,22 @@ async function renderCollect() {
     if (a.blocked) return ['', '已屏蔽（不参与采集）'];
     if (a.group && !a.dirRel) return ['', '虚拟分组，跳过'];
     if (!a.secUid) return ['bad', '缺 MID，无法采集（右键 → 补 MID）'];
-    if (a.status === 'running') return ['run', `读取第 ${a.page || 1} 页视频列表${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
-    if (a.status === 'wait') return ['', String(a.reason || '等待采集').slice(0, 60)];
+    if (a.status === 'running') {
+      const pg = `${a.page || 1}${a.pages ? '/' + a.pages : ''}`;
+      const wk = `${a.seen || 0}${a.total ? '/' + a.total : ''}`;
+      return ['run', `第 ${pg} 页 · 已采 ${wk} 个作品${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
+    }
+    if (a.status === 'wait') {
+      const prog = a.page ? `（第 ${a.page}${a.pages ? '/' + a.pages : ''} 页 · 已采 ${a.seen || 0}${a.total ? '/' + a.total : ''} 个）` : '';
+      return ['', (String(a.reason || '等待采集') + prog).slice(0, 80)];
+    }
     if (a.status === 'done') {
-      if (!a.fresh) return ['ok', `采集完毕，没有新视频${a.failed ? `（失败 ${a.failed}）` : ''}`];
-      return ['ok', `采集完毕，下载成功 ${a.fresh} 条${a.failed ? `（失败 ${a.failed}）` : ''}`];
+      const parts = [];
+      if (a.pages) parts.push(`${a.pages} 页`);
+      if (a.total) parts.push(`${a.total} 个作品`);
+      const head = parts.length ? `采集完毕（共 ${parts.join(' / ')}）` : '采集完毕';
+      if (!a.fresh) return ['ok', `${head}，没有新视频${a.failed ? `（失败 ${a.failed}）` : ''}`];
+      return ['ok', `${head}，下载成功 ${a.fresh} 条${a.failed ? `（失败 ${a.failed}）` : ''}`];
     }
     if (a.status === 'fail') return ['bad', `✕ ${String(a.reason || '失败').slice(0, 60)}`];
     return ['', '等待采集'];
@@ -101,7 +112,10 @@ async function renderCollect() {
       const visible = caItems.filter((a) => !a.hidden);
       const runPos = visible.findIndex((a) => a.status === 'running');
       const runText = runPos >= 0 ? ` · 当前第 ${runPos + 1}/${visible.length} 位` : '';
-      sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${noSecN ? ` · 缺 MID ${noSecN}` : ''}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done').length} · 失败 ${avail.filter((a) => a.status === 'fail').length}${runText}`;
+      const sumSeen = avail.reduce((n, a) => n + (Number(a.seen) || 0), 0);
+      const sumTotal = avail.reduce((n, a) => n + (Number(a.total) || 0), 0);
+      const workText = sumTotal ? ` · 已采 ${sumSeen}/${sumTotal} 个作品` : '';
+      sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${noSecN ? ` · 缺 MID ${noSecN}` : ''}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done').length} · 失败 ${avail.filter((a) => a.status === 'fail').length}${workText}${runText}`;
     }
     // 全列表都缺 MID 时，在列表顶部给一条可操作的修复提示，而不是只丢一句"缺 MID"
     let hint = $('#caNoSecHint');
@@ -227,7 +241,7 @@ async function renderCollect() {
       if (el) el.disabled = caRunning;
     }
     if ($('#collectList')) updateDlTools();
-    const sig = JSON.stringify({ run: caRunning, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.status, a.fresh, a.failed, a.reason]) });
+    const sig = JSON.stringify({ run: caRunning, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.status, a.page, a.pages, a.total, a.seen, a.fresh, a.skipped, a.failed, a.reason]) });
     if (sig !== caSig) { caSig = sig; paintAuthors(); }
   };
   $('#caList').onclick = (e) => {
@@ -420,6 +434,7 @@ async function renderCollect() {
       let txt = '准备下载…', cls = 'cl-st-run';
       if (r.status === 'done') { txt = '下载成功'; cls = 'cl-st-ok'; }
       else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
+      else if (r.status === 'wait') { txt = r.reason || '已暂停'; cls = 'cl-st-wait'; }
       else if (r.status === 'downloading') {
         const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
         const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'video' ? '视频 ' : '';
@@ -636,7 +651,7 @@ async function renderCollect() {
     caPaused = !!r.paused;
     const btn = $('#caPause');
     if (btn) btn.textContent = caPaused ? '继续' : '暂停';
-    toast(caPaused ? '已暂停：当前条目完成后停在检查点' : '已继续采集');
+    toast(caPaused ? '已暂停：已中断当前下载（分片保留），点「继续」自动续传' : '已继续采集，断点续传中');
   };
   $('#caReset').onclick = async () => {
     if (caRunning) return toast('采集中，请先停止采集再重置状态');
