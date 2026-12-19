@@ -165,6 +165,8 @@ class VirtualFeed {
     let start = Math.max(0, Math.floor(top / this.rowH) - 2);
     if (!force && start === this.startRow && this.renderedTotal === this.items.length && this.renderedCols === this.cols) return;
     this.startRow = start;
+    // 滚动中先收掉悬停预览，避免视频浮层跟着卡片位置变化闪动
+    if (typeof stopHoverPreview === 'function') stopHoverPreview();
     const totalRows = Math.ceil(this.items.length / this.cols);
     const end = Math.min(totalRows, start + visible + 2);
     const first = start * this.cols;
