@@ -145,6 +145,8 @@ class MpvEngine extends EventEmitter {
       // 解码：硬解优先，失败自动回落；缓存拉大一点，来回拖时间条不卡
       '--hwdec=auto-safe',
       '--vo=gpu',
+      // 4K 源在窗口里缩小显示时用高质量采样，避免默认采样发虚
+      '--profile=high-quality',
       '--cache=yes',
       '--demuxer-max-bytes=256MiB',
       '--demuxer-readahead-secs=20',

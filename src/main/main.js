@@ -316,6 +316,42 @@ function applyMpvRect() {
   }
 }
 
+// 播放时把主窗口放大到屏幕（工作区）80% 并居中，关闭播放器恢复原窗口
+let playerModeOn = false;
+let playerPrevBounds = null;
+let playerPrevMax = false;
+function setPlayerWindow(on) {
+  if (!win || win.isDestroyed()) return { ok: false };
+  on = !!on;
+  if (on === playerModeOn) return { ok: true, on };
+  try {
+    if (on) {
+      playerPrevMax = win.isMaximized();
+      playerPrevBounds = playerPrevMax || win.isFullScreen() ? win.getNormalBounds() : win.getBounds();
+      if (win.isFullScreen()) win.setFullScreen(false);
+      if (playerPrevMax) win.unmaximize();
+      const { screen } = require('electron');
+      const d = screen.getDisplayMatching(win.getBounds());
+      const wa = d.workArea;
+      const width = Math.round(wa.width * 0.8);
+      const height = Math.round(wa.height * 0.8);
+      const x = Math.round(wa.x + (wa.width - width) / 2);
+      const y = Math.round(wa.y + (wa.height - height) / 2);
+      playerModeOn = true;
+      win.setBounds({ x, y, width, height });
+      setTimeout(applyMpvRect, 80);
+    } else {
+      playerModeOn = false;
+      if (playerPrevMax) win.maximize();
+      else if (playerPrevBounds) win.setBounds(playerPrevBounds);
+      playerPrevBounds = null;
+      playerPrevMax = false;
+      setTimeout(applyMpvRect, 80);
+    }
+  } catch (e) { logError('playerWindow', e); return { ok: false, error: e.message }; }
+  return { ok: true, on };
+}
+
 // 托盘常驻：关闭/最小化可隐藏到托盘，后台采集与下载不中断
 function createTray() {
   if (tray) return;
@@ -406,7 +442,7 @@ function createWindow() {
   win.on('restore', () => { if (mpv) { mpv.setHostMinimized(false); applyMpvRect(); } });
   let boundsTimer = 0;
   const saveBounds = () => {
-    if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
+    if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen() || playerModeOn) return;
     clearTimeout(boundsTimer);
     boundsTimer = setTimeout(() => {
       try { if (config) config.set('windowBounds', win.getBounds()); } catch { }
@@ -1378,6 +1414,7 @@ app.whenReady().then(async () => {
 
   // ---------- 播放页推荐 ----------
   rpc('player:suggest', (_e, id, limit) => lib.playerSuggest(id, limit || 12));
+  rpc('player:window', (_e, on) => setPlayerWindow(!!on));
   rpc('dy:state', () => dy.state());
 
   // ---------- 观看历史 ----------

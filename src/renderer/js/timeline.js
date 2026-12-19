@@ -261,6 +261,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   if (!keepPos) playerQueue = playerQueue.length ? playerQueue : [w];
   $('#player').classList.remove('hidden');
   document.body.classList.add('playing');
+  try { window.idy.playerWindow(true).catch(() => {}); } catch { }
   $('#queuePanel').classList.add('hidden');
   $('#dyJumpBtn').classList.toggle('hidden', !w.dyId);
   // 在线播放（点赞/收藏里还没下载的视频）没有本地文件，截帧/GIF/小窗都用不了
@@ -354,6 +355,7 @@ function closePlayer() {
   $('#player').classList.add('hidden');
   $('#queuePanel').classList.add('hidden');
   document.body.classList.remove('playing', 'mpv-ov');
+  try { window.idy.playerWindow(false).catch(() => {}); } catch { }
   playerWork = null;
   playerQueue = [];
   $('#vid').removeAttribute('src');

@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld('idy', {
   thumbsStop: () => ipcRenderer.invoke('thumbs:stop'),
   // 播放页推荐
   playerSuggest: (id, limit) => ipcRenderer.invoke('player:suggest', id, limit),
+  playerWindow: (on) => ipcRenderer.invoke('player:window', !!on),
   // 播放内核（libmpv）：available=false 时渲染层继续用内置 <video>
   mpv: {
     info: () => ipcRenderer.invoke('mpv:info'),
