@@ -88,11 +88,11 @@ async function renderCollect() {
     }
     if (a.status === 'partial' || (a.status === 'done' && /^增量/.test(String(a.reason || '')))) {
       const total = Number(a.total) || 0;
-      const local = Math.max(Number(a.workCount) || 0, Number(a.seen) || 0);
+      const local = Number(a.workCount) || 0;   // 只算完整可播放的本地文件，不把已扫描当本地
       const remain = total ? Math.max(0, total - local) : 0;
       const scanned = a.scannedPages || a.page || 0;
       const head = `增量扫描到第 ${scanned}${a.pages ? '/' + a.pages : ''} 页（共 ${a.pages || '?'} 页 / ${total || '?'} 个作品）`;
-      return ['', `${head}，本地 ${local} 个${remain ? `，还有约 ${remain} 个未采，点「全量补漏」继续` : ''}${a.fresh ? `（本次新采 ${a.fresh}）` : ''}${a.failed ? `（失败 ${a.failed}）` : ''}`];
+      return ['', `${head}，本地可播放 ${local} 个${remain ? `，还有约 ${remain} 个未采，点「全量补漏」继续` : ''}${a.fresh ? `（本次新采 ${a.fresh}）` : ''}${a.failed ? `（失败 ${a.failed}）` : ''}`];
     }
     if (a.status === 'done') {
       const parts = [];
@@ -120,8 +120,8 @@ async function renderCollect() {
       const runText = runN ? ` · 并行下载 ${runN} 位` : '';
       const sumSeen = avail.reduce((n, a) => n + (Number(a.seen) || 0), 0);
       const sumTotal = avail.reduce((n, a) => n + (Number(a.total) || 0), 0);
-      const sumLocal = avail.reduce((n, a) => n + Math.max(Number(a.workCount) || 0, Number(a.seen) || 0), 0);
-      const workText = sumTotal ? ` · 本地 ${Math.min(sumLocal, sumTotal)}/${sumTotal} 个作品 · 本轮已扫 ${sumSeen} 个` : '';
+      const sumLocal = avail.reduce((n, a) => n + (Number(a.workCount) || 0), 0);   // 只算完整可播放的本地文件
+      const workText = ` · 本地可播放 ${sumLocal}${sumTotal ? '/' + sumTotal : ''} 个作品 · 本轮已扫 ${sumSeen} 个`;
       const isPartial = (a) => a.status === 'partial' || (a.status === 'done' && /^增量/.test(String(a.reason || '')));
       sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${noSecN ? ` · 缺 MID ${noSecN}` : ''}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done' && !isPartial(a)).length}${avail.filter(isPartial).length ? ` · 增量完成 ${avail.filter(isPartial).length}` : ''} · 失败 ${avail.filter((a) => a.status === 'fail').length}${workText}${runText}`;
     }
@@ -388,16 +388,69 @@ async function renderCollect() {
 
   // —— 右：下载列表（逐条实时更新）——
   let recentRows = [];
+  const RECENT_MAX = 4000;
+  const recentEls = new Map();
   const dlPicked = new Set();
   let dlRunning = false;
   const dlFailed = (r) => r && r.status === 'fail' && !!r.awemeId;
+  const rowStatus = (r) => {
+    if (r.status === 'done') return ['cl-st-ok', '下载成功', 0];
+    if (r.status === 'fail') return ['cl-st-bad', r.reason ? `失败：${r.reason}` : '下载失败', 0];
+    if (r.status === 'wait') return ['cl-st-wait', r.reason || '已暂停', 0];
+    if (r.status === 'pending') return ['cl-st-wait', r.reason || '待下载', 0];
+    if (r.status === 'downloading') {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
+      const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'video' ? '视频 ' : '';
+      const sp = Number(r.speed) || 0, eta = Number(r.eta) || 0;
+      const spTxt = sp > 0 ? ` · ${(sp / 1048576).toFixed(1)}MB/s` : '';
+      const etaTxt = eta > 0 ? ` · 剩${eta >= 60 ? Math.ceil(eta / 60) + '分' : Math.ceil(eta) + '秒'}` : '';
+      return ['cl-st-run', r.progress ? `下载中 ${ph}${pct}%${spTxt}${etaTxt}` : '准备下载…', pct];
+    }
+    return ['cl-st-run', '准备下载…', 0];
+  };
+  const syncRecentRow = (row, r) => {
+    const u = row._ui; if (!u) return;
+    row.dataset.rid = r.rid || '';
+    u.cb.disabled = !dlFailed(r) || dlRunning;
+    u.cb.checked = dlFailed(r) && dlPicked.has(r.rid);
+    u.nm.textContent = r.author || '';
+    u.ds.textContent = r.desc || (r.awemeId ? `（视频 ${r.awemeId}）` : '（无标题）');
+    u.ds.title = r.desc || r.awemeId || '';
+    u.du.textContent = fmtDur(r.durationMs);
+    u.qly.textContent = r.qualityLabel || '—';
+    u.qly.title = r.qualityLabel ? `清晰度：${r.qualityLabel}${r.width && r.height ? `（${r.width}×${r.height}）` : ''}` : '清晰度：未记录（重新下载后显示）';
+    u.aq.textContent = r.audioLabel || '—';
+    u.aq.title = r.audioLabel ? `音质：${r.audioLabel}${r.audioCodec ? `（${r.audioCodec}）` : ''}` : '音质：未记录（重新下载后显示）';
+    const [cls, txt, pct] = rowStatus(r);
+    u.st.className = 'stt2 ' + cls; u.st.textContent = txt; u.st.title = txt;
+    if (pct > 0) { row.classList.add('dling'); row.style.setProperty('--p', pct + '%'); }
+    else { row.classList.remove('dling'); row.style.removeProperty('--p'); }
+  };
+  const makeRecentRow = (r) => {
+    const row = document.createElement('div'); row.className = 'cl-row';
+    const idx = document.createElement('span'); idx.className = 'idx';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.className = 'pi dl-chk';
+    const nm = document.createElement('div'); nm.className = 'nm2';
+    const ds = document.createElement('div'); ds.className = 'ds';
+    const du = document.createElement('div'); du.className = 'du';
+    const qly = document.createElement('div'); qly.className = 'qly';
+    const aq = document.createElement('div'); aq.className = 'aq';
+    const st = document.createElement('div'); st.className = 'stt2';
+    row.appendChild(idx); row.appendChild(cb); row.appendChild(nm); row.appendChild(ds); row.appendChild(du); row.appendChild(qly); row.appendChild(aq); row.appendChild(st);
+    row._ui = { cb, nm, ds, du, qly, aq, st };
+    syncRecentRow(row, r);
+    return row;
+  };
   const updateDlTools = () => {
     const failRows = recentRows.filter(dlFailed);
     for (const rid of [...dlPicked]) if (!failRows.some((r) => r.rid === rid)) dlPicked.delete(rid);
     const busyRetry = dlRunning || caRunning;
     const retryLabel = dlRunning ? '重试中…' : caRunning ? '采集中…' : '';
+    const pendN = recentRows.filter((r) => r && r.status === 'pending').length;
+    const downN = recentRows.filter((r) => r && r.status === 'downloading').length;
     const count = $('#dlCount');
-    if (count) count.textContent = `共 ${recentRows.length} 条 · 失败 ${failRows.length}`;
+    if (count) count.textContent = `共 ${recentRows.length} 条 · 待下载 ${pendN} · 下载中 ${downN} · 失败 ${failRows.length}`;
     const sum = $('#dlPickSum');
     if (sum) sum.textContent = `选中失败 ${dlPicked.size}`;
     const selectBtn = $('#dlSelectFail');
@@ -417,43 +470,17 @@ async function renderCollect() {
   const paintRecent = () => {
     const box = $('#collectList'), rows = $('#clRows');
     if (!box || !rows) return;
+    recentEls.clear();
     if (!recentRows.length) { rows.innerHTML = '<div class="muted cl-empty">还没有下载记录</div>'; updateDlTools(); return; }
     const top = box.scrollTop;
     rows.innerHTML = '';
-    const shown = recentRows;
-    shown.forEach((r, offset) => {
-      const idxNo = recentRows.indexOf(r) + 1;
-      const row = document.createElement('div'); row.className = 'cl-row'; row.dataset.rid = r.rid || '';
-      const idx = document.createElement('span'); idx.className = 'idx'; idx.textContent = String(idxNo || offset + 1);
-      const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.className = 'pi dl-chk';
-      cb.disabled = !dlFailed(r) || dlRunning;
-      cb.checked = dlFailed(r) && dlPicked.has(r.rid);
-      const nm = document.createElement('div'); nm.className = 'nm2'; nm.textContent = r.author || '';
-      const ds = document.createElement('div'); ds.className = 'ds';
-      ds.textContent = r.desc || (r.awemeId ? `（视频 ${r.awemeId}）` : '（无标题）');
-      ds.title = r.desc || r.awemeId || '';
-      const du = document.createElement('div'); du.className = 'du'; du.textContent = fmtDur(r.durationMs);
-      const qly = document.createElement('div'); qly.className = 'qly'; qly.textContent = r.qualityLabel || '—'; qly.title = r.qualityLabel ? `清晰度：${r.qualityLabel}${r.width && r.height ? `（${r.width}×${r.height}）` : ''}` : '清晰度：未记录（重新下载后显示）';
-      const aq = document.createElement('div'); aq.className = 'aq'; aq.textContent = r.audioLabel || '—'; aq.title = r.audioLabel ? `音质：${r.audioLabel}${r.audioCodec ? `（${r.audioCodec}）` : ''}` : '音质：未记录（重新下载后显示）';
-      const st = document.createElement('div');
-      let txt = '准备下载…', cls = 'cl-st-run';
-      if (r.status === 'done') { txt = '下载成功'; cls = 'cl-st-ok'; }
-      else if (r.status === 'fail') { txt = r.reason ? `失败：${r.reason}` : '下载失败'; cls = 'cl-st-bad'; }
-      else if (r.status === 'wait') { txt = r.reason || '已暂停'; cls = 'cl-st-wait'; }
-      else if (r.status === 'downloading') {
-        const pct = Math.max(0, Math.min(100, Math.round(Number(r.progress) || 0)));
-        const ph = r.phase === 'audio' ? '音频 ' : r.phase === 'merge' ? '合并 ' : r.phase === 'video' ? '视频 ' : '';
-        const sp = Number(r.speed) || 0, eta = Number(r.eta) || 0;
-        const spTxt = sp > 0 ? ` · ${(sp / 1048576).toFixed(1)}MB/s` : '';
-        const etaTxt = eta > 0 ? ` · 剩${eta >= 60 ? Math.ceil(eta / 60) + '分' : Math.ceil(eta) + '秒'}` : '';
-        txt = r.progress ? `下载中 ${ph}${pct}%${spTxt}${etaTxt}` : '准备下载…';
-        if (pct > 0) { row.classList.add('dling'); row.style.setProperty('--p', pct + '%'); }
-      }
-      st.className = 'stt2 ' + cls; st.textContent = txt; st.title = txt;
-      row.appendChild(idx); row.appendChild(cb); row.appendChild(nm); row.appendChild(ds); row.appendChild(du); row.appendChild(qly); row.appendChild(aq); row.appendChild(st);
-      rows.appendChild(row);
-    });
+    const frag = document.createDocumentFragment();
+    for (const r of recentRows) {
+      const row = makeRecentRow(r);
+      if (r.rid) recentEls.set(r.rid, row);
+      frag.appendChild(row);
+    }
+    rows.appendChild(frag);
     box.scrollTop = top;
     updateDlTools();
   };
@@ -464,7 +491,7 @@ async function renderCollect() {
   };
   onLeave(() => { if (recentRaf) { cancelAnimationFrame(recentRaf); recentRaf = 0; } });
   const refreshRecent = async () => {
-    recentRows = (await window.idy.collectRecent().catch(() => [])) || [];
+    recentRows = ((await window.idy.collectRecent().catch(() => [])) || []).slice(0, RECENT_MAX);
     if ($('#collectList')) paintRecent();
   };
   const retryDownloads = async (rids) => {
@@ -569,16 +596,45 @@ async function renderCollect() {
   });
   onLeave(window.idy.onCollectItem((e) => {
     if (!$('#collectList') || !e) return;
+    const rowsEl = $('#clRows');
+    if (!rowsEl) return;
     if (e.clear) {
       recentRows = [];
+      recentEls.clear();
       dlPicked.clear();
-      scheduleRecentPaint();
+      paintRecent();
       return;
     }
-    const i = recentRows.findIndex((x) => x.rid && x.rid === e.rid);
-    if (i >= 0) recentRows[i] = e; else recentRows.unshift(e);
-    if (recentRows.length > 400) recentRows.length = 400;
-    scheduleRecentPaint();
+    const rid = e.rid || '';
+    const i = rid ? recentRows.findIndex((x) => x.rid && x.rid === rid) : -1;
+    const emptyEl = rowsEl.querySelector('.cl-empty');
+    if (emptyEl) emptyEl.remove();
+    let el = rid ? recentEls.get(rid) : null;
+    if (i >= 0) {
+      recentRows[i] = e;
+      if (e.status === 'downloading' && i > 0) {
+        // 拿到下载槽开始下载：移到最上面，保证正在下的任务始终可见
+        recentRows.splice(i, 1); recentRows.unshift(e);
+        if (!el) { el = makeRecentRow(e); if (rid) recentEls.set(rid, el); }
+        rowsEl.prepend(el);
+        syncRecentRow(el, e);
+      } else if (el) syncRecentRow(el, e);
+      else { el = makeRecentRow(e); if (rid) recentEls.set(rid, el); rowsEl.prepend(el); }
+    } else {
+      recentRows.unshift(e);
+      el = makeRecentRow(e);
+      if (rid) recentEls.set(rid, el);
+      rowsEl.prepend(el);
+      if (recentRows.length > RECENT_MAX) {
+        const drop = recentRows.pop();
+        if (drop && drop.rid) {
+          const de = recentEls.get(drop.rid);
+          if (de) de.remove();
+          recentEls.delete(drop.rid);
+        }
+      }
+    }
+    updateDlTools();
   }));
   onLeave(window.idy.onCollectAuthor((a) => {
     if (!$('#caList') || !a || !a.id) return;

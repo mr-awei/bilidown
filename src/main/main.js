@@ -2055,10 +2055,10 @@ app.whenReady().then(async () => {
   // 上次异常退出时残留的「下载中」改成失败，别一直转圈
   let recentStartupFixed = false;
   for (const r of collectRecent) {
-    if (!r || r.status !== 'downloading') continue;
+    if (!r || (r.status !== 'downloading' && r.status !== 'pending')) continue;
     const doneRow = r.awemeId ? lib.db.prepare('SELECT abs_path FROM work WHERE douyin_id=? AND status=? LIMIT 1').get(r.awemeId, 'ok') : null;
     if (doneRow) { r.status = 'done'; r.progress = 100; r.phase = ''; r.reason = ''; r.file = doneRow.abs_path; }
-    else { r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = '上次下载中断'; }
+    else { r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = r.status === 'pending' ? '上次采集未完成（可重试）' : '上次下载中断'; }
     recentStartupFixed = true;
   }
   let recentDirty = false;
@@ -2072,7 +2072,7 @@ app.whenReady().then(async () => {
       : -1;
     if (prevIdx >= 0) {
       const prev = collectRecent.splice(prevIdx, 1)[0];
-      const e = Object.assign(prev, row, { at: Date.now(), retryCount: (prev.retryCount || 0) + 1 });
+      const e = Object.assign(prev, row, { at: Date.now(), retryCount: prev.status === 'fail' ? (prev.retryCount || 0) + 1 : (prev.retryCount || 0) });
       collectRecent.unshift(e);
       recentDirty = true;
       try { broadcast('collect:item', { ...e }); } catch { }
@@ -2080,7 +2080,7 @@ app.whenReady().then(async () => {
     }
     const e = { rid: 'r' + (++recentSeq) + '_' + Date.now(), at: Date.now(), ...row };
     collectRecent.unshift(e);
-    if (collectRecent.length > 400) collectRecent.length = 400;
+    if (collectRecent.length > 4000) collectRecent.length = 4000;
     recentDirty = true;
     try { broadcast('collect:item', { ...e }); } catch { }
     return e;
@@ -2119,7 +2119,7 @@ app.whenReady().then(async () => {
     recentSave();
     try { broadcast('collect:item', { clear: true }); } catch { }
   }
-  rpc('collect:recent', () => collectRecent.slice(0, 400));
+  rpc('collect:recent', () => collectRecent.slice(0, 4000));
   rpc('collect:recentClear', () => {
     if (collectState.running) return false;
     recentClearAll();
@@ -2211,6 +2211,7 @@ app.whenReady().then(async () => {
   }
   function collectAuthorsList() {
     const rows = lib.db.prepare("SELECT id,name,alias,sec_uid,dir_rel,work_count,blocked,hidden,collect_removed,collect_dismissed,dy_nickname,dy_follower_count FROM author WHERE COALESCE(collect_dismissed,0)=0 ORDER BY name COLLATE NOCASE").all();
+    const playable = lib.playableWorkCounts();
     return rows.map((r) => {
       const group = /^(我的点赞|我的收藏)(?:\/|$)/.test(r.dir_rel || '');
       let st = authorStateMap[r.id] || {};
@@ -2218,7 +2219,7 @@ app.whenReady().then(async () => {
       if (st.status === 'done' && /^增量/.test(String(st.reason || ''))) st = { ...st, status: 'partial' };
       return {
         id: r.id, name: r.name, alias: r.alias || '', displayName: r.alias || r.name, secUid: r.sec_uid || '',
-        dirRel: group ? '' : (r.dir_rel || ''), absDir: r.dir_rel || '', group: group ? r.dir_rel.split('/')[0] : '', workCount: r.work_count || 0,
+        dirRel: group ? '' : (r.dir_rel || ''), absDir: r.dir_rel || '', group: group ? r.dir_rel.split('/')[0] : '', workCount: playable.get(r.id) || 0,
         dyName: r.dy_nickname || '', followerCount: r.dy_follower_count || 0,
         blocked: !!r.blocked, hidden: !!(r.hidden || r.collect_removed), collectRemoved: !!r.collect_removed, libraryHidden: !!r.hidden,
         ...st
@@ -2724,7 +2725,7 @@ app.whenReady().then(async () => {
       added.push(row);
     }
     if (!added.length) return { ok: true, added: 0, skipped: rows.length };
-    collectRecent = [...added, ...collectRecent].slice(0, 400);
+    collectRecent = [...added, ...collectRecent].slice(0, 4000);
     recentDirty = true; recentSave();
     return { ok: true, added: added.length, skipped: rows.length - added.length };
   });
@@ -3340,12 +3341,15 @@ app.whenReady().then(async () => {
               }))
               : [full];
             for (const unit of units) {
+              // 扫描到未下载作品先入下载列表为“待下载”，拿到文件下载槽后再转为“下载中”
+              recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'pending', progress: 0, phase: '', reason: '', kind: 'video', dir: dir.dirRel });
               pageJobs.push({ it, full, unit, dir, ownSec });
               pageDispatched++;
             }
           }
           // 整页的下载任务交给文件级并发池排队，扫描直接继续下一页（流水线）
           if (pageJobs.length) {
+            recentSave();
             for (const job of pageJobs) {
               const jobP = (async () => {
                 await acquireFileSlot();

@@ -519,3 +519,7 @@ html[data-theme="dark"] .fab{background:#232529;border-color:rgba(255,255,255,.1
 /* 作者页容器宽度与首页对齐 */
 .author-head,.author-tabs{max-width:1280px}
 .author-body .vwrap{padding:14px 32px 56px}
+/* 下载列表自动行号：增量插入/置顶行无需重排序号 */
+#clRows{counter-reset:clrow}
+#clRows>.cl-row{counter-increment:clrow}
+#clRows>.cl-row>.idx:empty::before{content:counter(clrow)}

@@ -323,6 +323,30 @@ class Library {
     this.db.exec(`UPDATE mix SET item_count=(
       SELECT COUNT(*) FROM work w WHERE w.mix_id=mix.id AND w.status='ok')`);
     this.storageCache = null;
+    this._playableCache = null;
+  }
+
+  // “本地已有”只算真正完整可播放的文件：DB 状态 ok + 文件存在 + 非 0 字节 + 大小和入库时一致 + 音视频扩展名。
+  // 扫描/建库/半截文件都不能算本地已有（之前采集页把“本轮已扫”当成本地数，虚高严重）。
+  playableWorkCounts() {
+    const now = Date.now();
+    if (this._playableCache && now - this._playableCache.at < 1500) return this._playableCache.map;
+    const map = new Map();
+    let rows = [];
+    try { rows = this.db.prepare("SELECT author_id, abs_path, size FROM work WHERE status='ok'").all(); } catch { rows = []; }
+    for (const r of rows) {
+      const p = String(r.abs_path || '');
+      if (!r.author_id || !p) continue;
+      if (!/\.(mp4|mkv|flv|webm|mov|m4v|ts|m4a|mp3|aac|flac|wav|ogg)$/i.test(p)) continue;
+      try {
+        const st = fs.statSync(p);
+        if (!st.isFile() || st.size <= 0) continue;
+        if (Number(r.size) > 0 && Number(r.size) !== st.size) continue;   // 文件被截断/正在写入/与索引不一致
+      } catch { continue; }
+      map.set(r.author_id, (map.get(r.author_id) || 0) + 1);
+    }
+    this._playableCache = { at: now, map };
+    return map;
   }
 
   authorWorkCount(id) {
@@ -961,8 +985,7 @@ class Library {
           : 'last_at DESC';
     const rows = this.db.prepare(`SELECT * FROM author WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`)
       .all(...args, Math.max(1, limit), Math.max(0, offset));
-    const counts = new Map(this.db.prepare("SELECT author_id, COUNT(*) n FROM work WHERE status='ok' GROUP BY author_id")
-      .all().map((r) => [r.author_id, r.n]));
+    const counts = this.playableWorkCounts();
     const items = rows.map((a) => ({ ...mapAuthor(a), workCount: counts.get(a.id) || 0 }));
     const total = this.db.prepare(`SELECT COUNT(*) n FROM author WHERE ${where.join(' AND ')}`).get(...args).n;
     return { items, total };
