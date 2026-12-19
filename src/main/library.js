@@ -1278,7 +1278,15 @@ class Library {
   //   opts.dirRel：完整相对目录（如 UP主/2026年/第4季度），采集设置勾了分年/分季时传入
   // 视频：UP主/ID_标题.mp4（DASH 音视频 ffmpeg 合并）
   // 目录与 ID 规则必须和 scan() 完全一致，否则下次扫描会多出一条重复视频
+  // 下载期间阻止系统进入睡眠/待机（屏幕可正常息屏）：避免后台下载被系统挂起限速
   async downloadAweme(item, onProgress = () => { }, opts = {}) {
+    let blocker = 0;
+    try { const e = require('electron'); if (e && e.powerSaveBlocker) blocker = e.powerSaveBlocker.start('prevent-app-suspension'); } catch { }
+    try { return await this._downloadAweme(item, onProgress, opts); }
+    finally { if (blocker) { try { require('electron').powerSaveBlocker.stop(blocker); } catch { } } }
+  }
+
+  async _downloadAweme(item, onProgress = () => { }, opts = {}) {
     const { pipeline } = require('node:stream/promises');
     if (!this.sourceRoot) throw new Error('尚未设置素材根目录');
     // B 站视频标识：bvid 为主键，aid 为纯数字；保留原样，不再剔除非数字字符

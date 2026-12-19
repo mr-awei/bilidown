@@ -15,6 +15,11 @@ const { ComponentManager } = require('./components');
 let config = null;
 
 app.setName('bilidown');
+// 后台/被遮挡/最小化时禁止 Chromium 节流渲染层计时器与网络回调，避免下载/进度更新被降速
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const isDev = !app.isPackaged;
 // 数据目录迁移后，新位置记在 userData/location.json，下次启动从这里读
 const LOCATION_FILE = path.join(app.getPath('userData'), 'location.json');
@@ -423,7 +428,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      spellcheck: false
+      spellcheck: false,
+      backgroundThrottling: false
     }
   };
   if (saved && Number.isFinite(saved.width) && Number.isFinite(saved.height)) {
@@ -432,6 +438,7 @@ function createWindow() {
     if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) { opts.x = Math.round(saved.x); opts.y = Math.round(saved.y); }
   }
   win = new BrowserWindow(opts);
+  try { win.webContents.setBackgroundThrottling(false); } catch { }
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
   win.on('maximize', () => win.webContents.send('win:state', { maximized: true }));

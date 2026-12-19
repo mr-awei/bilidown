@@ -313,8 +313,13 @@ class Bilibili {
         let lastDataAt = Date.now();
         const limit = this.speedLimitKB;
         // 卡死看门狗：12 秒一个字节都没到就断开换线路，别让用户对着 0% 干等 5 分钟
+        let lastTickAt = Date.now();
         const stall = setInterval(() => {
-          if (Date.now() - lastDataAt > 12000) {
+          const now = Date.now();
+          const dt = now - lastTickAt; lastTickAt = now;
+          // 系统休眠/进程被冻结恢复后定时器会一下跳很久：不能误判为 CDN 卡死并重连
+          if (dt > 9000) { lastDataAt = now; return; }
+          if (now - lastDataAt > 12000) {
             clearInterval(stall);
             const e = new Error('连接长时间无数据（已自动换线路重试）');
             e.stalled = true;
@@ -411,8 +416,12 @@ class Bilibili {
       const startedAt = Date.now();
       let tickGot = 0, slowTicks = 0;
       // 分片看门狗：12 秒无数据断开换线路；连续 3 个 4 秒窗口都 < 24KB/s 视为被限速节点，也换线路
+      let lastTickAt = Date.now();
       const stall = setInterval(() => {
         const now = Date.now();
+        const dt = now - lastTickAt; lastTickAt = now;
+        // 系统休眠/进程被冻结/后台节流恢复后时间会跳变：重置基线，不能把健康连接误杀成“慢节点”
+        if (dt > 7000) { tickGot = got; slowTicks = 0; lastDataAt = now; return; }
         if (now - lastDataAt > 12000) {
           clearInterval(stall);
           const e = new Error('CDN 长时间无数据（已自动换线路）');
