@@ -16,6 +16,11 @@ class VirtualFeed {
     this.cols = 4;
     this.rowH = 380;
     this.startRow = -1;
+    this.rendered = new Map();   // workId → 已渲染卡片节点，滚动时只增删进出缓冲区的行，不再整片重建
+    this.cellW = 0;
+    this.gap = 16;
+    this.renderedTotal = -1;
+    this.renderedCols = -1;
     this.onScroll = () => this.scroll();
     pageEl.addEventListener('scroll', this.onScroll, { passive: true });
     this.loadMore();
@@ -85,7 +90,10 @@ class VirtualFeed {
     for (let k = 0; k < 4; k++) {
       await new Promise((r) => setTimeout(r, 120));
       if (this.destroyed) return;
-      const first = document.querySelector('#vgrid .card');
+      // 节点被复用后 DOM 顺序不再等于视觉顺序：按实际坐标取最左上角的首卡
+      const cards = [...document.querySelectorAll('#vgrid .card')];
+      cards.sort((a, b) => (parseFloat(a.style.top) || 0) - (parseFloat(b.style.top) || 0) || (parseFloat(a.style.left) || 0) - (parseFloat(b.style.left) || 0));
+      const first = cards[0];
       const realIdx = first ? this.items.findIndex((w) => w.id === first.dataset.work) : -1;
       if (realIdx < 0 || Math.abs(realIdx - idx) < this.cols) break;
       this.page.scrollTop += Math.floor((idx - realIdx) / this.cols) * this.rowH;
@@ -99,6 +107,9 @@ class VirtualFeed {
     const vgrid = $('#vgrid');
     if (!vspace || !vgrid) return;
     if (this.error) {
+      this.rendered.clear();
+      this.startRow = -1;
+      this.renderedTotal = -1;
       vspace.style.height = '260px';
       vgrid.style.top = '0px';
       vgrid.style.gridTemplateColumns = '1fr';
@@ -109,6 +120,9 @@ class VirtualFeed {
     }
     const width = vspace.clientWidth || 900;
     if (!this.items.length && this.done) {
+      this.rendered.clear();
+      this.startRow = -1;
+      this.renderedTotal = -1;
       vspace.style.height = '260px';
       vgrid.style.top = '0px';
       vgrid.style.gridTemplateColumns = '1fr';
@@ -123,9 +137,12 @@ class VirtualFeed {
     if (d === 'loose') cols = Math.max(2, cols - 1);
     this.cols = cols;
     const gap = 16;
+    this.gap = gap;
     this.cellW = (width - gap * (this.cols - 1)) / this.cols;
-    this.coverH = this.cellW * 9 / 16;
-    this.rowH = this.coverH + 72 + 22;
+    // 封面是竖版 3:4（宽:高 = 3:4 → 高 = 宽×4/3），之前按 16:9 的 9/16 算行高只有实际一半，
+    // 虚拟列表每次重排都把画面往上甩半行，滚动就闪/跳
+    this.coverH = this.cellW * 4 / 3;
+    this.rowH = Math.ceil(this.coverH + 72) + 22;
     const rows = Math.ceil(this.items.length / this.cols);
     vspace.style.height = Math.max(600, rows * this.rowH + 40) + 'px';
     vgrid.style.gridTemplateColumns = `repeat(${this.cols},minmax(0,1fr))`;
@@ -146,14 +163,40 @@ class VirtualFeed {
     const top = Math.max(0, page.scrollTop - vTop);
     const visible = Math.ceil(viewport / this.rowH) + 2;
     let start = Math.max(0, Math.floor(top / this.rowH) - 2);
-    if (!force && start === this.startRow) return;
+    if (!force && start === this.startRow && this.renderedTotal === this.items.length && this.renderedCols === this.cols) return;
     this.startRow = start;
-    const end = start + visible + 2;
-    const slice = this.items.slice(start * this.cols, end * this.cols);
-    vgrid.style.top = start * this.rowH + 'px';
-    vgrid.innerHTML = slice.length ? slice.map(cardHTML).join('') : '';
-    if (typeof SEL !== 'undefined' && SEL.ids.size) vgrid.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', SEL.ids.has(c.dataset.work)));
-    if (page.scrollTop + viewport > vTop + (this.items.length / this.cols) * this.rowH - 700) this.loadMore();
+    const totalRows = Math.ceil(this.items.length / this.cols);
+    const end = Math.min(totalRows, start + visible + 2);
+    const first = start * this.cols;
+    const last = Math.min(this.items.length, end * this.cols);
+    vgrid.style.top = '0px';
+    // 复用已有卡片节点（图片不解码重绘），只把新进入缓冲区的加进来、离开的移掉
+    const want = new Set();
+    for (let i = first; i < last; i++) {
+      const w = this.items[i];
+      if (!w) continue;
+      want.add(w.id);
+      let el = this.rendered.get(w.id);
+      if (!el) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = cardHTML(w);
+        el = tmp.firstElementChild;
+        if (!el) continue;
+        if (typeof SEL !== 'undefined' && SEL.ids.has(w.id)) el.classList.add('sel');
+        vgrid.appendChild(el);
+        this.rendered.set(w.id, el);
+      }
+      const row = Math.floor(i / this.cols), col = i % this.cols;
+      el.style.width = this.cellW + 'px';
+      el.style.left = (col * (this.cellW + this.gap)) + 'px';
+      el.style.top = (row * this.rowH) + 'px';
+    }
+    for (const [id, el] of this.rendered) {
+      if (!want.has(id)) { el.remove(); this.rendered.delete(id); }
+    }
+    this.renderedTotal = this.items.length;
+    this.renderedCols = this.cols;
+    if (page.scrollTop + viewport > vTop + totalRows * this.rowH - 700) this.loadMore();
   }
 }
 

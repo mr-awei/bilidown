@@ -317,7 +317,8 @@ button,.btn,.chip,.t,.tab,.seg button,.card,.cover,.avatar,.rail-item,.tb-btn,.p
 .rail-item.active{color:var(--txt)}
 .vwrap{position:relative;padding:0 24px 48px}
 .vspace{position:relative;width:100%}
-.vgrid{position:absolute;left:0;right:0;display:grid;gap:22px 16px}
+.vgrid{position:absolute;left:0;right:0;top:0;display:block}
+.vgrid>.card{position:absolute;left:0;top:0}
 .card .cover{aspect-ratio:3/4}
 .card .cover img{background:var(--card)}
 .card .ph{width:100%;height:100%;display:grid;place-items:center;color:var(--txt3);font-size:26px;background:linear-gradient(135deg,var(--panel),var(--card))}

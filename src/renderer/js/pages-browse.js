@@ -1265,7 +1265,7 @@ async function renderAuthor(id) {
     $$('.atl-item', page).forEach((x) => x.classList.toggle('on', Number(x.dataset.tl) === i));
   };
   const tlVisibleDate = () => {
-    const cards = $$('#vgrid .card');
+    const cards = $$('#vgrid .card').sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top || a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     if (!cards.length) return '';
     const edge = page.getBoundingClientRect().top + 120;
     const pick = cards.find((c) => c.getBoundingClientRect().bottom > edge) || cards[cards.length - 1];
