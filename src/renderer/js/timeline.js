@@ -219,6 +219,19 @@ function renderPlayerInfo(w) {
   $('#pInfoName').textContent = w.author || '';
   $('#pInfoDate').textContent = w.createdAt ? '发布于 ' + fmtDate(w.createdAt) : '';
   $('#pInfoName').classList.toggle('clickable', !!w.authorId);
+  // 当前画质/分辨率/音质：来自作品入库记录（新下载会记录 quality_id 与 audio_codec，旧视频至少能显示分辨率档位）
+  const metaEl = $('#pInfoMeta');
+  if (metaEl) {
+    const bits = [];
+    const q = w.qualityLabel || '';
+    const res = (w.width && w.height) ? `${w.width}×${w.height}` : '';
+    if (q) bits.push(q);
+    if (res && res !== q) bits.push(res);
+    const audio = w.audioLabel || (w.audioCodec ? String(w.audioCodec).split('.')[0].toUpperCase() : '');
+    if (audio) bits.push('音质 ' + audio);
+    metaEl.innerHTML = bits.map((b) => `<span class="pi-badge">${esc(b)}</span>`).join('');
+    metaEl.classList.toggle('hidden', !bits.length);
+  }
   const cleanDesc = (w.desc || w.title || '').replace(/#[\u4e00-\u9fa5A-Za-z0-9_]+/g, ' ').replace(/\s+/g, ' ').trim();
   $('#pInfoDesc').textContent = cleanDesc || (w.desc || w.title || '');
   const text = (w.desc || w.title || '') + ' ' + (w.title || '');

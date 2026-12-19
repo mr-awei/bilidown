@@ -508,7 +508,7 @@ html[data-theme="dark"] .back-float{background:rgba(35,37,41,.9);color:#f1f2f3;b
 /* ---------- 修复：顶栏标签/Logo 必须退出系统拖拽区，否则点不动 ---------- */
 .titlebar .top-tabs,.titlebar .top-tab,.titlebar .logo,.titlebar .search,.titlebar .tb-btn,.titlebar .win,.titlebar button,.titlebar input{-webkit-app-region:no-drag}
 .titlebar .top-tab{cursor:pointer}
-.rail-back{width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border-radius:8px;background:#fff;border:1px solid #e3e5e7;color:#61666d;font-size:20px;line-height:1;cursor:pointer;margin-bottom:12px}
+.rail-back{min-width:32px;height:32px;flex:0 0 auto;padding:0 9px;display:grid;place-items:center;border-radius:16px;background:#fff;border:1px solid #d8dbe0;color:#4a4f57;font-size:12px;font-weight:600;line-height:1;cursor:pointer;margin-bottom:12px}
 .rail-back:hover{color:#fb7299;border-color:#fb7299}
 html[data-theme="dark"] .rail-back{background:#2c2e33;border-color:rgba(255,255,255,.1);color:#c9ccd1}
 /* 首页内容区与刷新浮钮 */

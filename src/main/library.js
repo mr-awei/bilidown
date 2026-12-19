@@ -252,7 +252,8 @@ class Library {
       ['shown_at', 'INTEGER'], ['shown_count', 'INTEGER DEFAULT 0'], ['dy_top', 'INTEGER DEFAULT 0'],
       ['pin_at', 'INTEGER DEFAULT 0'], ['dy_create_time', 'INTEGER DEFAULT 0'],
       // 回收站：软删除只改状态，30 天后由 autoPrune 清理磁盘引用
-      ['trashed_at', 'INTEGER'], ['video_url', 'TEXT']
+      ['trashed_at', 'INTEGER'], ['video_url', 'TEXT'],
+      ['quality_id', 'INTEGER DEFAULT 0'], ['audio_codec', 'TEXT']
     ]);
     // FTS 老表没有 dy_desc 列，重建一次（trigram 分词，3 字以上中文可直接 MATCH）
     const fts = this.db.prepare("SELECT sql FROM sqlite_master WHERE name='work_fts'").get();
@@ -1700,6 +1701,23 @@ class Library {
     this.refreshCounts();
     const qualityLabel = Library.qualityLabel(pickedQuality, pickedWidth, pickedHeight);
     const audioLabel = audioLabelOf(pickedAudioCodec);
+    // 画质/音质落库，播放页直接显示当前清晰度；官方封面优先缓存到缩略图目录（列表不再抽帧）
+    try {
+      this.db.prepare('UPDATE work SET width=?,height=?,quality_id=?,audio_codec=? WHERE id=?')
+        .run(pickedWidth || 0, pickedHeight || 0, pickedQuality || 0, pickedAudioCodec || '', workId);
+    } catch { }
+    if (item.coverUrl) {
+      try {
+        const out = path.join(this.thumbDir, workId + '.jpg');
+        const ok = await this.download(item.coverUrl, out);
+        if (ok) {
+          this.setCover(workId, out, 'bili');
+          this.db.prepare("UPDATE work SET dy_cover_url=? WHERE id=?").run(item.coverUrl, workId);
+        } else {
+          this.db.prepare("UPDATE work SET dy_cover_url=CASE WHEN COALESCE(dy_cover_url,'')='' THEN ? ELSE dy_cover_url END WHERE id=?").run(item.coverUrl, workId);
+        }
+      } catch { }
+    }
     onProgress({ phase: 'done', percent: 100, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight, audioLabel, audioCodec: pickedAudioCodec });
     return { ok: true, kind: item.kind === 'audio' || mediaMode === 'audio' ? 'audio' : 'video', workId, file, size, md: needMd, extras, qualityId: pickedQuality, qualityLabel, width: pickedWidth, height: pickedHeight, audioLabel, audioCodec: pickedAudioCodec };
   }
@@ -2073,6 +2091,30 @@ class Library {
 
   setCover(workId, file, from) {
     try { this.db.prepare('UPDATE work SET cover_path=?,cover_from=? WHERE id=?').run(file, from || 'auto', workId); } catch { }
+  }
+
+  // 回填官方封面：采集/全量扫描时拿到 B 站 pic 地址后，覆盖旧的抽帧缩略图
+  async saveOfficialCover(awemeId, coverUrl) {
+    const id = String(awemeId || '').trim();
+    const url = String(coverUrl || '').trim();
+    if (!id || !url) return 0;
+    let rows = [];
+    try { rows = this.db.prepare("SELECT id,cover_from FROM work WHERE douyin_id=? AND kind='video'").all(id); } catch { return 0; }
+    let n = 0;
+    for (const r of rows) {
+      const out = path.join(this.thumbDir, r.id + '.jpg');
+      let ok = false;
+      try { ok = r.cover_from === 'bili' && fs.existsSync(out) && fs.statSync(out).size > 100; } catch { ok = false; }
+      if (!ok) ok = await this.download(url, out);
+      if (ok) {
+        this.setCover(r.id, out, 'bili');
+        n++;
+      }
+      try {
+        this.db.prepare("UPDATE work SET dy_cover_url=CASE WHEN COALESCE(dy_cover_url,'')='' THEN ? ELSE dy_cover_url END WHERE id=?").run(url, r.id);
+      } catch { }
+    }
+    return n;
   }
 
   // 单条视频详情补数据（封面/标题/互动数/MID），结果落库
@@ -3496,19 +3538,31 @@ function mapAuthor(a) {
   };
 }
 
+function audioLabelFromCodec(codecs) {
+  const c = String(codecs || '').toLowerCase();
+  if (/flac|alac|lpcm/.test(c)) return 'Hi-Res';
+  if (/ec-3|eac3|ac-3/.test(c)) return '杜比全景声';
+  if (/mp4a|aac/.test(c)) return 'AAC';
+  return '';
+}
+
 function mapWork(w) {
   return {
     id: w.id, authorId: w.author_id, author: w.author_name, douyinId: w.douyin_id,
     kind: w.kind, title: w.title, desc: w.dy_desc || '', dyId: w.douyin_id,
     filename: w.filename, relPath: w.rel_path, absPath: w.abs_path,
     size: w.size, mtime: w.mtime, durationMs: w.duration_ms || w.dy_duration_ms || 0, width: w.width, height: w.height,
+    qualityId: w.quality_id || 0,
+    qualityLabel: Library.qualityLabel(w.quality_id, w.width, w.height),
+    audioCodec: w.audio_codec || '',
+    audioLabel: audioLabelFromCodec(w.audio_codec),
     likes: w.dy_likes || 0, commentsCount: w.dy_comments || 0, collects: w.dy_collects || 0,
     shares: w.dy_shares || 0, plays: w.dy_plays || 0, syncedAt: w.dy_synced_at,
     mixId: w.mix_id, year: w.year, quarter: w.quarter,
     pinned: !!(w.dy_top || (w.pin_at > 0)),
     createdAt: w.dy_create_time || w.created_at,
     dyCreatedAt: w.dy_create_time || 0, fileCreatedAt: w.created_at,
-    cover: 'idy://thumb/' + w.id, media: 'idy://media/' + w.id
+    cover: 'idy://thumb/' + w.id + (w.cover_from === 'bili' ? '?o=1' : ''), media: 'idy://media/' + w.id
   };
 }
 

@@ -1719,6 +1719,28 @@ app.whenReady().then(async () => {
   // ---------- 批量采集：UP主主页链接 / 单视频链接 ----------
   // 一行一个链接，支持分享标题里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
   const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '' };
+  // 官方封面回填队列：采集/扫描列表时拿到 B 站 pic 地址就后台下载，覆盖旧的抽帧缩略图（限 3 并发，不阻塞采集）
+  const coverSeen = new Set();
+  const coverQueue = [];
+  let coverLive = 0;
+  const queueOfficialCover = (awemeId, coverUrl) => {
+    const id = String(awemeId || '').trim();
+    const url = String(coverUrl || '').trim();
+    if (!id || !url || coverSeen.has(id)) return;
+    coverSeen.add(id);
+    coverQueue.push([id, url]);
+    const pump = async () => {
+      if (coverLive >= 3) return;
+      coverLive++;
+      try {
+        while (coverQueue.length) {
+          const [bv, u] = coverQueue.shift();
+          try { await lib.saveOfficialCover(bv, u); } catch { }
+        }
+      } finally { coverLive--; }
+    };
+    pump();
+  };
   const pauseGate = async () => { while (collectState.paused && !collectState.stop) await new Promise((r) => setTimeout(r, 250)); };
   // 文件级并发槽：动态调整同时下载的文件数（网络好时最多 6 个，网络慢/风控时收缩到 1~2 个，
   // 避免 6 个文件互相抢带宽、最后一个都下不完）。吞吐来自 bili.netRate 的实际收字节数。
@@ -2742,6 +2764,7 @@ app.whenReady().then(async () => {
     const skipExisting = st.skipExisting;
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
     collectState.running = true;
+    coverSeen.clear();
     collectState.paused = false;
     collectState.stop = false;
     collectState.riskAbort = false;
@@ -3115,6 +3138,8 @@ app.whenReady().then(async () => {
           let pageExisting = 0;
           for (const it of p.items) {
             if (stopped()) break;
+            // 无论是否跳过/新下载，拿到官方封面地址就回填，旧视频的抽帧缩略图也会被换成UP主上传的封面
+            try { if (it.awemeId && it.coverUrl) queueOfficialCover(it.awemeId, it.coverUrl); } catch { }
             const itemSec = String(it.secUid || '').trim();
             const targetSec = String(t.secUid || '').trim();
             let ownSec = itemSec || t.secUid;

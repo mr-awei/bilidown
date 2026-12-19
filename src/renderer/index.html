@@ -44,7 +44,7 @@
 
 <div class="shell">
   <nav class="rail" id="rail">
-    <div class="rail-back" id="railBack" title="返回">‹</div>
+    <div class="rail-back" id="railBack" title="返回上一页">← 返回</div>
     <div class="rail-item" data-route="#/home">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 10.5 12 4l8 6.5V20h-6v-5h-4v5H4V10.5Z"/></svg>
       <span>首页</span>
@@ -83,10 +83,11 @@
     <!-- crossorigin 必须开，否则 idy:// 画面会被判跨域，canvas 导出直接抛 SecurityError -->
     <video id="vid" playsinline crossorigin="anonymous"></video>
     <div class="p-ov" id="pOv">
-    <button class="p-back" id="backBtn">←</button>
+    <button class="p-back" id="backBtn" title="返回上一页（Esc）">← 返回</button>
     <div class="p-info" id="pInfo">
       <div class="pi-head">
         <div class="pi-who"><div class="pi-name" id="pInfoName" title="进入UP主主页"></div><div class="pi-date" id="pInfoDate"></div></div>
+        <div class="pi-meta" id="pInfoMeta"></div>
       </div>
       <div class="pi-desc" id="pInfoDesc"></div>
       <div class="pi-tags" id="pInfoTags"></div>
