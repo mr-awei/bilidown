@@ -5,7 +5,7 @@
 /* ---------- 批量采集：UP主主页 / 单个视频 ---------- */
 async function renderCollect() {
   const page = $('#page');
-  page.innerHTML = pageShell('采集列表', '日常增量追新 · 手动全量补漏 · 本地已有自动跳过', `<span class="muted" id="colState">空闲</span>
+  page.innerHTML = pageShell('采集列表', '开始采集＝只追新，快；全量补漏＝翻完历史补缺；本地已有的自动跳过', `<span class="muted" id="colState">空闲</span>
     <button class="btn sm" id="colProjectsBtn">UP主管理</button>
     <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>
     <button class="btn sm ghost" id="colExportBtn">导出采集</button>
@@ -14,10 +14,8 @@ async function renderCollect() {
       <div class="cl-bar">
         <label><input id="clAllChk" type="checkbox" checked> 全选</label>
         <span class="muted" id="clPickSum">选中 0 / 0</span>
-        <button class="btn sm" id="caPick">采集选中</button>
-        <button class="btn sm ghost" id="caAll">增量采集全部</button>
-        <button class="btn sm ghost" id="caFull">全量补漏</button>
-        <button class="btn sm ghost" id="caPending">续采未完成</button>
+        <button class="btn sm" id="caPick" title="有勾选就采勾选的UP主，没勾选就采全部；只追最新视频，快">开始采集</button>
+        <button class="btn sm ghost" id="caFull" title="从头翻到末页，补历史漏掉的视频（也包含未完成的UP主）">全量补漏</button>
         <button class="btn sm ghost" id="caPause" disabled>暂停</button>
         <button class="btn sm ghost" id="caStop" disabled>停止</button>
         <button class="btn sm ghost" id="caReset">重置状态</button>
@@ -231,9 +229,7 @@ async function renderCollect() {
     if (first) for (const a of caItems) if (selectable(a)) picked.add(a.id);
     const ids = new Set(caItems.filter(selectable).map((a) => a.id));
     for (const id of [...picked]) if (!ids.has(id)) picked.delete(id);
-    $('#caAll').disabled = caRunning;
     $('#caFull').disabled = caRunning;
-    $('#caPending').disabled = caRunning;
     $('#caPick').disabled = caRunning;
     if ($('#caReset')) $('#caReset').disabled = caRunning;
     if ($('#caStop')) {
@@ -616,28 +612,27 @@ async function renderCollect() {
       ensurePoll();
     } finally { collectStarting = false; }
   };
-  $('#caAll').onclick = async () => {
-    const total = caItems.filter(selectable).length;
-    if (!total) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
-    if (!confirm(`增量扫描全部 ${total} 位UP主？\n\n· 从最新视频开始，连续 2 页都已下载就停止翻页\n· 已下载视频按视频 ID / 数据库 / 磁盘文件去重，不会重复下载\n· 更早历史或怀疑漏采时，可手动点「全量补漏」\n· 触发风控会自动熔断，避免继续消耗登录态`)) return;
-    startCollect({ onlyPending: false }, (r) => `已开始增量采集 ${r.started} 位UP主`);
-  };
-  $('#caFull').onclick = async () => {
+  // 两个入口：开始采集（增量追新）/ 全量补漏（深翻历史，含续采未完成）
+  // 勾选了UP主就只对勾选的生效；没勾选时默认全部可采UP主
+  const resolveScope = () => {
     const allIds = caItems.filter(selectable).map((a) => a.id);
     const selectedIds = allIds.filter((id) => picked.has(id));
-    const ids = selectedIds.length ? selectedIds : allIds;
-    if (!ids.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
-    const scope = selectedIds.length ? `选中的 ${ids.length} 位` : `全部 ${ids.length} 位`;
-    if (!confirm(`对${scope}执行全量补漏？\n\n· 会从头翻到末页，请求量和耗时明显高于日常增量\n· 已存在视频仍会跳过，不会重复下载\n· 建议只在怀疑漏视频、失败修复后或网络稳定时使用\n· 连续触发风控会自动停止，请冷却后再试`)) return;
-    startCollect({ onlyPending: false, authorIds: selectedIds.length ? ids : undefined, fullScan: true }, (r) => `已开始全量补漏 ${r.started} 位UP主`);
+    const ids = selectedIds.length ? selectedIds : [];
+    return { allIds, selectedIds, ids, scopeText: selectedIds.length ? `选中的 ${selectedIds.length} 位` : `全部 ${allIds.length} 位` };
   };
   $('#caPick').onclick = async () => {
-    const ids = caItems.filter((a) => selectable(a) && picked.has(a.id)).map((a) => a.id);
-    if (!ids.length) return toast('先勾选UP主');
-    if (!confirm(`增量采集选中的 ${ids.length} 位UP主？\n\n· 追到连续已下载页即停 · 不会重复下载 · 更早历史可用「全量补漏」`)) return;
-    startCollect({ onlyPending: false, authorIds: ids }, (r) => `已开始增量采集 ${r.started} 位UP主`);
+    const { allIds, selectedIds, scopeText } = resolveScope();
+    if (!allIds.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
+    const ids = selectedIds.length ? selectedIds : allIds;
+    if (!confirm(`开始采集${scopeText}UP主？\n\n· 只追最新视频：连续 2 页都已下载就停（快）\n· 本地已有的自动跳过，不会重复下载\n· 想补齐更早历史请点「全量补漏」`)) return;
+    startCollect({ onlyPending: false, authorIds: ids }, (r) => `已开始采集 ${r.started} 位UP主`);
   };
-  $('#caPending').onclick = () => startCollect({ onlyPending: true, fullScan: true }, (r) => `继续全量校验 ${r.started} 位未完成UP主`);
+  $('#caFull').onclick = async () => {
+    const { allIds, selectedIds, scopeText } = resolveScope();
+    if (!allIds.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
+    if (!confirm(`对${scopeText}执行全量补漏？\n\n· 从最新翻到末页，补齐历史漏掉的视频（未完成的也一起续采）\n· 本地已有的仍会跳过，不会重复下载\n· 请求量比「开始采集」大，耗时更长；风控时会自动冷却/熔断`)) return;
+    startCollect({ onlyPending: false, authorIds: selectedIds.length ? selectedIds : undefined, fullScan: true }, (r) => `已开始全量补漏 ${r.started} 位UP主`);
+  };
   $('#caStop').onclick = async () => {
     if (caStopping) return;
     caStopping = true;

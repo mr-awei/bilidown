@@ -3079,6 +3079,9 @@ app.whenReady().then(async () => {
         let collabItems = 0, unrelatedItems = 0;
         let lastPage = null, listIncomplete = false, incompleteReason = '', incrementalCaughtUp = false;
         let knownStreakPages = 0;
+        // 扫描与下载流水线化：本页任务丢进文件级并发池后继续翻下一页，不再等整页下载完才翻页
+        // （队列深度由 acquireFileSlot / 动态并发上限控制，不增加同时在下的文件数）
+        const pendingJobs = new Set();
         const postDiag = {};
         while (!stopAuthor && !stopped() && (!st.maxPages || page < st.maxPages)) {
           page++;
@@ -3180,18 +3183,22 @@ app.whenReady().then(async () => {
               pageDispatched++;
             }
           }
-          // 整页的下载任务一起交给文件级并发池（最多 FILE_SLOTS 个文件同时下），不再一条条串行
+          // 整页的下载任务交给文件级并发池排队，扫描直接继续下一页（流水线）
           if (pageJobs.length) {
-            await Promise.all(pageJobs.map(async (job) => {
-              await acquireFileSlot();
-              try {
-                await pauseGate();
-                if (stopped()) return;
-                await riskWait();
-                if (stopped()) return;
-                await runUnitJob(job);
-              } finally { releaseFileSlot(); }
-            }));
+            for (const job of pageJobs) {
+              const jobP = (async () => {
+                await acquireFileSlot();
+                try {
+                  await pauseGate();
+                  if (stopped()) return;
+                  await riskWait();
+                  if (stopped()) return;
+                  await runUnitJob(job);
+                } finally { releaseFileSlot(); }
+              })();
+              pendingJobs.add(jobP);
+              jobP.catch(() => { }).finally(() => pendingJobs.delete(jobP));
+            }
           }
           syncAuthorState();
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
@@ -3211,6 +3218,8 @@ app.whenReady().then(async () => {
           cursor = p.cursor;
           if (!stopAuthor) await sleep(jitter(pace.pageMin, pace.pageSpan));
         }
+        // 所有已扫描到的页都已派发完后，等本UP主的下载队列清空再给出最终状态/统计
+        if (pendingJobs.size) await Promise.allSettled([...pendingJobs]);
         if (!stopped() && !stopAuthor && lastPage) {
           if (st.maxPages && page >= st.maxPages && lastPage.hasMore) {
             listIncomplete = true;

@@ -50,7 +50,7 @@ function showCollectDone(s) {
   if (s.riskAbort) {
     parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b);font-weight:600">连续多位UP主被B站限流或要求验证，已自动熔断，避免继续消耗当前登录态。</div>`);
     if (s.riskReason) parts.push(`<div style="margin-bottom:8px;color:var(--bad,#ef5b5b)">${esc(s.riskReason)}</div>`);
-    parts.push(`<div class="muted" style="margin-bottom:8px">建议等待 10～30 分钟、降低并发/增大请求间隔，或重新登录后再用「续采未完成」；不要立刻反复全量重试。</div>`);
+    parts.push(`<div class="muted" style="margin-bottom:8px">建议等待 10～30 分钟、降低并发/增大请求间隔，或重新登录后再用「全量补漏」续采；不要立刻反复重试。</div>`);
   }
   const isLinkOnly = total === 0;
   parts.push(`<div style="font-weight:600;margin-bottom:4px">本次${isLinkOnly ? '链接下载' : '采集'}${s.riskAbort ? '因风控保护中止' : (s.stopped ? '（已手动停止）' : '')}${isLinkOnly ? '' : (s.mode === 'full' ? ' · 全量补漏' : ' · 增量采集')}</div>`);
