@@ -2093,6 +2093,27 @@ class Library {
     try { this.db.prepare('UPDATE work SET cover_path=?,cover_from=? WHERE id=?').run(file, from || 'auto', workId); } catch { }
   }
 
+  // 用 ffmpeg 探测本地音轨编码（旧下载记录没存 audio_codec 时调用），并回写数据库
+  probeAudio(workId) {
+    let row = null;
+    try { row = this.db.prepare('SELECT id,abs_path,audio_codec FROM work WHERE id=?').get(workId); } catch { return { codec: '', label: '' }; }
+    if (!row) return { codec: '', label: '' };
+    const labelOf = (c) => audioLabelFromCodec(c) || (c ? String(c).toUpperCase() : '');
+    if (row.audio_codec) return { codec: row.audio_codec, label: labelOf(row.audio_codec) };
+    if (!row.abs_path || !fs.existsSync(row.abs_path)) return { codec: '', label: '' };
+    return new Promise((resolve) => {
+      execFile(ffmpegBinPath(), ['-hide_banner', '-i', row.abs_path], { timeout: 15000, windowsHide: true }, (err, so, se) => {
+        const m = /Stream #\d+:\d+.*Audio:\s*([a-zA-Z0-9_]+)/.exec(String(se || ''));
+        const codec = m ? m[1].toLowerCase() : '';
+        const label = labelOf(codec);
+        if (codec) {
+          try { this.db.prepare('UPDATE work SET audio_codec=? WHERE id=?').run(codec, workId); } catch { }
+        }
+        resolve({ codec, label });
+      });
+    });
+  }
+
   // 回填官方封面：采集/全量扫描时拿到 B 站 pic 地址后，覆盖旧的抽帧缩略图
   async saveOfficialCover(awemeId, coverUrl) {
     const id = String(awemeId || '').trim();

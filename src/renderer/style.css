@@ -383,7 +383,8 @@ body.mpv-ov .scan-bar{display:none}
 .p-info{position:absolute;left:24px;bottom:78px;width:min(430px,42vw);z-index:6;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.5)}
 .pi-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .pi-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.pi-badge{font-size:11px;font-weight:600;line-height:1;padding:4px 7px;border-radius:4px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.3);color:#fff}
+.pi-badge{font-size:12px;font-weight:700;line-height:1;padding:4px 8px;border-radius:4px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.38);color:#fff}
+.p-qtag{font-size:12px;font-weight:600;line-height:1;padding:5px 9px;border-radius:4px;background:rgba(251,114,153,.22);border:1px solid rgba(251,114,153,.65);color:#fff;white-space:nowrap;margin-right:2px}
 .pi-av{width:38px;height:38px;flex:0 0 38px;border-radius:50%;overflow:hidden;background:#333}
 .pi-who{min-width:0;flex:1}
 .pi-name{font-size:15px;font-weight:600;line-height:1.3}

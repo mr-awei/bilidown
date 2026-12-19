@@ -215,23 +215,38 @@ $('#tlOk').onclick = async () => {
   else if (!saved) { $('#tlNote').textContent = $('#tlNote').textContent || '已取消'; }
 };
 
+function updatePlayerQuality(w) {
+  const metaEl = $('#pInfoMeta');
+  const bits = [];
+  const q = w.qualityLabel || '';
+  const res = (w.width && w.height) ? `${w.width}×${w.height}` : '';
+  if (q) bits.push(q);
+  if (res && res !== q) bits.push(res);
+  const audio = w.audioLabel || (w.audioCodec ? audioLabelFromCodecText(w.audioCodec) : '');
+  if (metaEl) {
+    metaEl.innerHTML = bits.map((b) => `<span class="pi-badge">${esc(b)}</span>`).join('');
+    metaEl.classList.toggle('hidden', !bits.length);
+  }
+  const tag = $('#pQualityTag');
+  if (tag) {
+    const line = [q || res, res && q ? res : '', audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
+    tag.textContent = line;
+    tag.classList.toggle('hidden', !line);
+  }
+}
+function audioLabelFromCodecText(c) {
+  const s = String(c || '').toLowerCase();
+  if (/flac|alac|lpcm/.test(s)) return 'Hi-Res';
+  if (/ec-3|eac3|ac-3/.test(s)) return '杜比全景声';
+  if (/mp4a|aac/.test(s)) return 'AAC';
+  return s ? s.toUpperCase() : '';
+}
+
 function renderPlayerInfo(w) {
   $('#pInfoName').textContent = w.author || '';
   $('#pInfoDate').textContent = w.createdAt ? '发布于 ' + fmtDate(w.createdAt) : '';
   $('#pInfoName').classList.toggle('clickable', !!w.authorId);
-  // 当前画质/分辨率/音质：来自作品入库记录（新下载会记录 quality_id 与 audio_codec，旧视频至少能显示分辨率档位）
-  const metaEl = $('#pInfoMeta');
-  if (metaEl) {
-    const bits = [];
-    const q = w.qualityLabel || '';
-    const res = (w.width && w.height) ? `${w.width}×${w.height}` : '';
-    if (q) bits.push(q);
-    if (res && res !== q) bits.push(res);
-    const audio = w.audioLabel || (w.audioCodec ? String(w.audioCodec).split('.')[0].toUpperCase() : '');
-    if (audio) bits.push('音质 ' + audio);
-    metaEl.innerHTML = bits.map((b) => `<span class="pi-badge">${esc(b)}</span>`).join('');
-    metaEl.classList.toggle('hidden', !bits.length);
-  }
+  updatePlayerQuality(w);
   const cleanDesc = (w.desc || w.title || '').replace(/#[\u4e00-\u9fa5A-Za-z0-9_]+/g, ' ').replace(/\s+/g, ' ').trim();
   $('#pInfoDesc').textContent = cleanDesc || (w.desc || w.title || '');
   const text = (w.desc || w.title || '') + ' ' + (w.title || '');
@@ -285,6 +300,15 @@ function openPlayer(w, keepPos = false, refetched = false) {
   if ($('#speedBtn')) $('#speedBtn').textContent = '1x';
   renderQueue();
   renderPlayerInfo(w);
+  // 旧下载记录没存音轨编码：播放时探测一次本地文件并回显音质（AAC / 杜比 / Hi-Res）
+  if (!w.remote && !w.audioCodec && w.id && window.idy.probeAudio) {
+    window.idy.probeAudio(w.id).then((r) => {
+      if (!r || !r.codec || !playerWork || playerWork.id !== w.id) return;
+      playerWork.audioCodec = r.codec;
+      playerWork.audioLabel = r.label;
+      updatePlayerQuality(playerWork);
+    }).catch(() => { });
+  }
   $('#pAuthorName').textContent = w.author;
   $('#pAvatar').innerHTML = w.author ? `<img src="idy://avatar/${w.authorId}" data-fallback="${esc(w.author[0] || 'A')}" onerror="this.style.display='none';this.parentElement.textContent=this.dataset.fallback">` : 'A';
   $('#pAvatar').onclick = () => { if (!w.authorId) return toast('这条没有UP主信息'); closePlayer(); location.hash = '#/author/' + w.authorId; };

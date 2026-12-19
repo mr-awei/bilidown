@@ -810,6 +810,7 @@ app.whenReady().then(async () => {
   rpc('authors:list', (_e, opt) => lib.listAuthors(opt || {}));
   rpc('authors:get', (_e, id) => lib.getAuthor(id));
   rpc('works:get', (_e, id) => lib.getWork(id));
+  rpc('work:audio', (_e, id) => lib.probeAudio(id));
   rpc('works:search', (_e, text, opt) => lib.search(text, opt || {}));
   rpc('feed:start', (_e, opt) => lib.startFeed(opt || {}));
   rpc('feed:page', (_e, feedId, offset, limit) => lib.feedPage(feedId, offset, limit));

@@ -145,8 +145,16 @@ class MpvEngine extends EventEmitter {
       // 解码：硬解优先，失败自动回落；缓存拉大一点，来回拖时间条不卡
       '--hwdec=auto-safe',
       '--vo=gpu',
-      // 4K 源在窗口里缩小显示时用高质量采样，避免默认采样发虚
+      // 画质全开：4K 源缩小到窗口时默认降采样是 hermite（偏软），改用 ewa_lanczossharp + 抗振铃；
+      // 色度平面同样用高质量采样，去色带，保证观感接近/超过 B 站网页播放器。
       '--profile=high-quality',
+      '--dscale=ewa_lanczossharp',
+      '--dscale-antiring=0.6',
+      '--cscale=ewa_lanczossharp',
+      '--cscale-antiring=0.6',
+      '--deband=yes',
+      // 帧同步到显示器刷新率，避免 24/30fps 在 60Hz 屏上抖动显得“糊”
+      '--video-sync=display-resample',
       '--cache=yes',
       '--demuxer-max-bytes=256MiB',
       '--demuxer-readahead-secs=20',
@@ -158,8 +166,9 @@ class MpvEngine extends EventEmitter {
       '--no-window-dragging',
       '--title=bilidown 播放器',
       '--audio-client-name=bilidown',
-      // 不同素材的原生响度差得很多：统一按 -16 LUFS 归一化，避免一条震耳一条听不见。
-      '--af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]',
+      // 音质全开：不再强制 loudnorm 动态压缩响度（会改变原始动态/引入泵动），保留原始 AAC/杜比/Hi-Res 音轨
+      '--audio-channels=auto-safe',
+      '--volume-max=100',
       // 在线直链也走 mpv，带 referer 才能稳定取流。
       '--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
       '--http-header-fields=Referer: https://www.bilibili.com/',
