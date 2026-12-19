@@ -193,6 +193,26 @@ class Bilibili {
   }
   noteCdnOk() { this.cdnFail = 0; }
 
+  // 实时网络吞吐采样（最近 N 秒实际收到的字节），用于动态调整同时下载的文件数
+  netMark(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return;
+    const now = Date.now();
+    this.netWindow = this.netWindow || [];
+    this.netWindow.push([now, n]);
+    this.lastNetAt = now;
+    if (this.netWindow.length > 4000) this.netWindow.splice(0, this.netWindow.length - 4000);
+  }
+  netRate(ms = 3000) {
+    const now = Date.now();
+    const cut = now - ms;
+    const w = (this.netWindow || []).filter((x) => x[0] >= cut);
+    this.netWindow = w;
+    let sum = 0;
+    for (const x of w) sum += x[1];
+    return sum * 1000 / ms;
+  }
+
   noteHealthy() {
     if (Date.now() >= this.cooldownUntil) this.riskBackoff = 0;
   }
@@ -305,7 +325,7 @@ class Bilibili {
         res.on('data', (c) => {
           if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
           lastDataAt = Date.now();
-          size += c.length; chunkBytes += c.length;
+          size += c.length; chunkBytes += c.length; this.netMark(c.length);
           if (onProgress) { try { onProgress(size, total || size); } catch { } }
           if (limit > 0) {
             const expectMs = (chunkBytes / (limit * 1024)) * 1000;
@@ -415,7 +435,7 @@ class Bilibili {
       res.on('data', (c) => {
         if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
         lastDataAt = Date.now();
-        got += c.length; if (onBytes) onBytes(c.length);
+        got += c.length; if (onBytes) onBytes(c.length); this.netMark(c.length);
       });
       try { await pipeline(res, ws); } finally { clearInterval(stall); }
       if (shouldStop && shouldStop()) throw abortError();

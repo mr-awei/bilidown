@@ -1720,19 +1720,65 @@ app.whenReady().then(async () => {
   // 一行一个链接，支持分享标题里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
   const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '' };
   const pauseGate = async () => { while (collectState.paused && !collectState.stop) await new Promise((r) => setTimeout(r, 250)); };
-  // 文件级并发槽：同一位UP主/同一条链接列表里也允许多个文件同时下载（不再一条下了才下一条）
-  // 槽位总数固定，总连接数仍由 bili.acquireConn 封顶，线程按并发文件数自动摊薄
-  const FILE_SLOTS = 6;
+  // 文件级并发槽：动态调整同时下载的文件数（网络好时最多 6 个，网络慢/风控时收缩到 1~2 个，
+  // 避免 6 个文件互相抢带宽、最后一个都下不完）。吞吐来自 bili.netRate 的实际收字节数。
+  const FILE_SLOTS_MAX = 6;
+  const FILE_SLOTS_MIN = 1;
+  const FILE_SLOTS_START = 2;
+  let fileSlotLimit = FILE_SLOTS_START;
   let fileSlotUsed = 0;
   const fileSlotWaiters = [];
+  const wakeFileSlotWaiters = () => {
+    const waiters = fileSlotWaiters.splice(0);
+    for (const w of waiters) { try { w(); } catch { } }
+  };
   const acquireFileSlot = async () => {
-    if (fileSlotUsed < FILE_SLOTS) { fileSlotUsed++; return; }
-    await new Promise((resolve) => fileSlotWaiters.push(resolve));
+    for (;;) {
+      if (fileSlotUsed < fileSlotLimit) { fileSlotUsed++; return; }
+      await new Promise((resolve) => fileSlotWaiters.push(resolve));
+    }
   };
   const releaseFileSlot = () => {
-    const next = fileSlotWaiters.shift();
-    if (next) next(); else fileSlotUsed = Math.max(0, fileSlotUsed - 1);
+    fileSlotUsed = Math.max(0, fileSlotUsed - 1);
+    if (fileSlotUsed === 0) {
+      // 队列清空后重新从保守并发起步，避免下一批一开始又全部铺开
+      fileSlotLimit = FILE_SLOTS_START;
+    }
+    if (fileSlotUsed < fileSlotLimit) wakeFileSlotWaiters();
   };
+  // 每 2 秒按实时吞吐调整文件并发上限
+  let slotLowStreak = 0, slotHighStreak = 0, slotLastAdjust = 0, slotLastSpeed = 0;
+  const slotTimer = setInterval(() => {
+    if (!fileSlotUsed) { slotLowStreak = 0; slotHighStreak = 0; return; }
+    if (collectState.paused || collectState.stop) return;
+    const bili = dy && typeof dy.netRate === 'function' ? dy : null;
+    if (!bili) return;
+    const now = Date.now();
+    const speed = bili.netRate(3000);
+    slotLastSpeed = speed;
+    // 风控冷却中直接收缩到 1，别让多个文件一起撞限流
+    if (typeof bili.riskLeft === 'function' && bili.riskLeft() > 0) {
+      if (fileSlotLimit > 1) { fileSlotLimit = 1; slotLowStreak = 0; slotHighStreak = 0; slotLastAdjust = now; }
+      return;
+    }
+    // 3 秒内完全没有收到下载字节：说明大家还在拉接口/等冷却/卡住，先不调整
+    if (!bili.lastNetAt || now - bili.lastNetAt > 3500) { slotLowStreak = 0; slotHighStreak = 0; return; }
+    if (speed < 600 * 1024) { slotLowStreak++; slotHighStreak = 0; }
+    else if (speed > 3 * 1024 * 1024) { slotHighStreak++; slotLowStreak = 0; }
+    else { slotLowStreak = 0; slotHighStreak = 0; }
+    if (now - slotLastAdjust < 2500) return;
+    if (slotLowStreak >= 2 && fileSlotLimit > FILE_SLOTS_MIN) {
+      fileSlotLimit--;
+      slotLowStreak = 0; slotLastAdjust = now;
+      try { console.log(`[slots] 网速 ${(speed / 1048576).toFixed(2)}MB/s 偏低，文件并发降到 ${fileSlotLimit}`); } catch { }
+    } else if (slotHighStreak >= 3 && fileSlotLimit < FILE_SLOTS_MAX && fileSlotWaiters.length) {
+      fileSlotLimit++;
+      slotHighStreak = 0; slotLastAdjust = now;
+      wakeFileSlotWaiters();
+      try { console.log(`[slots] 网速 ${(speed / 1048576).toFixed(2)}MB/s 充足，文件并发升到 ${fileSlotLimit}`); } catch { }
+    }
+  }, 2000);
+  if (slotTimer && typeof slotTimer.unref === 'function') slotTimer.unref();
   // 采集设置（对标旧采集工具的 [采集] 设置页）：落 data/config.json，采集/下载共用
   const COLLECT_DEF = {
     maxNew: 0,          // 每位UP主最多采集的新视频数（0 不限）
