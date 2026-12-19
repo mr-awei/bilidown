@@ -1372,9 +1372,13 @@ app.whenReady().then(async () => {
     };
   });
   rpc('cover:fillStop', () => { coverStop = true; return true; });
-  rpc('cover:fill', async () => {
+  rpc('cover:fill', async (_e, force) => {
     if (coverRunning) return { ok: true, running: true };
-    const targets = coverFillTargets();
+    const targets = force
+      ? lib.db.prepare(`SELECT w.id, w.douyin_id, w.cover_from, a.sec_uid
+          FROM work w LEFT JOIN author a ON a.id=w.author_id
+          WHERE w.kind='video' AND w.status='ok' AND COALESCE(w.douyin_id,'')<>''`).all()
+      : coverFillTargets();
     if (!targets.length) return { ok: true, none: true, total: 0 };
     coverRunning = true;
     coverStop = false;

@@ -692,15 +692,10 @@ async function renderSettings() {
   };
   window.idy.coverMissing().then((r) => { if (routeAlive(epoch)) paintCoverFill(r); }).catch(() => { });
   $('#coverFillBtn').onclick = async () => {
-    const r = await window.idy.coverFill().catch((e) => ({ ok: false, error: e.message }));
-    if (!routeAlive(epoch) || !$('#coverFillBtn')) return;
-    if (!r || r.error) return toast('启动失败：' + ((r && r.error) || '未知错误'));
-    if (r.running) return toast('封面任务已在运行，进度见任务中心');
-    if (r.none) { $('#coverFillVal').textContent = '已全部补齐'; return toast('封面已经齐了，无需补齐'); }
-    $('#coverFillBtn').disabled = true;
-    $('#coverFillStopBtn').classList.remove('hidden');
-    $('#coverFillVal').textContent = `准备补齐 ${fmtCount(r.total || 0)} 条…`;
-    toast(`已开始补齐封面（${r.total || 0} 条），进度见任务中心`);
+    await startCoverFill();
+    if (!routeAlive(epoch)) return;
+    const r = await window.idy.coverMissing().catch(() => null);
+    if (r && routeAlive(epoch)) paintCoverFill(r);
   };
   $('#coverFillStopBtn').onclick = async () => {
     await window.idy.coverFillStop().catch(() => { });

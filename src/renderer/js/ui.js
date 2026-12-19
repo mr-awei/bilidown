@@ -71,14 +71,22 @@ document.addEventListener('pointerdown', (e) => {
   showHistPop(false);
 });
 $('#themeBtn').onclick = toggleTheme;
-if ($('#coverFillTop')) $('#coverFillTop').onclick = async (e) => {
-  e.stopPropagation();
-  const r = await window.idy.coverFill().catch((err) => ({ ok: false, error: err.message }));
+// 补齐封面：缺的才补；已全齐时明确弹窗确认是否强制重抓，避免点了像没反应
+async function startCoverFill() {
+  const st = await window.idy.coverMissing().catch(() => null);
+  if (st && st.running) return toast('封面补齐进行中，进度见任务中心');
+  let force = false;
+  if (st && st.missing === 0) {
+    if (!confirm(`当前 ${st.total} 条视频已全部使用 B 站官方封面。\n\n是否重新抓取一遍官方封面并覆盖本地缓存？`)) return;
+    force = true;
+  }
+  const r = await window.idy.coverFill(force).catch((err) => ({ ok: false, error: err.message }));
   if (!r || r.error) return toast('启动失败：' + ((r && r.error) || '未知错误'));
   if (r.running) return toast('封面任务已在运行，进度见任务中心');
   if (r.none) return toast('封面已经齐了，无需补齐');
   toast(`已开始补齐封面（${r.total || 0} 条），进度见任务中心`);
-};
+}
+if ($('#coverFillTop')) $('#coverFillTop').onclick = (e) => { e.stopPropagation(); startCoverFill(); };
 const loginBtnEl = $('#loginBtn');
 // 左下角账号按钮：已登录显示B站头像（加载失败退回昵称首字），未登录显示「登录」
 function paintLoginBtn(user, loggedIn) {
