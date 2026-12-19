@@ -141,6 +141,7 @@ window.idy.onLibraryReloaded((p) => {
   else if (p && p.reason === 'reconcile' && p.auto) {
     toast(p.missing ? `已自动隐藏 ${p.missing} 条外部删除或移动的视频` : '文件状态已自动恢复');
   } else if (p && p.snapshot) toast('已恢复备份，当前库已存为 ' + p.snapshot);
+  else if (p && p.reason === 'coverfill') { /* 进度/结果由封面补齐自身提示 */ }
   else if (p && p.reason !== 'reconcile') toast('数据已重新加载');
 });
 

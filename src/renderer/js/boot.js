@@ -193,5 +193,24 @@ window.addEventListener('drop', async (e) => {
     if (tv) tv.textContent = '已完成';
     refreshState().then((s) => { if (c) c.textContent = `${fmtCount(s.stats.works || 0)} 条本地视频`; }).catch(() => { });
   });
+  window.idy.onCoverFill((p) => {
+    const v = $('#coverFillVal');
+    if (!p || !v) return;
+    const btn = $('#coverFillBtn'), stop = $('#coverFillStopBtn');
+    if (p.finished) {
+      if (p.error) toast('补齐封面失败：' + p.error);
+      else toast(`补齐封面结束：成功 ${p.ok || 0}${p.fail ? ` · 失败 ${p.fail}` : ''}`);
+      if (btn) btn.disabled = false;
+      if (stop) stop.classList.add('hidden');
+      window.idy.coverMissing().then((r) => {
+        if (!r || !$('#coverFillVal')) return;
+        $('#coverFillVal').textContent = r.missing ? `待补齐 ${fmtCount(r.missing)} / ${fmtCount(r.total)} 条` : `已全部补齐（${fmtCount(r.total)} 条）`;
+      }).catch(() => { });
+      return;
+    }
+    v.textContent = `补齐中 ${p.done || 0} / ${p.total || 0}（成功 ${p.ok || 0}）`;
+    if (btn) btn.disabled = true;
+    if (stop) stop.classList.remove('hidden');
+  });
   setTimeout(() => window.idy.prewarmThumbs().catch(() => { }), 1500);
 })();

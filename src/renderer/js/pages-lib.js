@@ -138,6 +138,7 @@ async function renderSettings() {
           <div class="panel-row"><span class="k">自动重扫<small>每 30 分钟增量检查新文件</small></span><span class="v" id="autoVal">--</span><span class="acts">${sw('autoBtn', false)}</span></div>
           <div class="panel-row"><span class="k">文件监听<small>素材变化后 2.5 秒内增量入库</small></span><span class="v" id="watchVal">--</span><span class="acts">${sw('watchBtn', false)}</span></div>
           <div class="panel-row"><span class="k">缩略图预热<small>给缺封面的视频补抽帧封面</small></span><span class="v" id="thumbVal">未运行</span><span class="acts"><button class="btn sm ghost" id="thumbBtn">开始预热</button><button class="btn sm ghost hidden" id="thumbStopBtn">停止</button></span></div>
+          <div class="panel-row"><span class="k">补齐官方封面<small>抓取 UP 主上传的 B 站封面，替换抽帧缩略图；按作者分页批量匹配，漏掉的逐条兜底</small></span><span class="v" id="coverFillVal">检查中…</span><span class="acts"><button class="btn sm" id="coverFillBtn">补齐封面</button><button class="btn sm ghost hidden" id="coverFillStopBtn">停止</button></span></div>
           <div class="panel-row"><span class="k">数据目录迁移<small>整体搬到别的盘，完成后自动重启</small></span><span class="v muted">数据库 / 缓存 / 备份会一起复制</span><span class="acts"><button class="btn sm ghost" id="migrateBtn">迁移</button></span></div>
         </div>`)}
       ${sec('collect', '采集设置', '批量采集UP主视频时的范围、保存方式与节奏', `
@@ -676,6 +677,34 @@ async function renderSettings() {
   $('#thumbStopBtn').onclick = async () => {
     await window.idy.thumbsStop();
     if (routeAlive(epoch)) toast('已请求停止预热');
+  };
+  const paintCoverFill = (r) => {
+    if (!$('#coverFillVal') || !r) return;
+    if (r.running) {
+      $('#coverFillVal').textContent = `补齐中 ${r.done || 0} / ${r.runTotal || r.total || 0}（成功 ${r.ok || 0}）`;
+      $('#coverFillBtn').disabled = true;
+      $('#coverFillStopBtn').classList.remove('hidden');
+    } else {
+      $('#coverFillVal').textContent = r.missing ? `待补齐 ${fmtCount(r.missing)} / ${fmtCount(r.total)} 条` : `已全部补齐（${fmtCount(r.total)} 条）`;
+      $('#coverFillBtn').disabled = false;
+      $('#coverFillStopBtn').classList.add('hidden');
+    }
+  };
+  window.idy.coverMissing().then((r) => { if (routeAlive(epoch)) paintCoverFill(r); }).catch(() => { });
+  $('#coverFillBtn').onclick = async () => {
+    const r = await window.idy.coverFill().catch((e) => ({ ok: false, error: e.message }));
+    if (!routeAlive(epoch) || !$('#coverFillBtn')) return;
+    if (!r || r.error) return toast('启动失败：' + ((r && r.error) || '未知错误'));
+    if (r.running) return toast('封面任务已在运行，进度见任务中心');
+    if (r.none) { $('#coverFillVal').textContent = '已全部补齐'; return toast('封面已经齐了，无需补齐'); }
+    $('#coverFillBtn').disabled = true;
+    $('#coverFillStopBtn').classList.remove('hidden');
+    $('#coverFillVal').textContent = `准备补齐 ${fmtCount(r.total || 0)} 条…`;
+    toast(`已开始补齐封面（${r.total || 0} 条），进度见任务中心`);
+  };
+  $('#coverFillStopBtn').onclick = async () => {
+    await window.idy.coverFillStop().catch(() => { });
+    if (routeAlive(epoch)) toast('已请求停止补齐封面');
   };
   $$('[data-csv]').forEach((b) => b.onclick = async () => {
     const r = await window.idy.exportCsv(b.dataset.csv);

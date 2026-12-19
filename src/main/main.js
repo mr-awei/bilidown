@@ -1347,6 +1347,122 @@ app.whenReady().then(async () => {
     return { ok: true, started: true };
   });
 
+  // 补齐官方封面：给仍用抽帧缩略图（cover_from != 'bili'）的视频抓回 UP 主上传的 B 站封面。
+  // 先按 UP 主空间列表批量拿 pic（50 条/页，几个请求覆盖全部），没匹配到的再逐个稿件详情兜底。
+  const coverFill = { running: false, total: 0, done: 0, ok: 0, fail: 0 };
+  const coverFillTargets = () => {
+    let rows = [];
+    try {
+      rows = lib.db.prepare(`SELECT w.id, w.douyin_id, w.cover_from, a.sec_uid
+        FROM work w LEFT JOIN author a ON a.id=w.author_id
+        WHERE w.kind='video' AND w.status='ok'`).all();
+    } catch { return []; }
+    return rows.filter((r) => {
+      if (!r.douyin_id) return false;
+      if (r.cover_from !== 'bili') return true;
+      try { const f = path.join(lib.thumbDir, r.id + '.jpg'); return !(fs.existsSync(f) && fs.statSync(f).size > 100); } catch { return true; }
+    });
+  };
+  rpc('cover:missing', () => {
+    const all = lib.db.prepare("SELECT COUNT(*) n FROM work WHERE kind='video' AND status='ok'").get().n || 0;
+    const targets = coverFillTargets();
+    return {
+      total: all, missing: targets.length,
+      running: coverFill.running, done: coverFill.done, runTotal: coverFill.total, ok: coverFill.ok, fail: coverFill.fail,
+    };
+  });
+  rpc('cover:fillStop', () => { coverStop = true; return true; });
+  rpc('cover:fill', async () => {
+    if (coverRunning) return { ok: true, running: true };
+    const targets = coverFillTargets();
+    if (!targets.length) return { ok: true, none: true, total: 0 };
+    coverRunning = true;
+    coverStop = false;
+    thumbStop = true;   // 停掉抽帧预热，别跟官方封面抢写同一张缩略图
+    coverFill.running = true;
+    coverFill.total = targets.length;
+    coverFill.done = coverFill.ok = coverFill.fail = 0;
+    const task = taskStart('thumbs', `补齐官方封面（${targets.length} 条）`, { total: targets.length, cancelable: true });
+    const send = (finished = false, error = '') => {
+      const p = { done: coverFill.done, total: coverFill.total, ok: coverFill.ok, fail: coverFill.fail, finished, error };
+      broadcast('cover:progress', p);
+      taskUpdate(task, { percent: p.total ? p.done / p.total * 100 : 0, note: `${p.done}/${p.total}` });
+    };
+    send();
+    (async () => {
+      try {
+        const urlMap = new Map();   // BV号 → 官方封面地址
+        // 1) 按 UP 主空间分页匹配（5 个作者通常十几个请求就覆盖几百条）
+        const byMid = new Map();
+        for (const t of targets) {
+          if (!t.sec_uid) continue;
+          const a = byMid.get(t.sec_uid) || { list: [], need: new Set() };
+          a.list.push(t);
+          a.need.add(t.douyin_id);
+          byMid.set(t.sec_uid, a);
+        }
+        for (const [mid, grp] of byMid) {
+          if (coverStop) break;
+          let cursor = 0;
+          for (let page = 0; page < 200 && grp.need.size && !coverStop; page++) {
+            const r = await dy.posts(mid, cursor, 50).catch(() => null);
+            if (!r || !r.items || !r.items.length) break;
+            for (const it of r.items) {
+              if (it.awemeId && grp.need.has(it.awemeId) && it.coverUrl) {
+                urlMap.set(it.awemeId, it.coverUrl);
+                grp.need.delete(it.awemeId);
+              }
+            }
+            if (!r.hasMore || !r.cursor || r.cursor === cursor) break;
+            cursor = r.cursor;
+          }
+        }
+        // 2) 空间列表里没找到的，逐个稿件详情兜底（限速由 dy.enqueue 统一管）
+        for (const t of targets) {
+          if (coverStop) break;
+          if (urlMap.has(t.douyin_id)) continue;
+          const d = await dy.detail(t.douyin_id).catch(() => null);
+          if (d && d.coverUrl) urlMap.set(t.douyin_id, d.coverUrl);
+        }
+        const jobs = targets.filter((t) => urlMap.has(t.douyin_id));
+        coverFill.done += targets.length - jobs.length;
+        coverFill.fail += targets.length - jobs.length;
+        if (coverFill.done) send();
+        // 3) 官方封面图并发下载回填（6 路，独立文件互不冲突）
+        let idx = 0;
+        const worker = async () => {
+          for (;;) {
+            if (coverStop) return;
+            const i = idx++;
+            if (i >= jobs.length) return;
+            const t = jobs[i];
+            let n = 0;
+            try { n = await lib.saveOfficialCover(t.douyin_id, urlMap.get(t.douyin_id)); } catch { n = 0; }
+            if (n > 0) coverFill.ok++; else coverFill.fail++;
+            coverFill.done++;
+            if (coverFill.done % 4 === 0 || coverFill.done === coverFill.total) send();
+          }
+        };
+        await Promise.all(Array.from({ length: 6 }, worker));
+        const stopped = coverStop;
+        coverFill.running = false;
+        send(true);
+        if (coverFill.ok > 0) broadcast('library:reloaded', { at: Date.now(), reason: 'coverfill' });
+        taskFinish(task, stopped ? 'cancelled' : 'done', `成功 ${coverFill.ok} · 失败 ${coverFill.fail}`);
+        return { ok: true, total: targets.length, ok: coverFill.ok, fail: coverFill.fail, done: coverFill.done, cancelled: stopped };
+      } catch (e) {
+        coverFill.running = false;
+        send(true, e.message);
+        taskFinish(task, 'error', e.message);
+        return { ok: false, error: e.message };
+      } finally {
+        coverRunning = false;
+        coverStop = false;
+      }
+    })();
+    return { ok: true, started: true, total: targets.length };
+  });
+
   // ---------- 错误可视化 ----------
   // 轮转后的 error.log.1 也必须读，否则刚轮转完就显示"没有错误"
   rpc('errors:recent', () => {
