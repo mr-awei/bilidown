@@ -319,7 +319,9 @@ button,.btn,.chip,.t,.tab,.seg button,.card,.cover,.avatar,.rail-item,.tb-btn,.p
 .vspace{position:relative;width:100%}
 .vgrid{position:absolute;left:0;right:0;top:0;display:block}
 .vgrid>.card{position:absolute;left:0;top:0}
-.card .cover{aspect-ratio:3/4}
+.card .cover{aspect-ratio:var(--card-ratio,3/4)}
+html[data-card-shape="landscape"]{--card-ratio:16/9}
+html[data-card-shape="portrait"]{--card-ratio:3/4}
 .card .cover img{background:var(--card)}
 .card .ph{width:100%;height:100%;display:grid;place-items:center;color:var(--txt3);font-size:26px;background:linear-gradient(135deg,var(--panel),var(--card))}
 .feed-head .right-tools{margin-left:auto;display:flex;gap:8px;align-items:center}

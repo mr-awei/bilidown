@@ -682,11 +682,14 @@ class MpvEngine extends EventEmitter {
     const o = this.ensureOverlay();
     if (!o || !rect) return;
     this.ovRect = rect;
-    // 浮层停在屏外时不要挪它，等显示时再放回原位
-    if (this.ovParked) return;
-    // 只改几何不改 z-order：moveTop 会触发整窗重绘，缩放时每帧调会明显卡顿；
-    // 层级交给 applySurface / raiseOverlay / 焦点切换时维护。
+    // 隐藏时只记矩形，等 applySurface(true) 再摆出来
+    if (!this.wantShown || this.hostMinimized) { this.ovParked = true; return; }
+    const wasParked = this.ovParked || !o.__idyRect;
+    this.ovParked = false;
+    if (wasParked) o.__idyRect = null;
+    // 平时只改几何不改 z-order（moveTop 每帧调会卡）；刚显示/首次定位时才把浮层抬回画面之上
     this.setRectOf(o, rect);
+    if (wasParked) this.raiseOverlay();
   }
 
   setRectOf(win, rect) {
@@ -728,10 +731,12 @@ class MpvEngine extends EventEmitter {
     const o = this.overlay;
     if (o && !o.isDestroyed()) {
       if (on) {
+        const wasParked = this.ovParked;
         this.ovParked = false;
+        if (wasParked) o.__idyRect = null;
         if (this.ovRect) this.setRectOf(o, this.ovRect);
         try { o.moveTop(); } catch { }
-      } else {
+      } else if (!this.ovParked) {
         this.ovParked = true;
         // 直接挪到屏外后缓存作废，恢复显示时 setRectOf 才会真的把位置写回去
         o.__idyRect = null;

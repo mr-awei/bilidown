@@ -382,7 +382,7 @@ function closePlayer() {
   // mpv 原生画面/浮层是独立窗口，关闭播放器时必须显式隐藏，否则残留的 mpv-ov 状态会把后续右键菜单送到已关闭的浮层
   try { if (typeof closeCtx === 'function') closeCtx(); } catch { }
   try { if (typeof mpvOverlayMode === 'function') mpvOverlayMode(false); } catch { }
-  try { if (typeof mpvHide === 'function') mpvHide(); } catch { }
+  try { if (typeof mpvHide === 'function') mpvHide(true); } catch { }
   const v = $('#vid');
   v.pause();
   if (playerWork && playerWork.kind === 'video') saveProgress(true);

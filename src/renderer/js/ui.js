@@ -71,6 +71,7 @@ document.addEventListener('pointerdown', (e) => {
   showHistPop(false);
 });
 $('#themeBtn').onclick = toggleTheme;
+if ($('#cardShapeBtn')) $('#cardShapeBtn').onclick = (e) => { e.stopPropagation(); toggleCardShape(); };
 // 补齐封面：缺的才补；已全齐时明确弹窗确认是否强制重抓，避免点了像没反应
 async function startCoverFill() {
   const st = await window.idy.coverMissing().catch(() => null);

@@ -175,6 +175,7 @@ window.addEventListener('drop', async (e) => {
 });
 
 (async function boot() {
+  if (typeof applyCardShape === 'function') applyCardShape();
   const saved = localStorage.getItem('idy-theme');
   if (saved) document.documentElement.dataset.theme = saved;
   await refreshState();

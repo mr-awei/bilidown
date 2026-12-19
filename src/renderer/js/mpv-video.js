@@ -142,7 +142,7 @@ function mpvStopLocal() {
   try { window.idy.mpv.stop().catch(() => { }); } catch { }
   mpvSt = { ...mpvSt, id: '', loaded: false, playing: false, paused: true, ended: false, timePos: 0, duration: 0, error: '' };
   mpvMetaFor = '';
-  mpvHide();
+  mpvHide(true);
   mpvBox = null;
 }
 
@@ -402,14 +402,15 @@ function mpvSyncBox() {
   const player = $('#player');
   const vid = $('#vid');
   if (!player || !vid) return;
-  const stage = mpvStageRect();
-  if (!stage) return;
+  // 先判断要不要显示，再读布局矩形：播放器关闭后 #vid 宽高为 0，
+  // 之前先 mpvStageRect() 为 null 直接 return，导致收不到隐藏指令、画面残留在列表页上
   const want = !player.classList.contains('hidden')
     && !vid.classList.contains('hidden')
     && mpvSt.loaded
-    && !mpvBlocked()
-    && stage.width > 40 && stage.height > 30;
+    && !mpvBlocked();
   if (!want) { mpvHide(); mpvBox = null; mpvOverlayMode(false); return; }
+  const stage = mpvStageRect();
+  if (!stage || stage.width <= 40 || stage.height <= 30) { mpvHide(); mpvBox = null; return; }
 
   // 两块窗口：
   //   · 画面窗口 = 视频实际显示区域（按比例 contain，竖屏视频占满整列高度）
@@ -460,8 +461,8 @@ function mpvOverlayMode(on) {
   document.body.classList.toggle('mpv-ov', mpvOverlayOn);
 }
 
-function mpvHide() {
-  if (!mpvShown) return;
+function mpvHide(force = false) {
+  if (!mpvShown && !force) return;
   mpvShown = false;
   window.idy.mpv.visible(false);
 }

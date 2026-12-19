@@ -139,9 +139,9 @@ class VirtualFeed {
     const gap = 16;
     this.gap = gap;
     this.cellW = (width - gap * (this.cols - 1)) / this.cols;
-    // 封面是竖版 3:4（宽:高 = 3:4 → 高 = 宽×4/3），之前按 16:9 的 9/16 算行高只有实际一半，
-    // 虚拟列表每次重排都把画面往上甩半行，滚动就闪/跳
-    this.coverH = this.cellW * 4 / 3;
+    const landscape = typeof cardShape === 'function' && cardShape() === 'landscape';
+    // 竖版 3:4：高 = 宽×4/3；横版 16:9：高 = 宽×9/16。行高必须跟实际封面比例一致，否则虚拟列表滚动会跳/闪
+    this.coverH = landscape ? this.cellW * 9 / 16 : this.cellW * 4 / 3;
     this.rowH = Math.ceil(this.coverH + 72) + 22;
     const rows = Math.ceil(this.items.length / this.cols);
     vspace.style.height = Math.max(600, rows * this.rowH + 40) + 'px';

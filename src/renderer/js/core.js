@@ -43,6 +43,22 @@ function setDensity(v) { localStorage.setItem(DENSITY_KEY, v); }
 function setDensityUI() {
   $$('[data-density]').forEach((b) => b.classList.toggle('on', b.dataset.density === density()));
 }
+const CARD_SHAPE_KEY = 'idy-card-shape';
+function cardShape() { return localStorage.getItem(CARD_SHAPE_KEY) === 'landscape' ? 'landscape' : 'portrait'; }
+function applyCardShape() {
+  const shape = cardShape();
+  document.documentElement.dataset.cardShape = shape;
+  const b = $('#cardShapeBtn');
+  if (b) b.title = shape === 'landscape' ? '列表卡片：横版 16:9（点击切竖版）' : '列表卡片：竖版 3:4（点击切横版）';
+  return shape;
+}
+function toggleCardShape() {
+  const next = cardShape() === 'landscape' ? 'portrait' : 'landscape';
+  localStorage.setItem(CARD_SHAPE_KEY, next);
+  applyCardShape();
+  if (typeof feed !== 'undefined' && feed) feed.layout();
+  toast(next === 'landscape' ? '列表卡片已切为横版 16:9' : '列表卡片已切为竖版 3:4');
+}
 
 function fmtCount(n) {
   n = Number(n || 0);
