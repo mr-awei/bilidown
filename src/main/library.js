@@ -706,8 +706,9 @@ class Library {
       // 整个UP主被跳过时它的视频没进 keep_work，靠 keep_author 兜住，不能当成「文件已删」
       db.exec(`DELETE FROM work WHERE id NOT IN (SELECT id FROM keep_work)
         AND author_id NOT IN (SELECT id FROM keep_author) AND status<>'trash'`);
-      // 隐藏UP主（用户手动删除过）不随重扫消失，否则下次扫描又会冒出来
-      db.exec('DELETE FROM author WHERE id NOT IN (SELECT id FROM keep_author) AND COALESCE(hidden,0)=0');
+      // 隐藏/已移出采集列表的UP主不随重扫消失，否则下次扫描会以默认标记重新 INSERT，删了又回来
+      db.exec(`DELETE FROM author WHERE id NOT IN (SELECT id FROM keep_author)
+        AND COALESCE(hidden,0)=0 AND COALESCE(collect_removed,0)=0 AND COALESCE(collect_dismissed,0)=0`);
       db.exec('DELETE FROM mix WHERE id NOT IN (SELECT id FROM keep_mix) AND author_id NOT IN (SELECT id FROM keep_author)');
       // 增量扫描会跳过未变动的UP主，必须按全库重算一次，否则UP主页继续显示 0
       this.refreshCounts();

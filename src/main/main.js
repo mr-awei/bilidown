@@ -1863,7 +1863,7 @@ app.whenReady().then(async () => {
 
   // ---------- 批量采集：UP主主页链接 / 单视频链接 ----------
   // 一行一个链接，支持分享标题里夹带的 URL、b23.tv 短链、纯 MID / 稿件 ID
-  const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '' };
+  const collectState = { running: false, stop: false, paused: false, riskAbort: false, riskReason: '', skip: new Set() };
   // 官方封面回填队列：采集/扫描列表时拿到 B 站 pic 地址就后台下载，覆盖旧的抽帧缩略图（限 3 并发，不阻塞采集）
   const coverSeen = new Set();
   const coverQueue = [];
@@ -2089,7 +2089,12 @@ app.whenReady().then(async () => {
     }
     const e = { rid: 'r' + (++recentSeq) + '_' + Date.now(), at: Date.now(), ...row };
     collectRecent.unshift(e);
-    if (collectRecent.length > 4000) collectRecent.length = 4000;
+    if (collectRecent.length > 4000) {
+      // 超上限时只淘汰末尾非下载中的行，别把正在下载的置顶任务截掉
+      let drop = collectRecent.length - 1;
+      while (drop > 0 && collectRecent[drop] && collectRecent[drop].status === 'downloading') drop--;
+      collectRecent.splice(drop, 1);
+    }
     recentDirty = true;
     try { broadcast('collect:item', { ...e }); } catch { }
     return e;
@@ -2128,7 +2133,12 @@ app.whenReady().then(async () => {
     recentSave();
     try { broadcast('collect:item', { clear: true }); } catch { }
   }
-  rpc('collect:recent', () => collectRecent.slice(0, 4000));
+  rpc('collect:recent', () => {
+    // 正在下载的行排最前，其余保持写入顺序
+    const dl = [], rest = [];
+    for (const r of collectRecent) ((r && r.status === 'downloading') ? dl : rest).push(r);
+    return dl.concat(rest).slice(0, 4000);
+  });
   rpc('collect:recentClear', () => {
     if (collectState.running) return false;
     recentClearAll();
@@ -2367,9 +2377,12 @@ app.whenReady().then(async () => {
     return r;
   });
   rpc('collect:authorDelete', (_e, id) => {
-    if (collectState.running) return { ok: false, error: '采集中，稍后再删除' };
+    // 采集中也允许移出：当前轮不再继续扫它，下一轮起不再采集
     const r = lib.setCollectRemoved(String(id || ''), true);
-    if (r.ok) broadcast('library:reloaded', { at: Date.now(), reason: 'authorCollectRemove' });
+    if (r.ok) {
+      if (collectState.running) collectState.skip.add(String(id || ''));
+      broadcast('library:reloaded', { at: Date.now(), reason: 'authorCollectRemove' });
+    }
     return r;
   });
   rpc('collect:authorRestore', (_e, id) => {
@@ -2613,13 +2626,12 @@ app.whenReady().then(async () => {
     return { ok: true, updated: ok, failed: errors.length, errors };
   });
   rpc('projects:purge', (_e, ids = []) => {
-    if (collectState.running) return { ok: false, error: '采集中，稍后再移除采集项目' };
     const list = (Array.isArray(ids) ? ids : []).filter(Boolean).slice(0, 200);
     if (!list.length) return { ok: false, error: '先勾选项目' };
     let ok = 0; const errors = [];
     for (const id of list) {
       const r = lib.dismissCollectProject(String(id));
-      if (r.ok) { ok++; delete authorStateMap[id]; }
+      if (r.ok) { ok++; delete authorStateMap[id]; if (collectState.running) collectState.skip.add(String(id)); }
       else errors.push(r.error || '移除失败');
     }
     saveAuthorState();
@@ -2910,6 +2922,7 @@ app.whenReady().then(async () => {
     const skipExisting = st.skipExisting;
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
     collectState.running = true;
+    collectState.skip.clear();
     // 整个采集/下载周期内阻止系统休眠待机（屏幕仍可正常息屏），保证后台/息屏时满速
     let collectBlocker = 0;
     try { collectBlocker = powerSaveBlocker.start('prevent-app-suspension'); } catch { }
@@ -3153,6 +3166,7 @@ app.whenReady().then(async () => {
       const release = () => { active = Math.max(0, active - 1); };
       const startedIds = new Set();
       const collectOneAuthor = async (t) => {
+        if (t && t.id && collectState.skip.has(t.id)) return;   // 采集中被移出采集列表：本轮直接跳过
         if (t && t.id) startedIds.add(t.id);
         let authorName = t.name || '';
         if (!authorName) {
@@ -3255,7 +3269,7 @@ app.whenReady().then(async () => {
         // （队列深度由 acquireFileSlot / 动态并发上限控制，不增加同时在下的文件数）
         const pendingJobs = new Set();
         const postDiag = {};
-        while (!stopAuthor && !stopped() && (!st.maxPages || page < st.maxPages)) {
+        while (!stopAuthor && !stopped() && (!st.maxPages || page < st.maxPages) && !(t.id && collectState.skip.has(t.id))) {
           page++;
           let p = await fetchPosts(t.secUid, cursor, postDiag);
           const blocked = !!(postDiag.error && postDiag.error.dyBlocked);

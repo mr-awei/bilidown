@@ -22,10 +22,20 @@ class VirtualFeed {
     this.renderedTotal = -1;
     this.renderedCols = -1;
     this.onScroll = () => this.scroll();
+    // 复用同一 #vgrid 重新建 feed（首页“换一批”）时先清掉旧卡片，否则旧节点不在新 feed 的 rendered 表里，
+    // 会永久残留并与新卡片叠在同一位置，刷新几次就出现文字/封面重叠花屏
+    const oldGrid = pageEl.querySelector('#vgrid');
+    if (oldGrid) oldGrid.innerHTML = '';
     pageEl.addEventListener('scroll', this.onScroll, { passive: true });
     this.loadMore();
   }
-  destroy() { this.destroyed = true; this.page.removeEventListener('scroll', this.onScroll); }
+  destroy() {
+    this.destroyed = true;
+    this.page.removeEventListener('scroll', this.onScroll);
+    for (const el of this.rendered.values()) { try { el.remove(); } catch { } }
+    this.rendered.clear();
+    this.startRow = -1;
+  }
 
   async loadMore() {
     if (this.destroyed || this.loading || this.done || this.error) return;
@@ -144,6 +154,8 @@ class VirtualFeed {
     this.coverH = landscape ? this.cellW * 9 / 16 : this.cellW * 4 / 3;
     this.rowH = Math.ceil(this.coverH + 72) + 22;
     const rows = Math.ceil(this.items.length / this.cols);
+    const staleEmpty = vgrid.querySelector(':scope > .empty');
+    if (staleEmpty && (this.items.length || this.done)) staleEmpty.remove();
     vspace.style.height = Math.max(600, rows * this.rowH + 40) + 'px';
     vgrid.style.gridTemplateColumns = `repeat(${this.cols},minmax(0,1fr))`;
     vgrid.style.rowGap = '22px';

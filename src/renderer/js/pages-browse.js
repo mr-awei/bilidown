@@ -218,9 +218,12 @@ async function renderCollect() {
     box.scrollTop = top;
   };
   let caSig = '';
+  let authorsReq = 0;
   const refreshAuthors = async () => {
+    const seq = ++authorsReq;
     const r = await window.idy.collectList().catch(() => null);
-    if (!r || !$('#caList')) return;
+    // 轮询/删除/采集事件会并发触发刷新：只认最后一次发出的请求，旧响应晚到不能把已删除的 UP 主又画回来
+    if (seq !== authorsReq || !r || !$('#caList')) return;
     const first = !caItems.length;
     caItems = r.items || [];
     caRunning = !!r.running;
@@ -390,6 +393,26 @@ async function renderCollect() {
   let recentRows = [];
   const RECENT_MAX = 4000;
   const recentEls = new Map();
+  // 下载中的行固定排在最上面（其余保持原有先后，不来回跳）
+  const sortRecentDesc = (rows) => {
+    const dl = [], rest = [];
+    for (const r of rows || []) ((r && r.status === 'downloading') ? dl : rest).push(r);
+    return dl.concat(rest);
+  };
+  const recentInsertPos = (status) => {
+    if (status === 'downloading') return 0;
+    let k = 0;
+    while (k < recentRows.length && recentRows[k] && recentRows[k].status === 'downloading') k++;
+    return k;
+  };
+  const placeRecentEl = (el, idx) => {
+    const rowsEl = $('#clRows');
+    if (!el || !rowsEl) return;
+    const next = recentRows[idx + 1];
+    const ref = next && next.rid ? recentEls.get(next.rid) : null;
+    if (ref && ref !== el) rowsEl.insertBefore(el, ref);
+    else if (!ref) rowsEl.appendChild(el);
+  };
   const dlPicked = new Set();
   let dlRunning = false;
   const dlFailed = (r) => r && r.status === 'fail' && !!r.awemeId;
@@ -470,6 +493,7 @@ async function renderCollect() {
   const paintRecent = () => {
     const box = $('#collectList'), rows = $('#clRows');
     if (!box || !rows) return;
+    recentRows = sortRecentDesc(recentRows);
     recentEls.clear();
     if (!recentRows.length) { rows.innerHTML = '<div class="muted cl-empty">还没有下载记录</div>'; updateDlTools(); return; }
     const top = box.scrollTop;
@@ -491,7 +515,7 @@ async function renderCollect() {
   };
   onLeave(() => { if (recentRaf) { cancelAnimationFrame(recentRaf); recentRaf = 0; } });
   const refreshRecent = async () => {
-    recentRows = ((await window.idy.collectRecent().catch(() => [])) || []).slice(0, RECENT_MAX);
+    recentRows = sortRecentDesc(((await window.idy.collectRecent().catch(() => [])) || []).slice(0, RECENT_MAX));
     if ($('#collectList')) paintRecent();
   };
   const retryDownloads = async (rids) => {
@@ -611,20 +635,33 @@ async function renderCollect() {
     if (emptyEl) emptyEl.remove();
     let el = rid ? recentEls.get(rid) : null;
     if (i >= 0) {
+      const wasDl = recentRows[i] && recentRows[i].status === 'downloading';
+      const isDl = e.status === 'downloading';
       recentRows[i] = e;
-      if (e.status === 'downloading' && i > 0) {
+      if (!el) {
+        el = makeRecentRow(e);
+        if (rid) recentEls.set(rid, el);
+        placeRecentEl(el, i);
+      } else {
+        syncRecentRow(el, e);
+      }
+      if (isDl && i > 0) {
         // 拿到下载槽开始下载：移到最上面，保证正在下的任务始终可见
         recentRows.splice(i, 1); recentRows.unshift(e);
-        if (!el) { el = makeRecentRow(e); if (rid) recentEls.set(rid, el); }
-        rowsEl.prepend(el);
-        syncRecentRow(el, e);
-      } else if (el) syncRecentRow(el, e);
-      else { el = makeRecentRow(e); if (rid) recentEls.set(rid, el); rowsEl.prepend(el); }
+        placeRecentEl(el, 0);
+      } else if (wasDl && !isDl) {
+        // 下载结束/失败：让出置顶区，排到仍在下载的行后面
+        recentRows.splice(i, 1);
+        const k = recentInsertPos(e.status);
+        recentRows.splice(k, 0, e);
+        placeRecentEl(el, k);
+      }
     } else {
-      recentRows.unshift(e);
+      const k = recentInsertPos(e.status);
+      recentRows.splice(k, 0, e);
       el = makeRecentRow(e);
       if (rid) recentEls.set(rid, el);
-      rowsEl.prepend(el);
+      placeRecentEl(el, k);
       if (recentRows.length > RECENT_MAX) {
         const drop = recentRows.pop();
         if (drop && drop.rid) {
@@ -1867,7 +1904,6 @@ async function renderProjects() {
     }
     if (!ids.length) return toast('先勾选项目');
     if (op === 'del') {
-      if (collectRunningGuard()) return;
       if (!confirm(`删除选中的 ${ids.length} 个采集项目？\n\n· 只是移出采集列表，今后不再自动采集\n· 已有视频不会进回收站，仍可在首页、搜索和UP主页正常查看\n· 勾选“显示已删除”后可双击工作状态恢复采集`)) return;
       let ok = 0;
       for (const id of ids) { const r = await window.idy.collectAuthorDelete(id).catch(() => null); if (r && r.ok) ok++; }
@@ -1901,7 +1937,6 @@ async function renderProjects() {
       toast(`更新原始名称完成：成功 ${r.updated} · 失败 ${r.failed}${r.errors && r.errors.length ? '｜' + r.errors[0] : ''}`);
       await refreshProjects();
     } else if (op === 'purge') {
-      if (collectRunningGuard()) return;
       if (!confirm(`彻底删除选中的 ${ids.length} 个采集项目？\n\n· 只从采集列表和项目管理列表移除，不再自动/批量采集\n· 不删除磁盘文件、视频索引和UP主资料\n· 视频仍可在首页、搜索、UP主页、收藏和历史正常查看，关注页也保留该UP主\n· 列表中不再显示；如需恢复采集，请重新添加UP主链接/MID`)) return;
       const r = await window.idy.projectsPurge(ids, false).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast('彻底删除项目失败：' + ((r && r.error) || ''));
