@@ -216,16 +216,23 @@ $('#tlOk').onclick = async () => {
 };
 
 function updatePlayerQuality(w) {
+  if (!w) return;
   const bits = [];
-  const q = w.qualityLabel || '';
-  const res = (w.width && w.height) ? `${w.width}×${w.height}` : '';
+  const vid = $('#vid');
+  // 老库/扫描入库的条目 width/height/quality_id 是空的，改用 mpv/播放器解出来的真实分辨率兜底
+  const vw = Number(w.width) || Number(mpvSt && mpvSt.videoW) || Number(vid && vid.videoWidth) || 0;
+  const vh = Number(w.height) || Number(mpvSt && mpvSt.videoH) || Number(vid && vid.videoHeight) || 0;
+  const qMap = { 127: '8K', 126: '杜比视界', 125: 'HDR', 120: '4K', 116: '1080P60', 112: '1080P+', 80: '1080P', 74: '720P60', 64: '720P', 32: '480P', 16: '360P' };
+  let q = w.qualityLabel || qMap[Number(w.qualityId) || 0] || '';
+  if (!q && vh > 0) q = vh >= 4320 ? '8K' : vh >= 2160 ? '4K' : vh >= 1080 ? '1080P' : vh >= 720 ? '720P' : vh >= 480 ? '480P' : vh + 'P';
+  const res = (vw && vh) ? `${vw}×${vh}` : '';
   if (q) bits.push(q);
   if (res && res !== q) bits.push(res);
   const audio = w.audioLabel || (w.audioCodec ? audioLabelFromCodecText(w.audioCodec) : '');
   // 只在底部控制条保留一处精简的音画质标识，左下信息区不再重复显示
   const tag = $('#pQualityTag');
   if (tag) {
-    const line = [q || res, audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
+    const line = [q ? '画质 ' + q : (res ? '画质 ' + res : ''), (res && q && res !== q) ? res : '', audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
     tag.textContent = line;
     tag.title = bits.concat(audio ? ['音质 ' + audio] : []).join(' · ');
     tag.classList.toggle('hidden', !line);

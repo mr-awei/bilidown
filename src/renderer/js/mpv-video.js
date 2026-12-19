@@ -192,6 +192,10 @@ function mpvOnState(s) {
     return;
   }
   if (mpvSt.id !== prev.id) mpvMetaFor = '';
+  // 分辨率就绪后补一次画质标识（老库条目本身没有存 width/height/quality_id）
+  if ((mpvSt.videoW !== prev.videoW || mpvSt.videoH !== prev.videoH) && mpvSt.videoW > 0 && typeof updatePlayerQuality === 'function' && typeof playerWork !== 'undefined' && playerWork) {
+    try { updatePlayerQuality(playerWork); } catch { }
+  }
   if (mpvSt.duration > 0 && mpvMetaFor !== mpvSt.id) {
     mpvMetaFor = mpvSt.id;
     mpvFire('durationchange');
