@@ -2055,12 +2055,15 @@ app.whenReady().then(async () => {
     const rows = lib.db.prepare("SELECT id,name,alias,sec_uid,dir_rel,work_count,blocked,hidden,collect_removed,collect_dismissed,dy_nickname,dy_follower_count FROM author WHERE COALESCE(collect_dismissed,0)=0 ORDER BY name COLLATE NOCASE").all();
     return rows.map((r) => {
       const group = /^(我的点赞|我的收藏)(?:\/|$)/.test(r.dir_rel || '');
+      let st = authorStateMap[r.id] || {};
+      // 旧版本把“增量追新到本地已有位置就停”也标成 done；读取时纠正为 partial
+      if (st.status === 'done' && /^增量/.test(String(st.reason || ''))) st = { ...st, status: 'partial' };
       return {
         id: r.id, name: r.name, alias: r.alias || '', displayName: r.alias || r.name, secUid: r.sec_uid || '',
         dirRel: group ? '' : (r.dir_rel || ''), absDir: r.dir_rel || '', group: group ? r.dir_rel.split('/')[0] : '', workCount: r.work_count || 0,
         dyName: r.dy_nickname || '', followerCount: r.dy_follower_count || 0,
         blocked: !!r.blocked, hidden: !!(r.hidden || r.collect_removed), collectRemoved: !!r.collect_removed, libraryHidden: !!r.hidden,
-        ...(authorStateMap[r.id] || {})
+        ...st
       };
     });
   }
@@ -3236,15 +3239,19 @@ app.whenReady().then(async () => {
           const okNew = fresh;
           const finalFail = authorFailed > 0 || listIncomplete;
           const caughtReason = incrementalCaughtUp
-            ? `增量扫描完成：连续 ${st.incrementalPages} 页均已下载；更早历史可用「全量补漏」校验`
+            ? `增量追新：最近 ${st.incrementalPages} 页均已在本地（停在第 ${page}${totalPages ? '/' + totalPages : ''} 页），更早历史未翻；仍有作品未采，点「全量补漏」可补全`
             : '';
           const finalReason = interrupted
             ? '已停止，下次继续'
             : (authorFailed > 0 ? lastErrMsg : (listIncomplete ? incompleteReason : caughtReason));
           if (!interrupted && !listIncomplete) clearRiskStreak();
+          // 增量追新只翻了最近几页（连续 N 页已在本地就停），不能算“采集完毕”：单独标 partial，
+          // 否则用户看到本地只有一半作品却提示完成
+          const finalStatus = interrupted ? 'wait'
+            : (finalFail ? 'fail' : (incrementalCaughtUp ? 'partial' : 'done'));
           if (t.id) authorStateSet(t.id, {
-            status: interrupted ? 'wait' : (finalFail ? 'fail' : 'done'),
-            page, pages: totalPages, total: totalWorks, seen,
+            status: finalStatus,
+            page, pages: totalPages, total: totalWorks, seen, scannedPages: page,
             fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });

@@ -82,11 +82,19 @@ async function renderCollect() {
     if (a.status === 'running') {
       const pg = `${a.page || 1}${a.pages ? '/' + a.pages : ''}`;
       const wk = `${a.seen || 0}${a.total ? '/' + a.total : ''}`;
-      return ['run', `第 ${pg} 页 · 已采 ${wk} 个作品${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
+      return ['run', `第 ${pg} 页 · 已扫描 ${wk} 个作品${a.fresh ? ` · 新采 ${a.fresh}` : ''}`];
     }
     if (a.status === 'wait') {
-      const prog = a.page ? `（第 ${a.page}${a.pages ? '/' + a.pages : ''} 页 · 已采 ${a.seen || 0}${a.total ? '/' + a.total : ''} 个）` : '';
+      const prog = a.page ? `（第 ${a.page}${a.pages ? '/' + a.pages : ''} 页 · 已扫描 ${a.seen || 0}${a.total ? '/' + a.total : ''} 个）` : '';
       return ['', (String(a.reason || '等待采集') + prog).slice(0, 80)];
+    }
+    if (a.status === 'partial' || (a.status === 'done' && /^增量/.test(String(a.reason || '')))) {
+      const total = Number(a.total) || 0;
+      const local = Math.max(Number(a.workCount) || 0, Number(a.seen) || 0);
+      const remain = total ? Math.max(0, total - local) : 0;
+      const scanned = a.scannedPages || a.page || 0;
+      const head = `增量扫描到第 ${scanned}${a.pages ? '/' + a.pages : ''} 页（共 ${a.pages || '?'} 页 / ${total || '?'} 个作品）`;
+      return ['', `${head}，本地 ${local} 个${remain ? `，还有约 ${remain} 个未采，点「全量补漏」继续` : ''}${a.fresh ? `（本次新采 ${a.fresh}）` : ''}${a.failed ? `（失败 ${a.failed}）` : ''}`];
     }
     if (a.status === 'done') {
       const parts = [];
@@ -114,8 +122,10 @@ async function renderCollect() {
       const runText = runN ? ` · 并行下载 ${runN} 位` : '';
       const sumSeen = avail.reduce((n, a) => n + (Number(a.seen) || 0), 0);
       const sumTotal = avail.reduce((n, a) => n + (Number(a.total) || 0), 0);
-      const workText = sumTotal ? ` · 已采 ${sumSeen}/${sumTotal} 个作品` : '';
-      sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${noSecN ? ` · 缺 MID ${noSecN}` : ''}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done').length} · 失败 ${avail.filter((a) => a.status === 'fail').length}${workText}${runText}`;
+      const sumLocal = avail.reduce((n, a) => n + Math.max(Number(a.workCount) || 0, Number(a.seen) || 0), 0);
+      const workText = sumTotal ? ` · 本地 ${Math.min(sumLocal, sumTotal)}/${sumTotal} 个作品 · 本轮已扫 ${sumSeen} 个` : '';
+      const isPartial = (a) => a.status === 'partial' || (a.status === 'done' && /^增量/.test(String(a.reason || '')));
+      sum.textContent = `共 ${live.length} 位 · 可采 ${avail.length} · 屏蔽 ${blockedN}${noSecN ? ` · 缺 MID ${noSecN}` : ''}${deletedN ? ` · 已移除 ${deletedN}` : ''} · 完成 ${avail.filter((a) => a.status === 'done' && !isPartial(a)).length}${avail.filter(isPartial).length ? ` · 增量完成 ${avail.filter(isPartial).length}` : ''} · 失败 ${avail.filter((a) => a.status === 'fail').length}${workText}${runText}`;
     }
     // 全列表都缺 MID 时，在列表顶部给一条可操作的修复提示，而不是只丢一句"缺 MID"
     let hint = $('#caNoSecHint');
@@ -1599,6 +1609,7 @@ async function renderProjects() {
     if (!a.secUid) return ['nosec', '缺 MID'];
     if (a.status === 'running') return ['running', `采集中 第 ${a.page || 1} 页`];
     if (a.status === 'wait') return ['wait', '等待采集'];
+    if (a.status === 'partial') return ['wait', a.fresh ? `增量完成 新采 ${a.fresh}` : '增量完成(未全量)'];
     if (a.status === 'done') return ['done', a.fresh ? `采集完成 新采 ${a.fresh}` : '采集完成'];
     if (a.status === 'fail') return ['fail', '采集失败'];
     return ['need', '需采集'];
