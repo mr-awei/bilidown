@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, shell, session, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, shell, session, Tray, Menu, nativeImage, powerSaveBlocker } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -19,7 +19,9 @@ app.setName('bilidown');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess');
+// 下载/采集主进程提权，避免窗口被遮挡或后台时被 Windows 降级调度
+try { os.setPriority(process.pid, os.constants.priority.PRIORITY_HIGH); } catch { }
 const isDev = !app.isPackaged;
 // 数据目录迁移后，新位置记在 userData/location.json，下次启动从这里读
 const LOCATION_FILE = path.join(app.getPath('userData'), 'location.json');
@@ -2908,6 +2910,9 @@ app.whenReady().then(async () => {
     const skipExisting = st.skipExisting;
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
     collectState.running = true;
+    // 整个采集/下载周期内阻止系统休眠待机（屏幕仍可正常息屏），保证后台/息屏时满速
+    let collectBlocker = 0;
+    try { collectBlocker = powerSaveBlocker.start('prevent-app-suspension'); } catch { }
     coverSeen.clear();
     collectState.paused = false;
     collectState.stop = false;
@@ -3673,6 +3678,7 @@ app.whenReady().then(async () => {
       return { ok: false, error: err.message, downloaded, skipped, failed, downloadFailed, report, summary: doneSummary, qualityNotice };
     } finally {
       recentSave();
+      if (collectBlocker) { try { powerSaveBlocker.stop(collectBlocker); } catch { } }
       collectState.running = false;
       collectState.stop = false;
       if (dy.setPacing) dy.setPacing(260);
