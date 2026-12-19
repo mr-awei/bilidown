@@ -256,12 +256,31 @@ class Library {
       ['quality_id', 'INTEGER DEFAULT 0'], ['audio_codec', 'TEXT']
     ]);
     // FTS 老表没有 dy_desc 列，重建一次（trigram 分词，3 字以上中文可直接 MATCH）
-    const fts = this.db.prepare("SELECT sql FROM sqlite_master WHERE name='work_fts'").get();
+    let fts = this.db.prepare("SELECT sql FROM sqlite_master WHERE name='work_fts'").get();
     if (fts && !String(fts.sql).includes('dy_desc')) {
       this.db.exec("DROP TABLE IF EXISTS work_fts");
       this.db.exec(`CREATE VIRTUAL TABLE work_fts USING fts5(title, author_name, filename, dy_desc, content='work', content_rowid='rowid', tokenize='trigram')`);
       this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')");
     }
+    // FTS 索引必须跟着 work 表自动同步；之前没有触发器、也没在启动时校验，
+    // 索引一直是空的（docsize=0），导致所有 3 字以上搜索都「找到 0 条视频」
+    this.db.exec(`
+      CREATE TRIGGER IF NOT EXISTS work_ai AFTER INSERT ON work BEGIN
+        INSERT INTO work_fts(rowid,title,author_name,filename,dy_desc) VALUES (new.rowid,new.title,new.author_name,new.filename,new.dy_desc);
+      END;
+      CREATE TRIGGER IF NOT EXISTS work_ad AFTER DELETE ON work BEGIN
+        INSERT INTO work_fts(work_fts,rowid,title,author_name,filename,dy_desc) VALUES('delete',old.rowid,old.title,old.author_name,old.filename,old.dy_desc);
+      END;
+      CREATE TRIGGER IF NOT EXISTS work_au AFTER UPDATE OF title,author_name,filename,dy_desc ON work BEGIN
+        INSERT INTO work_fts(work_fts,rowid,title,author_name,filename,dy_desc) VALUES('delete',old.rowid,old.title,old.author_name,old.filename,old.dy_desc);
+        INSERT INTO work_fts(rowid,title,author_name,filename,dy_desc) VALUES (new.rowid,new.title,new.author_name,new.filename,new.dy_desc);
+      END;
+    `);
+    try {
+      const nWork = this.db.prepare('SELECT COUNT(*) n FROM work').get().n;
+      const nFts = this.db.prepare('SELECT COUNT(*) n FROM work_fts_docsize').get().n;
+      if (nWork !== nFts) this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')");
+    } catch { try { this.db.exec("INSERT INTO work_fts(work_fts) VALUES('rebuild')"); } catch { } }
     // 旧的单条 pin_work_id 迁移成本地置顶标记（新逻辑用 work.pin_at，每位UP主最多 10 条）
     this.db.exec("UPDATE work SET pin_at=1 WHERE pin_at=0 AND id IN (SELECT pin_work_id FROM author WHERE pin_work_id IS NOT NULL AND pin_work_id<>'')");
     // 纯数字文件名标题没有意义，清掉（一次性，代价很小）
@@ -1024,22 +1043,32 @@ class Library {
       : only === 'watched' ? "AND EXISTS(SELECT 1 FROM watch h WHERE h.work_id=w.id)"
         : only === 'pinned' ? 'AND (w.pin_at>0 OR w.dy_top=1)' : '';
     try {
-      let matchSql, matchArgs;
-      // 3 字以上走 FTS5 trigram（标题/简介/文件名/UP主），短词退化 LIKE
+      const likeSql = `(w.title LIKE ? OR w.dy_desc LIKE ? OR w.filename LIKE ? OR w.author_name LIKE ?
+        OR EXISTS(SELECT 1 FROM collection_item ci JOIN collection c ON c.id=ci.collection_id
+                  WHERE ci.work_id=w.id AND c.name LIKE ?))`;
+      const likeArgs = [like, like, like, like, like];
+      const run = (matchSql, matchArgs) => {
+        const where = `${matchSql} AND w.status='ok' ${kind ? 'AND w.kind=?' : ''} ${scope} ${onlySql}`;
+        const args = [...matchArgs, ...(kind ? [kind] : []), ...scArgs];
+        const total = this.db.prepare(`SELECT COUNT(*) n FROM work w WHERE ${where}`).get(...args).n;
+        const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+          .all(...args, Math.max(1, limit), Math.max(0, offset));
+        return { total, rows };
+      };
+      let res;
+      // 3 字以上走 FTS5 trigram（标题/简介/文件名/UP主），短词退化 LIKE；
+      // FTS 出错或 0 命中时退回 LIKE，索引偶尔没跟上也不会把内容搜没
       if ([...s].length >= 3) {
-        matchSql = 'w.rowid IN (SELECT rowid FROM work_fts WHERE work_fts MATCH ?)';
-        matchArgs = ['"' + s.replace(/"/g, '""') + '"'];
+        try { res = run('w.rowid IN (SELECT rowid FROM work_fts WHERE work_fts MATCH ?)', ['"' + s.replace(/"/g, '""') + '"']); }
+        catch { res = run(likeSql, likeArgs); }
+        if (!res.total) {
+          const fb = run(likeSql, likeArgs);
+          if (fb.total) res = fb;
+        }
       } else {
-        matchSql = `(w.title LIKE ? OR w.dy_desc LIKE ? OR w.filename LIKE ? OR w.author_name LIKE ?
-          OR EXISTS(SELECT 1 FROM collection_item ci JOIN collection c ON c.id=ci.collection_id
-                    WHERE ci.work_id=w.id AND c.name LIKE ?))`;
-        matchArgs = [like, like, like, like, like];
+        res = run(likeSql, likeArgs);
       }
-      const where = `${matchSql} AND w.status='ok' ${kind ? 'AND w.kind=?' : ''} ${scope} ${onlySql}`;
-      const args = [...matchArgs, ...(kind ? [kind] : []), ...scArgs];
-      const total = this.db.prepare(`SELECT COUNT(*) n FROM work w WHERE ${where}`).get(...args).n;
-      const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
-        .all(...args, Math.max(1, limit), Math.max(0, offset));
+      const { total, rows } = res;
       const authors = authorId ? [] : this.db.prepare('SELECT * FROM author WHERE (name LIKE ? OR dy_nickname LIKE ? OR sec_uid LIKE ? OR uid LIKE ?) AND COALESCE(hidden,0)=0 LIMIT 12')
         .all(like, like, like, like).map((a) => ({ id: a.id, name: a.name, dyName: a.dy_nickname || '', avatar: a.avatar_path, workCount: this.authorWorkCount(a.id) }));
       const collections = authorId ? [] : this.db.prepare(`SELECT c.id,c.name,c.kind,(SELECT COUNT(*) FROM collection_item i WHERE i.collection_id=c.id) n

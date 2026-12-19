@@ -528,6 +528,7 @@ async function startScan(sender, mode = 'full') {
   if (scanning) return { started: false, reason: '扫描已在进行中' };
   scanning = true;
   const task = taskStart('scan', mode === 'incremental' ? '增量扫描素材目录' : '全量重建索引', { mode });
+  const worksBefore = lib.stats().works;
   try {
     await lib.scan((p) => {
       if (sender && !sender.isDestroyed()) sender.send('scan:progress', p);
@@ -544,6 +545,8 @@ async function startScan(sender, mode = 'full') {
       taskUpdate(task, { note: `回填UP主资料 ${n} 位` });
     }
     taskFinish(task, 'done');
+    // 扫描补齐了磁盘上漏索引的文件：让页面立刻重载，不然搜索页还显示旧条数
+    if (lib.stats().works !== worksBefore) broadcast('library:reloaded', { at: Date.now(), reason: 'scan' });
     return { started: true };
   } catch (e) {
     logError('scan', e);
@@ -3877,12 +3880,16 @@ app.whenReady().then(async () => {
         })
         .catch((e) => logError('backfillAuthors', e));
     }, 800);
+    // 启动后轻量增量扫描一次：其他实例/手动拷入/漏写库的视频能自动补进数据库和搜索索引
+    setTimeout(() => {
+      if (!scanning && win && !win.isDestroyed()) startScan(win.webContents, 'incremental').catch((e) => logError('startupScan', e));
+    }, 4000);
     setTimeout(() => {
       const last = Date.parse(lib.meta('last_reconcile') || '');
       if (!Number.isFinite(last) || Date.now() - last > 6 * 3600 * 1000) {
         runReconcile({ auto: true }).catch((e) => logError('reconcile', e));
       }
-    }, 5000);
+    }, 6000);
   }
 
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
