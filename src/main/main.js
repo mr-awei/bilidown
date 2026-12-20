@@ -3570,6 +3570,8 @@ app.whenReady().then(async () => {
               diskParts.set(String(it.awemeId), ps);
             }
             recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+            // 每下完一条立刻把该UP主最新本地作品数推给采集页，不等轮询/整位UP主结束
+            if (t.id) broadcast('collect:author', { id: t.id, workCount: lib.playableAuthorCount(t.id) });
             logActivity('dl', `done ${authorName} ${it.awemeId}`);
           } catch (err) {
             if (err && err.aborted) {

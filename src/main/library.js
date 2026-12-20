@@ -349,6 +349,25 @@ class Library {
     return map;
   }
 
+  // 单个 UP 主的可播放本地作品数：下载完成一条就回算一次，采集页本地数即时增长
+  playableAuthorCount(authorId) {
+    if (!authorId) return 0;
+    let rows = [];
+    try { rows = this.db.prepare("SELECT abs_path, size FROM work WHERE author_id=? AND status='ok'").all(authorId); } catch { return 0; }
+    let n = 0;
+    for (const r of rows) {
+      const p = String(r.abs_path || '');
+      if (!p || !/\.(mp4|mkv|flv|webm|mov|m4v|ts|m4a|mp3|aac|flac|wav|ogg)$/i.test(p)) continue;
+      try {
+        const st = fs.statSync(p);
+        if (!st.isFile() || st.size <= 0) continue;
+        if (Number(r.size) > 0 && Number(r.size) !== st.size) continue;
+        n++;
+      } catch { }
+    }
+    return n;
+  }
+
   authorWorkCount(id) {
     return this.db.prepare("SELECT COUNT(*) n FROM work WHERE author_id=? AND status='ok'").get(id).n;
   }
