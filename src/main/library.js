@@ -1357,10 +1357,11 @@ class Library {
         await sleep(Math.min(left, 60000) + 200);
       }
       if (aborted()) throw abortErr();
-      // 线程数按当前同时下载文件数动态分配（分片布局与线程数无关，暂停续传不受影响），总连接数由 acquireConn 封顶
-      const dls = (bili.effThreads && bili.effThreads(threads)) || threads;
+      // beginFile 必须在算线程数之前，effThreads 才能把正在下的这条也算进同时文件数
       if (typeof bili.beginFile === 'function') bili.beginFile();
       try {
+        // 线程数按当前同时下载文件数动态分配（分片布局与线程数无关，暂停续传不受影响），总连接数由 acquireConn 封顶
+        const dls = (bili.effThreads && bili.effThreads(threads)) || threads;
         if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
           try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
           catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
@@ -1595,31 +1596,53 @@ class Library {
         if (mediaMode !== 'audio') {
           // 备用方案：首选清晰度流全部线路都下不动（CDN 403/410 等）时，自动降一档再试；403/410 先刷新一次播放地址
           const vTries = [v];
-          if (!usePick) for (const cand of vList) { if (cand && cand !== v && cand.url && vTries.length < 3) vTries.push(cand); }
+          if (!usePick) {
+            // 每档只留一个代表（vList 里同分辨率还有不同编码，不能把 3 次机会全耗在同一档）
+            const seenQ = new Set([Number(v.id) || 0]);
+            for (const cand of vList) {
+              if (!cand || !cand.url) continue;
+              const qid = Number(cand.id) || 0;
+              if (seenQ.has(qid)) continue;
+              seenQ.add(qid);
+              vTries.push(cand);
+              if (vTries.length >= 3) break;
+            }
+          }
           let vErr = null, freshTried = false;
-          const cleanV = () => { try { fs.rmSync(vFile, { force: true }); } catch { } try { fs.rmSync(vFile + '.part', { force: true }); } catch { } try { fs.rmSync(vFile + '.chunks', { recursive: true, force: true }); } catch { } };
+          const cleanV = () => { try { fs.rmSync(vFile, { force: true }); } catch { } try { fs.rmSync(vFile + '.part', { force: true }); } catch { } try { fs.rmSync(vFile + '.chunks', { recursive: true, force: true }); } catch { } try { fs.rmSync(vMarkFile, { force: true }); } catch { } };
+          // 记录当前分片属于哪一路流：网络失败保留临时文件，但只有同一路流才允许续传
+          const vMarkFile = path.join(tmpDir, 'v.src');
+          const vKey = (x) => `${Number(x && x.id) || 0}|${String((x && x.codecs) || '')}`;
+          let vMark = '';
+          try { vMark = fs.readFileSync(vMarkFile, 'utf8'); } catch { }
+          if (vMark) {
+            const mi = vTries.findIndex((c) => c && vKey(c) === vMark);
+            if (mi > 0) vTries.unshift(vTries.splice(mi, 1)[0]);
+          }
           onProgress({ phase: 'video', percent: 0 });
           for (const cand of vTries) {
             if (aborted()) throw abortErr();
+            const ck = vKey(cand);
+            // 换了一路清晰度/编码：旧临时文件不能续传，先清掉
+            if (vMark && vMark !== ck) { cleanV(); vMark = ''; }
             const vUrls = this._streamUrls([cand.url, ...(cand.backupUrls || []), cand.backupUrl]);
             try {
               // 中断/暂停前视频流已完整下好：校验远端总长度一致就直接复用，不重下几 GB
-              if (fs.existsSync(vFile)) {
+              if (fs.existsSync(vFile) && (!vMark || vMark === ck)) {
                 const have = fs.statSync(vFile).size || 0;
                 if (have > 0) {
                   const need = await bili._probeRange(vUrls[0], 15000).catch(() => 0);
-                  if (need > 0 && have === need) { vSize = have; v = cand; break; }
+                  if (need > 0 && have === need) { vSize = have; v = cand; vMark = ck; break; }
                 }
               }
             } catch { }
             try {
+              if (!vMark) { try { fs.writeFileSync(vMarkFile, ck, 'utf8'); vMark = ck; } catch { } }
               vSize = await dl(vUrls, vFile, { attempts: 3, timeoutMs: 300000, onProgress: timed('video', 0, mediaMode === 'video' ? 88 : 70) });
               if (vSize > 0) { v = cand; break; }
             } catch (e) { if (e && e.aborted) throw e; vErr = e; }
             if (aborted()) throw abortErr();
-            try { fs.rmSync(vFile + '.chunks', { recursive: true, force: true }); } catch { }
-            try { fs.rmSync(vFile + '.part', { force: true }); } catch { }
-            // 403/410 常是播放地址过期：强制刷新播放流，拿新地址再试当前清晰度一次
+            // 403/410 常是播放地址过期：强制刷新播放流，拿新地址再试当前清晰度一次（保留已下分片续传）
             if (!freshTried && /CDN (Range )?HTTP (403|410)/.test(String(vErr && vErr.message || ''))) {
               freshTried = true;
               const fresh = await bili.playUrl(awemeId, cid, qn, { ...(item.pgc ? { pgc: true, epId: item.epId } : {}), apiMode: opts.apiMode, extra: opts.playExtra, fresh: true }).catch(() => null);
@@ -1631,7 +1654,7 @@ class Library {
                 } catch (e2) { if (e2 && e2.aborted) throw e2; vErr = e2; }
               }
             }
-            cleanV();
+            // 不在这里清分片：若已是最后一档，保留给下次重试/外层重试续传；切下一档时由循环开头按 marker 清理
           }
           if (vSize > 0) {
             const changed = pickedQuality !== Number(v.id || dash.quality || 0) || pickedHeight !== Number(v.height || item.height || 0);
@@ -1654,7 +1677,12 @@ class Library {
             onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70 });
             try {
               const n = await dl(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: timed('audio', mediaMode === 'audio' ? 0 : 70, mediaMode === 'audio' ? 92 : 20) });
-              if (n > 0) { aFile = candFile; aSize = n; pickedAudio = cand; pickedAudioCodec = cand.codecs || ''; break; }
+              if (n > 0) {
+                aFile = candFile; aSize = n; pickedAudio = cand; pickedAudioCodec = cand.codecs || '';
+                // 音轨回退成功时同步下载列表里的音质标签，别一直显示失败的那条
+                onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70, audioLabel: audioLabelOf(pickedAudioCodec), audioCodec: pickedAudioCodec });
+                break;
+              }
             } catch (e) { if (e && e.aborted) throw e; aErr = e; }
           }
           if (mediaMode === 'audio' && !aSize) throw new Error('音频流下载失败（已重试全部备用线路）：' + (aErr && aErr.message || '空文件'));

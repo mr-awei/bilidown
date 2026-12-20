@@ -158,9 +158,12 @@ function mpvSetSrc(url) {
   mpvFire('loadstart');
   const cur = (typeof playerWork !== 'undefined' && playerWork) ? playerWork : null;
   const dashAudio = (online && cur && cur.remote && cur.online && cur.audioUrl) ? cur.audioUrl : '';
+  const subFile = (online && cur && cur.online && cur.dmFile) ? cur.dmFile : '';
+  const startMs = Math.max(0, Math.round(Number(cur && cur._resumeMs) || 0));
+  if (cur && cur._resumeMs) cur._resumeMs = 0;
   const task = online
-    ? (dashAudio && window.idy.mpv.loadDash ? window.idy.mpv.loadDash(mpvSrcUrl, dashAudio, 0) : window.idy.mpv.loadUrl(mpvSrcUrl, 0))
-    : window.idy.mpv.load(id, 0);
+    ? (dashAudio && window.idy.mpv.loadDash ? window.idy.mpv.loadDash(mpvSrcUrl, dashAudio, startMs, subFile) : window.idy.mpv.loadUrl(mpvSrcUrl, startMs, subFile))
+    : window.idy.mpv.load(id, startMs);
   task.then((r) => {
     if (r && r.error && mpvSrcUrl === url) mpvFallback(r.error);
   }).catch(() => { });
@@ -176,10 +179,18 @@ function mpvIdFromUrl(url) {
 // mpv 打不开（编码/文件问题）：这条改回原生 <video>，让原有的 ffmpeg 转码兜底接手
 function mpvFallback(reason) {
   if (!mpvSrcUrl || !mpvNativeSrc) return;
-  mpvBypass = mpvSrcUrl;
+  // 在线 DASH 的视频流是纯画面 m4s，直接回退 <video> 会没声音；优先回退到带音轨的 progressive
+  let fallbackUrl = mpvSrcUrl;
+  const cur = (typeof playerWork !== 'undefined' && playerWork) ? playerWork : null;
+  if (cur && cur.online && /^https?:\/\//i.test(String(cur.progressiveUrl || ''))) {
+    fallbackUrl = cur.progressiveUrl;
+    cur.media = fallbackUrl;
+    cur.audioUrl = '';
+  }
+  mpvBypass = fallbackUrl;
   mpvStopLocal();
   console.warn('[mpv] 回退到内置播放器：' + reason);
-  mpvNativeSrc.set.call($('#vid'), mpvSrcUrl);
+  mpvNativeSrc.set.call($('#vid'), fallbackUrl);
 }
 
 // ---------------- 状态镜像与事件合成 ----------------

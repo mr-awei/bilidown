@@ -503,6 +503,9 @@ html[data-theme="dark"] .back-float{background:rgba(35,37,41,.9);color:#f1f2f3;b
 /* 播放页：B站粉进度条与浮层 */
 #seek,.p-controls input[type=range]{accent-color:#fb7299}
 .p-controls{background:linear-gradient(transparent,rgba(0,0,0,.72))}
+.p-controls .p-opt{font-size:12px;line-height:1.2;padding:5px 8px;border-radius:5px;background:rgba(255,255,255,.13);white-space:nowrap}
+.p-controls .p-opt:hover{background:rgba(255,255,255,.26)}
+.p-controls .p-opt.on{background:rgba(251,114,153,.4);color:#fff}
 .p-more{background:rgba(22,24,28,.92);border:1px solid rgba(255,255,255,.1);border-radius:10px}
 .ipt,.panel input,.panel select{border-radius:6px}
 /* ---------- 修复：顶栏标签/Logo 必须退出系统拖拽区，否则点不动 ---------- */

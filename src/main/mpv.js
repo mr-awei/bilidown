@@ -99,7 +99,11 @@ class MpvEngine extends EventEmitter {
     this._emitTimer = 0;
     this._lastEmit = 0;
     this._currentId = '';
+    this._currentFile = '';
     this._pendingSeek = -1;
+    this._pendingAudio = '';
+    this._pendingSub = '';
+    this._loadSeq = 0;
   }
 
   get available() {
@@ -325,6 +329,8 @@ class MpvEngine extends EventEmitter {
           this._pendingSeek = -1;
           this.seek(ms);
         }
+        // 外置音轨/弹幕/本地同名字幕必须在 file-loaded 之后挂，loadfile 才清不掉
+        this._afterFileLoaded().catch(() => { });
         break;
       case 'end-file':
         // reason: eof / stop / quit / error / redirect
@@ -457,36 +463,36 @@ class MpvEngine extends EventEmitter {
     const file = this.opt.resolveFile ? this.opt.resolveFile(id) : '';
     if (!file) return { error: '找不到本地文件' };
     if (!fs.existsSync(file)) return { error: '文件不存在：' + path.basename(file) };
+    this._pendingAudio = '';
+    this._pendingSub = '';
     return this._loadFile(file, String(id), startMs);
   }
 
   /** B站点赞/收藏里没有落盘的视频：直接把在线地址交给 mpv，避免浏览器自带播放器卡顿 */
-  async loadUrl(url, startMs = 0) {
+  async loadUrl(url, startMs = 0, subFile = '') {
     const u = String(url || '');
     if (!/^https?:\/\//i.test(u)) return { error: '不是有效的在线地址' };
+    this._pendingAudio = '';
+    this._pendingSub = String(subFile || '');
     return this._loadFile(u, u, startMs);
   }
 
-  /** 在线 DASH 双流：视频轨 + 独立音轨（mpv 运行时 audio-add 挂载音轨） */
-  async loadDash(videoUrl, audioUrl, startMs = 0) {
+  /** 在线 DASH 双流：视频轨先载入，file-loaded 后再挂独立音轨与弹幕 */
+  async loadDash(videoUrl, audioUrl, startMs = 0, subFile = '') {
     const v = String(videoUrl || '');
     const a = String(audioUrl || '');
-    if (!/^https?:\/\//i.test(v)) return this.loadUrl(v || a, startMs);
+    if (!/^https?:\/\//i.test(v)) return this.loadUrl(v || a, startMs, subFile);
+    this._pendingAudio = /^https?:\/\//i.test(a) ? a : '';
+    this._pendingSub = String(subFile || '');
     const r = await this._loadFile(v, v, startMs);
-    if (r && r.ok && /^https?:\/\//i.test(a)) {
-      let ar = await this.command('audio-add', a, 'select', '在线音轨');
-      if (!ar || !ar.ok) {
-        await new Promise((res) => setTimeout(res, 800));
-        ar = await this.command('audio-add', a, 'select', '在线音轨');
-      }
-      if (!ar || !ar.ok) r.audioFailed = ar && ar.error ? ar.error : 'audio-add failed';
-    }
     return r;
   }
 
   async _loadFile(file, id, startMs) {
     if (!this.started && !(await this.start())) return { error: this.startError || 'mpv 不可用' };
+    this._loadSeq++;
     this._currentId = id;
+    this._currentFile = file;
     this.state.loaded = false;
     this.state.ended = false;
     this.state.timePos = startMs / 1000;
@@ -502,6 +508,55 @@ class MpvEngine extends EventEmitter {
       return { error: r.error };
     }
     return { ok: true, file };
+  }
+
+  async _afterFileLoaded() {
+    const seq = this._loadSeq;
+    const a = this._pendingAudio;
+    this._pendingAudio = '';
+    if (/^https?:\/\//i.test(a)) {
+      for (let i = 0; i < 3; i++) {
+        if (seq !== this._loadSeq) return;
+        let ar = null;
+        try { ar = await this.command('audio-add', a, 'select', '在线音轨'); } catch { }
+        if (ar && ar.ok) break;
+        await new Promise((res) => setTimeout(res, 650 + i * 650));
+      }
+    }
+    if (seq !== this._loadSeq) return;
+    const sub = this._pendingSub;
+    this._pendingSub = '';
+    if (sub && fs.existsSync(sub) && fs.statSync(sub).size > 0) {
+      try { await this.command('sub-add', sub, 'select', 'B站弹幕'); } catch { }
+    }
+    if (seq === this._loadSeq) await this._loadSidecars();
+  }
+
+  /** 在线弹幕晚于视频到达时手动挂载（换集前由 loadfile 清掉） */
+  async addSub(file, title = 'B站弹幕') {
+    const f = String(file || '');
+    if (!f || !fs.existsSync(f) || !fs.statSync(f).size) return { ok: false, error: '弹幕文件不存在' };
+    if (!this.started) return { ok: false, error: 'mpv 未启动' };
+    return this.command('sub-add', f, 'select', String(title || 'B站弹幕'));
+  }
+
+  setSubVisible(on) {
+    return this.command('set_property', 'sub-visibility', on ? 'yes' : 'no');
+  }
+
+  /** 仅换音质：热替换外置音轨，不重载视频画面，不丢当前进度 */
+  async swapAudio(url, title = '在线音轨') {
+    const u = String(url || '');
+    if (!/^https?:\/\//i.test(u)) return { ok: false, error: '音频地址无效' };
+    if (!this.started) return { ok: false, error: 'mpv 未启动' };
+    try { await this.command('audio-remove'); } catch { }
+    let ar = null;
+    for (let i = 0; i < 3; i++) {
+      ar = await this.command('audio-add', u, 'select', String(title || '在线音轨'));
+      if (ar && ar.ok) break;
+      await new Promise((res) => setTimeout(res, 450 + i * 550));
+    }
+    return ar && ar.ok ? { ok: true } : { ok: false, error: (ar && ar.error) || '切换音轨失败' };
   }
 
   // 自动挂载同目录外置字幕与 ASS 弹幕（字幕同名由 mpv sub-auto 自动加载，弹幕 .danmaku.ass 手动挂载）
@@ -589,7 +644,12 @@ class MpvEngine extends EventEmitter {
   }
 
   stop() {
+    this._loadSeq++;
     this._currentId = '';
+    this._currentFile = '';
+    this._pendingAudio = '';
+    this._pendingSub = '';
+    this._pendingSeek = -1;
     this.state.loaded = false;
     this.state.playing = false;
     this.state.paused = true;

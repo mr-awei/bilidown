@@ -779,8 +779,11 @@ app.whenReady().then(async () => {
   // 渲染层只跟适配器打交道；找不到 mpv.exe 时 available=false，整条链路回退到 <video>
   rpc('mpv:info', () => mpvEngine().info);
   rpc('mpv:load', (_e, id, startMs) => mpvEngine().load(String(id), Math.max(0, Math.round(startMs || 0))));
-  rpc('mpv:loadUrl', (_e, url, startMs) => mpvEngine().loadUrl(String(url || ''), Math.max(0, Math.round(startMs || 0))));
-  rpc('mpv:loadDash', (_e, videoUrl, audioUrl, startMs) => mpvEngine().loadDash(String(videoUrl || ''), String(audioUrl || ''), Math.max(0, Math.round(startMs || 0))));
+  rpc('mpv:loadUrl', (_e, url, startMs, subFile) => mpvEngine().loadUrl(String(url || ''), Math.max(0, Math.round(startMs || 0)), String(subFile || '')));
+  rpc('mpv:loadDash', (_e, videoUrl, audioUrl, startMs, subFile) => mpvEngine().loadDash(String(videoUrl || ''), String(audioUrl || ''), Math.max(0, Math.round(startMs || 0)), String(subFile || '')));
+  rpc('mpv:addSub', (_e, file, title) => mpvEngine().addSub(String(file || ''), String(title || 'B站弹幕')));
+  rpc('mpv:swapAudio', (_e, url, title) => mpvEngine().swapAudio(String(url || ''), String(title || '在线音轨')));
+  rpc('mpv:subVisible', (_e, on) => mpvEngine().setSubVisible(!!on));
   rpc('mpv:play', () => { mpvEngine().play(); return true; });
   rpc('mpv:pause', () => { mpvEngine().pause(); return true; });
   rpc('mpv:seek', (_e, ms) => { mpvEngine().seek(Math.max(0, Math.round(ms || 0))); return true; });
@@ -856,39 +859,136 @@ app.whenReady().then(async () => {
       };
     });
   });
-  rpc('online:stream', async (_e, bvid, cid) => {
+  const onlineProgCache = new Map();
+  const onlineDmCache = new Map();
+  const onlineCodecRank = (c) => {
+    const s = String(c || '').toLowerCase();
+    if (/^avc/.test(s)) return 0;
+    if (/^(hev|hvc)/.test(s)) return 1;
+    if (/^av01/.test(s)) return 2;
+    return 3;
+  };
+  const onlineAudioMeta = (a) => {
+    const codecs = String((a && a.codecs) || '');
+    const s = codecs.toLowerCase();
+    const kbps = a && a.bandwidth > 0 ? Math.round(a.bandwidth / 1000) : 0;
+    let base = '';
+    if (/flac|alac|lpcm/.test(s)) base = 'Hi-Res 无损';
+    else if (/ec-3|eac3|ac-3/.test(s)) base = '杜比全景声';
+    else if (/mp4a|aac/.test(s)) base = 'AAC';
+    else if (s) base = s.split('.')[0].toUpperCase();
+    else base = '音轨';
+    return { key: `${Number(a && a.id) || 0}|${codecs}`, id: Number(a && a.id) || 0, codec: codecs, bandwidth: Number(a && a.bandwidth) || 0, label: base + (kbps ? ' ' + kbps + 'K' : '') };
+  };
+  rpc('online:stream', async (_e, bvid, cid, opt) => {
     try {
-      if (!/^BV[0-9A-Za-z]+$/.test(String(bvid || ''))) return { ok: false, error: '无效的视频编号' };
-      const d = await dy.detail(bvid).catch(() => null);
-      if (!d) return { ok: false, error: '获取视频信息失败' };
-      const c = Number(cid) || Number(d.cid) || 0;
+      const bv = String(bvid || '');
+      if (!/^BV[0-9A-Za-z]+$/.test(bv)) return { ok: false, error: '无效的视频编号' };
+      const o = opt && typeof opt === 'object' ? opt : {};
+      const prefQn = Number(o.qn) || 0;
+      const prefAudioKey = String(o.audioKey || '');
+      let c = Number(cid) || 0;
+      let d = null;
+      // 卡片已带 cid 时不再多请求一次 detail；换画质/音质也就不会额外打接口
+      if (!c) {
+        d = await dy.detail(bv).catch(() => null);
+        if (!d) return { ok: false, error: '获取视频信息失败' };
+        c = Number(d.cid) || 0;
+      }
       if (!c) return { ok: false, error: '缺少分P信息' };
       let play = null;
-      try { play = await dy.playUrl(bvid, c, 127, {}); } catch { }
-      const vids = (play && play.videos) || [];
-      const v = vids.find((x) => x && x.url && !/av01/i.test(String(x.codecs || ''))) || vids[0] || null;
-      const a = (play && play.audios && play.audios[0]) || null;
-      let prog = '', progQ = 0;
-      try {
-        const pd = await dy.http('/x/player/playurl', { bvid, cid: c, qn: 80, fnval: 1, fnver: 0, fourk: 1 });
-        prog = (pd && pd.durl && pd.durl[0] && pd.durl[0].url) || '';
-        progQ = (pd && pd.quality) || 0;
-      } catch { }
+      try { play = await dy.playUrl(bv, c, 127, {}); } catch { }
+      const vAll = ((play && play.videos) || []).filter((x) => x && x.url);
+      // 同一画质可能有 AVC/HEVC/AV1 多路，选一路兼容性最好的做代表
+      const qMap = new Map();
+      for (const x of vAll) {
+        const id = Number(x.id) || 0;
+        const prev = qMap.get(id);
+        const rank = onlineCodecRank(x.codecs);
+        if (!prev || rank < prev.rank || (rank === prev.rank && (Number(x.bandwidth) || 0) > (Number(prev.stream.bandwidth) || 0))) {
+          qMap.set(id, { id, label: Library.qualityLabel(id, x.width, x.height) || (x.height ? x.height + 'P' : '默认画质'), width: Number(x.width) || 0, height: Number(x.height) || 0, codec: String(x.codecs || ''), bandwidth: Number(x.bandwidth) || 0, rank, stream: x });
+        }
+      }
+      const qEntries = [...qMap.values()].sort((a, b) => (b.id - a.id) || (b.bandwidth - a.bandwidth));
+      const qualities = qEntries.map(({ rank, stream, ...q }) => q);
+      let pickedQ = null;
+      if (prefQn && qMap.has(prefQn)) pickedQ = qMap.get(prefQn);
+      else if (qEntries.length) pickedQ = qEntries[0];
+      const v = pickedQ ? pickedQ.stream : null;
+      // 音轨候选：AAC 多码率 / Hi-Res / 杜比
+      const aMap = new Map();
+      for (const x of ((play && play.audios) || [])) {
+        if (!x || !x.url) continue;
+        const m = onlineAudioMeta(x);
+        if (!aMap.has(m.key)) aMap.set(m.key, { ...m, stream: x });
+      }
+      const audios = [...aMap.values()].sort((a, b) => b.bandwidth - a.bandwidth).map(({ stream, ...a }) => a);
+      let pickedA = prefAudioKey ? [...aMap.values()].find((a) => a.key === prefAudioKey) : null;
+      if (!pickedA) pickedA = [...aMap.values()].sort((a, b) => b.bandwidth - a.bandwidth)[0] || null;
+      const a = pickedA ? pickedA.stream : null;
+      // progressive 回退地址单独缓存，切画质/音质时不用重复请求
+      const pk = bv + '|' + c;
+      let pe = onlineProgCache.get(pk);
+      if (!pe || o.fresh || Date.now() - pe.at > 5 * 60 * 1000) {
+        let prog = '', pq = 0;
+        try {
+          const pd = await dy.http('/x/player/playurl', { bvid: bv, cid: c, qn: 80, fnval: 1, fnver: 0, fourk: 1 });
+          prog = (pd && pd.durl && pd.durl[0] && pd.durl[0].url) || '';
+          pq = (pd && pd.quality) || 0;
+          pe = { at: Date.now(), url: prog, q: pq };
+        } catch {
+          pe = { at: Date.now() - 4 * 60 * 1000, url: (pe && pe.url) || '', q: (pe && pe.q) || 0 };
+        }
+        onlineProgCache.set(pk, pe);
+        if (onlineProgCache.size > 60) onlineProgCache.delete(onlineProgCache.keys().next().value);
+      }
+      const prog = (pe && pe.url) || '';
+      const progQ = (pe && pe.q) || 0;
       if ((!v || !v.url) && !prog) return { ok: false, error: '没有拿到在线播放地址（可能需要登录或视频受限）' };
-      const qid = Number((play && play.quality) || progQ || 0);
+      const qid = v ? Number(v.id) || 0 : Number(progQ) || 0;
+      const width = v ? Number(v.width) || 0 : 0;
+      const height = v ? Number(v.height) || 0 : 0;
       const ac = String((a && a.codecs) || '');
-      const audioLabel = /flac|alac|lpcm/i.test(ac) ? 'Hi-Res' : /ec-3|eac3|ac-3/i.test(ac) ? '杜比全景声' : /mp4a|aac/i.test(ac) ? 'AAC' : '';
+      const aMeta = pickedA ? { ...pickedA } : { key: '', id: 0, codec: '', bandwidth: 0, label: '' };
+      delete aMeta.stream;
       return {
-        ok: true, bvid, cid: c,
+        ok: true, bvid: bv, cid: c,
         videoUrl: v ? v.url : '', videoBackup: v ? v.backupUrl : '',
         audioUrl: a ? a.url : '', audioBackup: a ? a.backupUrl : '',
-        progressiveUrl: prog, qualityId: qid,
-        qualityLabel: Library.qualityLabel(qid, v ? v.width : 0, v ? v.height : 0),
-        width: v ? v.width : 0, height: v ? v.height : 0,
-        audioCodec: ac ? ac.split('.')[0] : '', audioLabel,
-        durationMs: (Number(d.duration) || 0) * 1000,
+        progressiveUrl: prog,
+        qualities, audios,
+        qualityId: qid,
+        qualityLabel: Library.qualityLabel(qid, width, height) || (height ? height + 'P' : ''),
+        qualityCodec: v ? String(v.codecs || '') : '',
+        width, height,
+        audioKey: aMeta.key, audioCodec: ac, audioLabel: aMeta.label || '',
+        durationMs: d ? (Number(d.duration) || 0) * 1000 : 0,
       };
     } catch (e) { return { ok: false, error: e.message || '获取播放地址失败' }; }
+  });
+  // 在线首页弹幕：拉 XML 转 ASS 写缓存，播放内核按 file-loaded 时机挂载
+  rpc('online:danmaku', async (_e, cid) => {
+    try {
+      const c = Number(cid) || 0;
+      if (!c) return { ok: false, error: '缺少分P信息', empty: true };
+      const key = String(c);
+      const hit = onlineDmCache.get(key);
+      if (hit && Date.now() - hit.at < 30 * 60 * 1000 && fs.existsSync(hit.file) && fs.statSync(hit.file).size > 0) {
+        return { ok: true, file: hit.file, count: hit.count, cached: true };
+      }
+      const list = await dy.danmaku(c).catch(() => []);
+      if (!Array.isArray(list) || !list.length) return { ok: false, error: '该视频暂无弹幕', empty: true };
+      const st = collectSettings();
+      const dir = path.join(DATA_DIR, 'cache', 'danmaku');
+      await fs.promises.mkdir(dir, { recursive: true });
+      const file = path.join(dir, c + '.ass');
+      const text = Library.danmakuText(list, 'ass', { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea });
+      await fs.promises.writeFile(file, text, 'utf8');
+      if (!fs.existsSync(file) || !fs.statSync(file).size) return { ok: false, error: '弹幕文件生成失败' };
+      onlineDmCache.set(key, { at: Date.now(), file, count: list.length });
+      if (onlineDmCache.size > 80) onlineDmCache.delete(onlineDmCache.keys().next().value);
+      return { ok: true, file, count: list.length };
+    } catch (e) { return { ok: false, error: e.message || '弹幕加载失败' }; }
   });
   rpc('fav:toggle', (_e, id) => ({ liked: lib.toggleFav(id) }));
   rpc('fav:list', (_e, offset, limit) => lib.listFavs(offset || 0, limit || 60));
@@ -1942,9 +2042,11 @@ app.whenReady().then(async () => {
   // 文件级并发槽：动态调整同时下载的文件数（网络好时最多 6 个，网络慢/风控时收缩到 1~2 个，
   // 避免 6 个文件互相抢带宽、最后一个都下不完）。吞吐来自 bili.netRate 的实际收字节数。
   const FILE_SLOTS_MAX = 6;
-  const FILE_SLOTS_MIN = 1;
+  // 不要缩到 1：单文件在后台/息屏时容易被 Windows/CDN 压成涓流，保持至少 2 个文件并发 + 多连接才能维持满速
+  const FILE_SLOTS_MIN = 2;
   const FILE_SLOTS_START = 2;
   let fileSlotLimit = FILE_SLOTS_START;
+  let slotRiskMode = false;
   let fileSlotUsed = 0;
   const fileSlotWaiters = [];
   const wakeFileSlotWaiters = () => {
@@ -1975,10 +2077,20 @@ app.whenReady().then(async () => {
     const now = Date.now();
     const speed = bili.netRate(3000);
     slotLastSpeed = speed;
-    // 风控冷却中直接收缩到 1，别让多个文件一起撞限流
+    // 风控冷却中直接收缩到 1，别让多个文件一起撞限流；冷却结束后必须恢复到 MIN，否则会整夜卡在单文件
     if (typeof bili.riskLeft === 'function' && bili.riskLeft() > 0) {
+      slotRiskMode = true;
       if (fileSlotLimit > 1) { fileSlotLimit = 1; slotLowStreak = 0; slotHighStreak = 0; slotLastAdjust = now; }
       return;
+    }
+    if (slotRiskMode || fileSlotLimit < FILE_SLOTS_MIN) {
+      slotRiskMode = false;
+      if (fileSlotLimit < FILE_SLOTS_MIN) {
+        fileSlotLimit = FILE_SLOTS_MIN;
+        slotLowStreak = 0; slotHighStreak = 0; slotLastAdjust = now;
+        wakeFileSlotWaiters();
+        try { console.log(`[slots] 风控冷却结束，文件并发恢复到 ${fileSlotLimit}`); } catch { }
+      }
     }
     // 3 秒内完全没有收到下载字节：说明大家还在拉接口/等冷却/卡住，先不调整
     if (!bili.lastNetAt || now - bili.lastNetAt > 3500) { slotLowStreak = 0; slotHighStreak = 0; return; }
@@ -1990,7 +2102,7 @@ app.whenReady().then(async () => {
       fileSlotLimit--;
       slotLowStreak = 0; slotLastAdjust = now;
       try { console.log(`[slots] 网速 ${(speed / 1048576).toFixed(2)}MB/s 偏低，文件并发降到 ${fileSlotLimit}`); } catch { }
-    } else if (slotHighStreak >= 3 && fileSlotLimit < FILE_SLOTS_MAX && fileSlotWaiters.length) {
+    } else if (slotHighStreak >= 3 && fileSlotLimit < FILE_SLOTS_MAX && (fileSlotWaiters.length || fileSlotLimit < FILE_SLOTS_START)) {
       fileSlotLimit++;
       slotHighStreak = 0; slotLastAdjust = now;
       wakeFileSlotWaiters();
@@ -2116,10 +2228,14 @@ app.whenReady().then(async () => {
   // 上次异常退出时残留的「下载中」改成失败，别一直转圈
   let recentStartupFixed = false;
   for (const r of collectRecent) {
-    if (!r || (r.status !== 'downloading' && r.status !== 'pending')) continue;
+    if (!r || (r.status !== 'downloading' && r.status !== 'pending' && r.status !== 'wait')) continue;
     const doneRow = r.awemeId ? lib.db.prepare('SELECT abs_path FROM work WHERE douyin_id=? AND status=? LIMIT 1').get(r.awemeId, 'ok') : null;
     if (doneRow) { r.status = 'done'; r.progress = 100; r.phase = ''; r.reason = ''; r.file = doneRow.abs_path; }
-    else { r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = r.status === 'pending' ? '上次采集未完成（可重试）' : '上次下载中断'; }
+    else {
+      const was = r.status;
+      r.status = 'fail'; r.progress = 0; r.phase = '';
+      r.reason = was === 'pending' ? '上次采集未完成（可重试）' : (was === 'wait' ? '上次暂停后未继续（可重试）' : '上次下载中断');
+    }
     recentStartupFixed = true;
   }
   let recentDirty = false;
@@ -2142,9 +2258,9 @@ app.whenReady().then(async () => {
     const e = { rid: 'r' + (++recentSeq) + '_' + Date.now(), at: Date.now(), ...row };
     collectRecent.unshift(e);
     if (collectRecent.length > 4000) {
-      // 超上限时只淘汰末尾非下载中的行，别把正在下载的置顶任务截掉
+      // 超上限时只淘汰末尾非活动状态的行，别把正在下载/待下载/暂停等待的任务截掉
       let drop = collectRecent.length - 1;
-      while (drop > 0 && collectRecent[drop] && collectRecent[drop].status === 'downloading') drop--;
+      while (drop > 0 && collectRecent[drop] && ['downloading', 'pending', 'wait'].includes(collectRecent[drop].status)) drop--;
       collectRecent.splice(drop, 1);
     }
     recentDirty = true;
@@ -2203,7 +2319,7 @@ app.whenReady().then(async () => {
     const ridSet = new Set((Array.isArray(opt.rids) ? opt.rids : []).map(String).filter(Boolean));
     let rows = collectRecent.filter((r) => r && r.awemeId
       && (ridSet.size ? ridSet.has(String(r.rid)) : r.status === 'fail'));
-    if (ridSet.size) rows = rows.filter((r) => r.status === 'fail' || opt.includeDone);
+    if (ridSet.size) rows = rows.filter((r) => r.status === 'fail' || r.status === 'wait' || opt.includeDone);
     const failedAvailable = collectRecent.filter((r) => r && r.awemeId && r.status === 'fail').length;
     rows = rows.slice(0, 100);
     if (!rows.length) return { ok: false, error: '没有可重试的失败下载记录' };
@@ -3271,6 +3387,8 @@ app.whenReady().then(async () => {
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
         let totalWorks = profileWorkCount || 0, totalPages = 0;
         let pageFresh = 0, pageFailed = 0;
+        // maxNew 是「每位UP主」累计上限：之前每页都清零，翻两页就会下到 2×maxNew
+        let newWorksDispatched = 0;
         // 下载单个条目（含多 P 的单个分 P）；由文件级并发池调度，多个条目可同时下载
         const runUnitJob = async ({ it, full, unit, dir, ownSec }) => {
           const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
@@ -3355,10 +3473,10 @@ app.whenReady().then(async () => {
           syncAuthorState();
           pageFresh = 0; pageFailed = 0;
           const pageJobs = [];
-          let pageDispatched = 0;
           let pageExisting = 0;
           for (const it of p.items) {
             if (stopped()) break;
+            if (limit && newWorksDispatched >= limit) { stopAuthor = true; break; }
             // 无论是否跳过/新下载，拿到官方封面地址就回填，旧视频的抽帧缩略图也会被换成UP主上传的封面
             try { if (it.awemeId && it.coverUrl) queueOfficialCover(it.awemeId, it.coverUrl); } catch { }
             const itemSec = String(it.secUid || '').trim();
@@ -3396,7 +3514,6 @@ app.whenReady().then(async () => {
               }
               if (rel === true) collabItems++;
             }
-            if (limit && pageDispatched >= limit) { stopAuthor = true; break; }
             seen++; worksSeen++;
             syncAuthorState();
             // 起始日期之前的视频：帖子按发布时间倒序，连续 3 条都早于起始日期就不再往前翻（置顶除外）
@@ -3411,6 +3528,7 @@ app.whenReady().then(async () => {
             }
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
             const dir = dirFor(authorDirName, it);
+            newWorksDispatched++;
             // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
             await riskWait();
             let parts = [];
@@ -3426,22 +3544,28 @@ app.whenReady().then(async () => {
               : [full];
             for (const unit of units) {
               // 扫描到未下载作品先入下载列表为“待下载”，拿到文件下载槽后再转为“下载中”
-              recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'pending', progress: 0, phase: '', reason: '', kind: 'video', dir: dir.dirRel });
-              pageJobs.push({ it, full, unit, dir, ownSec });
-              pageDispatched++;
+              const pend = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'pending', progress: 0, phase: '', reason: '', kind: 'video', dir: dir.dirRel });
+              pageJobs.push({ it, full, unit, dir, ownSec, entry: pend });
             }
+            // 达到该UP主的累计新采上限：不再翻下一页
+            if (limit && newWorksDispatched >= limit) { stopAuthor = true; break; }
           }
           // 整页的下载任务交给文件级并发池排队，扫描直接继续下一页（流水线）
           if (pageJobs.length) {
             recentSave();
             for (const job of pageJobs) {
+              const markJobStopped = (job) => {
+                if (!job || !job.entry) return;
+                recentUpdate(job.entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
+                recentSave();
+              };
               const jobP = (async () => {
                 await acquireFileSlot();
                 try {
                   await pauseGate();
-                  if (stopped()) return;
+                  if (stopped()) { markJobStopped(job); return; }
                   await riskWait();
-                  if (stopped()) return;
+                  if (stopped()) { markJobStopped(job); return; }
                   await runUnitJob(job);
                 } finally { releaseFileSlot(); }
               })();
@@ -3749,6 +3873,21 @@ app.whenReady().then(async () => {
       const doneSummary = finalizeSummary(err.message);
       return { ok: false, error: err.message, downloaded, skipped, failed, downloadFailed, report, summary: doneSummary, qualityNotice };
     } finally {
+      // 收尾兜底：异常/手动停止时把仍停在下载中/待下载/暂停等待的行改成可重试失败，别永久转圈或卡在“待下载”
+      try {
+        let fixedRow = false;
+        for (const r of collectRecent) {
+          if (!r) continue;
+          if (r.status === 'downloading' || r.status === 'pending') {
+            r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = '下载已中断（可重试）';
+            fixedRow = true;
+          } else if (r.status === 'wait') {
+            r.status = 'fail'; r.progress = 0; r.phase = ''; r.reason = '已手动停止（可在下载列表点重试继续）';
+            fixedRow = true;
+          }
+        }
+        if (fixedRow) recentDirty = true;
+      } catch { }
       recentSave();
       if (collectBlocker) { try { powerSaveBlocker.stop(collectBlocker); } catch { } }
       collectState.running = false;
@@ -3956,11 +4095,12 @@ app.whenReady().then(async () => {
   armWatcher();
   setupDevReload();
   // 后台下载保活：窗口被遮挡/息屏/睡眠唤醒后，若传输连接长时间零字节就主动踢掉重连
-  const kickIfIdle = (reason, threshold = 15000) => {
+  const kickIfIdle = (reason, threshold = 15000, force = false) => {
     try {
       if (!collectState.running || collectState.paused || collectState.stop) return;
+      if (!force && Date.now() - (dy.lastKickAt || 0) < 20000) return;
       const idle = dy.lastNetAt ? (Date.now() - dy.lastNetAt) : Infinity;
-      if (idle < threshold) return;
+      if (!force && idle < threshold) return;
       if ((dy.riskLeft && dy.riskLeft()) > 0) return;
       const active = (dy.activeReqs && dy.activeReqs.size) || 0;
       if (!active) return;
@@ -3968,11 +4108,32 @@ app.whenReady().then(async () => {
       if (n) logActivity('net', `${reason} idle=${Number.isFinite(idle) ? Math.round(idle / 1000) + 's' : 'n/a'} kicked=${n}`);
     } catch { }
   };
-  setInterval(() => kickIfIdle('watchdog', 45000), 15000);
+  // 后台/息屏/被遮挡时，连接可能没断但被压成涓流（几 KB/s）：连续两个 15 秒采样都低于 160KB/s 就主动换连接
+  let slowKickStreak = 0;
+  const kickIfSlow = () => {
+    try {
+      if (!collectState.running || collectState.paused || collectState.stop) return;
+      if (Date.now() - (dy.lastKickAt || 0) < 20000) return;
+      if ((dy.riskLeft && dy.riskLeft()) > 0) return;
+      let lim = 0; try { lim = Number(collectSettings().speedLimitKB) || 0; } catch { }
+      if (lim > 0) return; // 用户主动限速时不干预
+      const active = (dy.activeReqs && dy.activeReqs.size) || 0;
+      if (!active) { slowKickStreak = 0; return; }
+      if (!dy.lastNetAt || Date.now() - dy.lastNetAt > 8000) return; // 零字节交给 kickIfIdle
+      const rate = typeof dy.netRate === 'function' ? dy.netRate(10000) : 0;
+      if (rate < 160 * 1024) slowKickStreak++; else slowKickStreak = 0;
+      if (slowKickStreak >= 2) {
+        slowKickStreak = 0;
+        const n = dy.kickActive('slow');
+        if (n) logActivity('net', `slow rate=${Math.round(rate / 1024)}KB/s kicked=${n}`);
+      }
+    } catch { }
+  };
+  setInterval(() => { kickIfIdle('watchdog', 30000); kickIfSlow(); }, 15000);
   try {
     powerMonitor.on('suspend', () => logActivity('power', 'suspend'));
-    powerMonitor.on('resume', () => { logActivity('power', 'resume'); setTimeout(() => kickIfIdle('resume', 3000), 1200); });
-    powerMonitor.on('unlock-screen', () => { logActivity('power', 'unlock'); setTimeout(() => kickIfIdle('unlock', 3000), 800); });
+    powerMonitor.on('resume', () => { logActivity('power', 'resume'); slowKickStreak = 0; setTimeout(() => kickIfIdle('resume', 0, true), 1200); });
+    powerMonitor.on('unlock-screen', () => { logActivity('power', 'unlock'); slowKickStreak = 0; setTimeout(() => kickIfIdle('unlock', 0, true), 800); });
   } catch { }
   if (win && !win.isDestroyed()) {
     win.on('restore', () => setTimeout(() => kickIfIdle('restore', 5000), 600));
