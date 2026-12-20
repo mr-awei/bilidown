@@ -665,6 +665,16 @@ body.mpv-ov #pOv{visibility:hidden}
 #pQualityTag.p-qtag{position:static;font-size:13px;font-weight:600;line-height:1;padding:0 6px;border:0;background:transparent!important;color:#fff;white-space:nowrap;margin:0;text-shadow:0 1px 2px rgba(0,0,0,.4)}
 #pQualityTag.p-qtag.hidden{display:none!important}
 #pQualityTag.p-qtag::before{content:"·";margin-right:6px;opacity:.5}
+/* 在线画质/音质选择：B站风格右下角浮层（挂在 #pOv 内，mpv 浮层窗口也能同步显示） */
+.vp-menu{position:absolute;right:12px;bottom:76px;width:280px;max-width:calc(100% - 24px);max-height:56%;overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.32);padding:6px 0;z-index:9;color:#18191c;font-size:13px;text-align:left;pointer-events:auto!important}
+.vp-menu-head{padding:7px 16px 6px;font-size:12px;color:#9499a0;font-weight:600;letter-spacing:.5px}
+.vp-mi{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;border:0;background:#fff;color:#18191c!important;padding:9px 16px;text-align:left;cursor:pointer;font:inherit}
+.vp-mi:hover{background:#f1f2f3}
+.vp-mi-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.vp-mi-title{font-size:14px;font-weight:600;line-height:1.35;color:#18191c}
+.vp-mi-sub{font-size:11px;color:#9499a0;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vp-mi-cur .vp-mi-title{color:#00aeec}
+.vp-mi-check{flex:0 0 auto;color:#00aeec;font-size:14px;font-weight:700}
 /* 弹幕栏 */
 .vp-dmbar{display:flex;align-items:center;gap:10px;min-height:54px;padding:10px 0 12px;color:#18191c}
 .vp-watch{font-size:13px;color:#18191c;white-space:nowrap;min-width:92px}

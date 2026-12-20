@@ -1289,7 +1289,8 @@ class Bilibili {
     while ((m = re.exec(xml))) {
       const a = m[1].split(',');
       const text = m[2].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"');
-      out.push({ time: (Number(a[0]) || 0) / 1000, mode: Number(a[1]) || 1, size: Number(a[2]) || 25, color: Number(a[3]) || 16777215, text });
+      // XML 的 p 第一段单位是「秒」（如 12.345），不是毫秒；旧代码误除以 1000 导致所有弹幕挤在前 1 秒内，播放时几乎看不到
+      out.push({ time: Number(a[0]) || 0, mode: Number(a[1]) || 1, size: Number(a[2]) || 25, color: Number(a[3]) || 16777215, text });
     }
     return out;
   }

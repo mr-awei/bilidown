@@ -547,36 +547,92 @@ function loadOnlineDanmaku(w) {
   }).catch(() => { });
 }
 
-async function pickOnlineQuality() {
+// 在线画质/音质：B站风格右下角浮层（不用居中大弹窗；挂在 #pOv 内，mpv 浮层窗口同步克隆）
+let vpMenuAnchor = '';
+function vpMenuSyncOverlay() {
+  try {
+    if (typeof mpvOn !== 'undefined' && mpvOn && typeof mpvPushOverlay === 'function') mpvPushOverlay();
+  } catch { }
+}
+function closeVpStreamMenu() {
+  const m = $('#vpStreamMenu');
+  if (!m || m.classList.contains('hidden')) return;
+  m.classList.add('hidden');
+  m.innerHTML = '';
+  vpMenuAnchor = '';
+  vpMenuSyncOverlay();
+}
+function openVpStreamMenu(title, anchorId, items, onPick) {
+  const m = $('#vpStreamMenu');
+  if (!m) return;
+  // 再点同一个按钮 = 收起
+  if (!m.classList.contains('hidden') && vpMenuAnchor === anchorId) { closeVpStreamMenu(); return; }
+  vpMenuAnchor = anchorId;
+  m.innerHTML = '<div class="vp-menu-head">' + esc(title) + '</div>' + items.map((it, i) =>
+    `<button class="vp-mi${it.cur ? ' vp-mi-cur' : ''}" id="vpStreamItem${i}" data-i="${i}" role="menuitem">` +
+    `<span class="vp-mi-main"><span class="vp-mi-title">${esc(it.title)}</span>` +
+    (it.sub ? `<span class="vp-mi-sub">${esc(it.sub)}</span>` : '') + '</span>' +
+    (it.cur ? '<span class="vp-mi-check">✓</span>' : '') + '</button>').join('');
+  m.classList.remove('hidden');
+  // 右边缘对齐触发按钮（画质/音质按钮），并限制在播放器画面内
+  const pOv = $('#pOv'), btn = $('#' + anchorId);
+  if (pOv && btn) {
+    const pr = pOv.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    const mw = m.offsetWidth || 280;
+    let right = Math.round(pr.right - br.right);
+    right = Math.max(8, Math.min(right, Math.max(8, Math.round(pr.width - mw - 8))));
+    m.style.right = right + 'px';
+  }
+  m.querySelectorAll('.vp-mi').forEach((el) => {
+    el.onclick = (ev) => {
+      ev.stopPropagation();
+      const idx = Number(el.dataset.i);
+      closeVpStreamMenu();
+      try { onPick(idx); } catch { }
+    };
+  });
+  vpMenuSyncOverlay();
+}
+document.addEventListener('click', (e) => {
+  const m = $('#vpStreamMenu');
+  if (!m || m.classList.contains('hidden')) return;
+  const t = e.target;
+  if (t && t.closest && (t.closest('.vp-menu') || t.closest('#qualityBtn') || t.closest('#onlineAudioBtn'))) return;
+  closeVpStreamMenu();
+}, true);
+
+function pickOnlineQuality() {
   const w = playerWork;
   if (!w || !w.online) return;
   const qs = Array.isArray(w.qualities) ? w.qualities : [];
   if (!qs.length) return toast('该视频没有可选画质');
   const items = qs.map((q) => ({
-    title: (q.label || ('画质 ' + q.id)) + (Number(q.id) === Number(w.qualityId) ? '（当前）' : ''),
+    title: q.label || ('画质 ' + q.id),
     sub: [(q.width && q.height) ? `${q.width}×${q.height}` : '', q.codec ? String(q.codec).toUpperCase() : '', q.bandwidth ? (q.bandwidth / 1e6).toFixed(1) + ' Mbps' : ''].filter(Boolean).join(' · '),
+    cur: Number(q.id) === Number(w.qualityId),
   }));
-  const i = await pickModal('选择在线播放画质', items);
-  if (i < 0) return;
-  const q = qs[i];
-  if (!q || Number(q.id) === Number(w.qualityId)) return;
-  return switchOnlineStream({ qn: Number(q.id) });
+  openVpStreamMenu('清晰度', 'qualityBtn', items, (i) => {
+    const q = qs[i];
+    if (!q || Number(q.id) === Number(w.qualityId)) return;
+    switchOnlineStream({ qn: Number(q.id) });
+  });
 }
 
-async function pickOnlineAudio() {
+function pickOnlineAudio() {
   const w = playerWork;
   if (!w || !w.online) return;
   const as = Array.isArray(w.audios) ? w.audios : [];
   if (!as.length) return toast('该视频没有可选音质');
   const items = as.map((a) => ({
-    title: (a.label || '默认音质') + (a.key === w.audioKey ? '（当前）' : ''),
+    title: a.label || '默认音质',
     sub: ['编号 ' + a.id, a.bandwidth ? Math.round(a.bandwidth / 1000) + ' Kbps' : '', a.codec ? String(a.codec).toUpperCase() : ''].filter(Boolean).join(' · '),
+    cur: a.key === w.audioKey,
   }));
-  const i = await pickModal('选择在线播放音质', items);
-  if (i < 0) return;
-  const a = as[i];
-  if (!a || a.key === w.audioKey) return;
-  return switchOnlineStream({ audioKey: a.key });
+  openVpStreamMenu('音质', 'onlineAudioBtn', items, (i) => {
+    const a = as[i];
+    if (!a || a.key === w.audioKey) return;
+    switchOnlineStream({ audioKey: a.key });
+  });
 }
 
 // 在线播放中切换画质/音质：保持当前进度与暂停状态；纯换音质走 mpv 热替换，避免整段重载
@@ -679,6 +735,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   if (typeof stopHoverPreview === 'function') stopHoverPreview();
   if (playerWork && playerWork.id !== w.id) saveProgress(true);
   closeMore();
+  closeVpStreamMenu();
   playerWork = w;
   if (!keepPos) playerQueue = playerQueue.length ? playerQueue : [w];
   $('#player').classList.remove('hidden');
@@ -782,6 +839,7 @@ function closePlayer() {
   playerOpenSeq++;
   onlineSwitchSeq++;
   dmToken++;
+  closeVpStreamMenu();
   saveQueueLS();
   // mpv 原生画面/浮层是独立窗口，关闭播放器时必须显式隐藏，否则残留的 mpv-ov 状态会把后续右键菜单送到已关闭的浮层
   try { if (typeof closeCtx === 'function') closeCtx(); } catch { }

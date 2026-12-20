@@ -1255,9 +1255,11 @@ class Library {
     return hdr + list.map((x, i) => {
       const mode = Number(x.mode) || 1;
       const y = 60 + ((i * 53) % Math.max(1, maxY - 60));
-      const anim = (mode === 4) ? '{\\an8}' : ((mode === 5) ? '{\\an2}' : `{\\move(1920,${y},-300,${y})}`);
+      const anim = (mode === 4) ? '{\\an2}' : ((mode === 5) ? '{\\an8}' : `{\\move(1920,${y},-300,${y})}`);
       const dur = (mode === 4 || mode === 5) ? 4 : Math.max(4, Math.min(12, 12 - Number(x.time || 0) % 4));
-      return `Dialogue: 1,${ts(x.time)},${ts(Number(x.time || 0) + dur)},Default,,${anim}${String(x.text).replace(/\r?\n/g, ' ').replace(/[{}]/g, '')}`;
+      // Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+      // 旧代码写成 Default,,{tags}text：少 4 个字段，text 被当成 MarginL，libass 解析不到正文 → 所有 ASS 弹幕/字幕都不显示
+      return `Dialogue: 1,${ts(x.time)},${ts(Number(x.time || 0) + dur)},Default,,0,0,0,,${anim}${String(x.text).replace(/\r?\n/g, ' ').replace(/[{}]/g, '')}`;
     }).join('\n');
   }
 
