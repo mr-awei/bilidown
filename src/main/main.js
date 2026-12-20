@@ -19,6 +19,7 @@ app.setName('bilidown');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('enable-smooth-scrolling');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess');
 // 下载/采集主进程提权，避免窗口被遮挡或后台时被 Windows 降级调度
 try { os.setPriority(process.pid, os.constants.priority.PRIORITY_HIGH); } catch { }

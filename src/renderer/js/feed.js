@@ -62,7 +62,10 @@ class VirtualFeed {
     this.gap = 16;
     this.renderedTotal = -1;
     this.renderedCols = -1;
-    this.onScroll = () => this.scroll();
+    this.onScroll = () => {
+      if (this.scrollRaf || this.destroyed) return;
+      this.scrollRaf = requestAnimationFrame(() => { this.scrollRaf = 0; this.scroll(); });
+    };
     // 复用同一 #vgrid 重新建 feed（首页“换一批”）时先清掉旧卡片，否则旧节点不在新 feed 的 rendered 表里，
     // 会永久残留并与新卡片叠在同一位置，刷新几次就出现文字/封面重叠花屏
     const oldGrid = pageEl.querySelector('#vgrid');
@@ -72,6 +75,7 @@ class VirtualFeed {
   }
   destroy() {
     this.destroyed = true;
+    if (this.scrollRaf) { cancelAnimationFrame(this.scrollRaf); this.scrollRaf = 0; }
     this.page.removeEventListener('scroll', this.onScroll);
     for (const el of this.rendered.values()) { try { el.remove(); } catch { } }
     this.rendered.clear();

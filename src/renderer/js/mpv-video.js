@@ -30,6 +30,7 @@ let mpvStAt = 0;         // 上次推送进度状态的时间
 let mpvRangeAt = 0;      // 最近一次滑块操作时间（拖动中不能重建浮层 DOM）
 let mpvShown = false;
 let mpvTickAt = 0;
+let mpvTickRaf = 0;
 let mpvNativeSrc = null;
 
 // ---------------- 启动与接管 ----------------
@@ -64,7 +65,8 @@ async function mpvInit() {
     toast('播放内核异常，已回退内置播放器：' + msg);
     mpvShutdown();
   });
-  requestAnimationFrame(mpvTick);
+  // 只在作品页打开期间跑同步循环，列表等其它页面不再常驻 60fps rAF 抢渲染资源
+  mpvKick();
   console.log('[mpv] 播放内核就绪：' + (info.bin || 'mpv'));
 }
 
@@ -357,8 +359,17 @@ function mpvOnInput(e) {
 
 // ---------------- 画面矩形：贴着视频内容走 ----------------
 
-function mpvTick(ts) {
+function mpvKick() {
   if (!mpvOn) return;
+  const p = $('#player');
+  if (!p || p.classList.contains('hidden')) return;
+  if (!mpvTickRaf) mpvTickRaf = requestAnimationFrame(mpvTick);
+}
+function mpvTick(ts) {
+  mpvTickRaf = 0;
+  if (!mpvOn) return;
+  const player = $('#player');
+  if (!player || player.classList.contains('hidden')) return;
   // 每帧（~16ms）跟一次画面矩形：切换全屏/比例时视频窗口贴着新布局走，不再隔 60ms 才追一帧造成跳变
   if (!mpvTickAt || ts - mpvTickAt >= 16) {
     mpvTickAt = ts;
@@ -368,7 +379,7 @@ function mpvTick(ts) {
       if (ts - mpvStAt > 250) { mpvStAt = ts; mpvPushState(); }
     }
   }
-  requestAnimationFrame(mpvTick);
+  mpvTickRaf = requestAnimationFrame(mpvTick);
 }
 
 // ---------------- 浮层同步：中间组件画在画面窗口里（画面之上） ----------------

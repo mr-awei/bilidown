@@ -22,6 +22,55 @@ let autoScan = false;
 let searchHistOpen = false;
 const TASKS = new Map();
 
+// 全局平滑滚轮：所有页面/弹层共用一个 rAF 缓动，避免滚轮一格一格硬跳
+const SMOOTH_SCROLL = new WeakMap();
+function findScrollHost(target) {
+  let el = target && target.nodeType === 1 ? target : (target && target.parentElement);
+  while (el && el !== document.body && el !== document.documentElement) {
+    const cs = getComputedStyle(el);
+    const oy = cs.overflowY;
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1) return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+function smoothScrollBy(el, delta) {
+  const max = Math.max(0, el.scrollHeight - el.clientHeight);
+  let st = SMOOTH_SCROLL.get(el);
+  if (!st) { st = { target: el.scrollTop, raf: 0, last: el.scrollTop }; SMOOTH_SCROLL.set(el, st); }
+  if (!st.raf) { st.target = el.scrollTop; st.last = el.scrollTop; }
+  st.target = Math.max(0, Math.min(max, st.target + delta));
+  if (st.raf) return;
+  const step = () => {
+    // 外部改了滚动位置（切页、键盘、拖滚动条）就立刻停手，避免把页面又拽回去
+    if (Math.abs(el.scrollTop - st.last) > 2) { st.raf = 0; SMOOTH_SCROLL.delete(el); return; }
+    const diff = st.target - el.scrollTop;
+    if (Math.abs(diff) < 0.6) { el.scrollTop = st.target; st.raf = 0; st.last = el.scrollTop; return; }
+    const move = diff * 0.28;
+    el.scrollTop += Math.abs(move) < 1 ? Math.sign(diff) : move;
+    st.last = el.scrollTop;
+    st.raf = requestAnimationFrame(step);
+  };
+  st.raf = requestAnimationFrame(step);
+}
+window.addEventListener('wheel', (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.shiftKey) return;
+  if (document.fullscreenElement) return; // 全屏播放器滚轮是调音量，由播放页自己处理
+  const t = e.target;
+  if (t && t.closest && t.closest('input,textarea,select,[contenteditable="true"]')) return;
+  let dy = Number(e.deltaY) || 0;
+  if (e.deltaMode === 1) dy *= 40;
+  else if (e.deltaMode === 2) dy *= 800;
+  // 触控板细步长交给原生滚动；鼠标滚轮（一格约 100）走缓动
+  if (Math.abs(dy) < 30 || Math.abs(e.deltaX || 0) > Math.abs(dy)) return;
+  const host = findScrollHost(t);
+  if (!host) return;
+  const max = host.scrollHeight - host.clientHeight;
+  if ((dy > 0 && host.scrollTop >= max - 1) || (dy < 0 && host.scrollTop <= 1)) return;
+  e.preventDefault();
+  smoothScrollBy(host, dy);
+}, { passive: false });
+
 // 换页清理：页面自己注册的事件退订 / 定时器 / 全局监听，离开路由时统一执行一次
 const LEAVE_CLEANUPS = [];
 function onLeave(fn) { if (typeof fn === 'function') LEAVE_CLEANUPS.push(fn); }

@@ -917,6 +917,7 @@ function openPlayer(w, keepPos = false, refetched = false, shellOnly = false) {
   if (!keepPos) playerQueue = playerQueue.length ? playerQueue : [w];
   $('#player').classList.remove('hidden');
   document.body.classList.add('playing');
+  if (typeof mpvKick === 'function') mpvKick();
   $('#queuePanel').classList.add('hidden');
   $('#vpSiteBtn').classList.toggle('hidden', !biliWorkUrl(w));
   $('#dyJumpBtn').classList.toggle('hidden', !biliWorkUrl(w));

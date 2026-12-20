@@ -441,12 +441,7 @@ $('#player').addEventListener('wheel', (e) => {
     }
     return;
   }
-  if (e.isTrusted) return; // 主窗口原生滚轮：交给浏览器正常滚动
-  const player = $('#player');
-  if (player && player.scrollHeight > player.clientHeight + 2) {
-    e.preventDefault();
-    player.scrollTop += e.deltaY || 0;
-  }
+  // 普通滚动交给 core.js 的全局平滑滚轮处理（包括 mpv 浮层转回来的非可信 wheel）
 }, { passive: false });
 setVolume(savedVolume());
 // 兜底：万一 click 被别的层吞掉，按下就退出
