@@ -1227,11 +1227,20 @@ class Bilibili {
     });
   }
 
-  // 分 P 列表
+  // 分 P 列表：pagelist 偶发风控/空响应时回退稿件详情里的 pages，避免多 P 稿件被误当成单 P 只下 P1
   pages(bvid) {
     return this.enqueue(async () => {
-      const rows = await this.http('/x/player/pagelist', { bvid }).catch(() => null);
-      return (rows || []).map((p) => ({ cid: p.cid, page: p.page, part: p.part || '', duration: p.duration || 0 }));
+      const raw = String(bvid || '').trim();
+      const q = /^av\d+$/i.test(raw) ? { aid: raw.replace(/^av/i, '') } : { bvid: raw };
+      let rows = await this.http('/x/player/pagelist', q).catch(() => null);
+      if (!Array.isArray(rows) || !rows.length) {
+        const d = await this.http('/x/web-interface/view', q).catch(() => null);
+        if (d && Array.isArray(d.pages) && d.pages.length) rows = d.pages;
+        else if (d && d.cid) rows = [{ cid: d.cid, page: 1, part: '', duration: d.duration || 0 }];
+      }
+      const out = (rows || []).map((p) => ({ cid: Number(p.cid) || 0, page: Number(p.page) || 0, part: p.part || '', duration: Number(p.duration) || 0 }))
+        .filter((p) => p.cid);
+      return out.sort((a, b) => (a.page || 0) - (b.page || 0));
     });
   }
 
@@ -1711,7 +1720,8 @@ function normalizeUser(c) {
 // 空间列表条目
 function normalizeSpaceItem(v) {
   return {
-    awemeId: v.bvid, aid: v.aid, cid: 0,
+    awemeId: v.bvid, aid: v.aid, cid: Number(v.cid) || 0,
+    videos: Number(v.videos) || 0,
     desc: v.title || v.description || '', title: v.title || v.description || '',
     createTime: (v.pubdate || v.created || 0) * 1000,
     durationMs: parseBiliDuration(v.length || v.duration) * 1000,

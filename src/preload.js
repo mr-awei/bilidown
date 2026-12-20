@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('idy', {
   authors: (opt) => ipcRenderer.invoke('authors:list', opt),
   author: (id) => ipcRenderer.invoke('authors:get', id),
   work: (id) => ipcRenderer.invoke('works:get', id),
+  workParts: (bvid) => ipcRenderer.invoke('works:parts', bvid),
   probeAudio: (id) => ipcRenderer.invoke('work:audio', id),
   search: (text, opt) => ipcRenderer.invoke('works:search', text, opt),
   toggleFav: (id) => ipcRenderer.invoke('fav:toggle', id),

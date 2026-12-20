@@ -157,7 +157,9 @@ function biliWorkUrl(w) {
   const raw = String((w && (w.bvid || w.dyId)) || '').trim();
   if (!raw) return '';
   if (/^https?:\/\//i.test(raw)) return raw;
-  return 'https://www.bilibili.com/video/' + (/^\d+$/.test(raw) ? 'av' + raw : raw);
+  const base = 'https://www.bilibili.com/video/' + (/^\d+$/.test(raw) ? 'av' + raw : raw);
+  const pn = Number(workPartNo(w)) || 0;
+  return base + (pn > 1 ? '?p=' + pn : '');
 }
 $('#dyJumpBtn').onclick = () => {
   closeMore();

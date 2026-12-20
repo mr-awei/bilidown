@@ -223,6 +223,49 @@ function biliBvOf(w) {
   return m ? m[0] : '';
 }
 
+function workPartNo(w) {
+  if (!w) return 0;
+  const ex = Number(w.partNo) || 0;
+  if (ex) return ex;
+  const fn = String(w.filename || '');
+  let m = /.*_P(\d+)(?=\D|$)/i.exec(fn);
+  if (m) return Number(m[1]) || 0;
+  m = /\sP(\d+)(?=\s|$)/i.exec(String(w.title || w.desc || ''));
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+// 本地分P补齐 cid：旧下载文件没有 cid，按稿件 pages 的 P 序号对上；无 P 标记的多P旧文件视为 P1
+function syncWorkCid(w) {
+  if (!w || w.online || w.remote || !w._bili) return;
+  const pages = Array.isArray(w._bili.pages) ? w._bili.pages : [];
+  if (!pages.length) return;
+  let pno = workPartNo(w);
+  if (pno && !Number(w.partNo)) w.partNo = pno;
+  if (pages.length > 1 && !pno) { pno = 1; w.partNo = 1; }
+  const pg = pno ? pages.find((p) => Number(p.page) === pno) : (pages.length === 1 ? pages[0] : null);
+  if (pg && !Number(w.cid)) w.cid = Number(pg.cid) || 0;
+}
+
+function loadWorkParts(w) {
+  if (!w || w.online || w.remote) return Promise.resolve([]);
+  if (Array.isArray(w._parts)) return Promise.resolve(w._parts);
+  if (w._partsPromise) return w._partsPromise;
+  const bv = biliBvOf(w);
+  if (!bv || !window.idy.workParts) return Promise.resolve([]);
+  const target = w;
+  target._partsPromise = window.idy.workParts(bv).then((rows) => {
+    if (Array.isArray(rows)) target._parts = rows;
+    return target._parts || [];
+  }).catch(() => []).finally(() => {
+    target._partsPromise = null;
+    if (typeof playerWork !== 'undefined' && playerWork && playerWork.id === target.id) {
+      if (playerWork !== target && Array.isArray(target._parts)) playerWork._parts = target._parts;
+      renderVpPages(playerWork);
+    }
+  });
+  return target._partsPromise;
+}
+
 // 观看进度键：在线视频按稿件+分P 分开记，切 P 不会串进度；本地稿件保持原 id 兼容旧记录
 function watchKeyOf(w) {
   if (!w) return '';
@@ -325,6 +368,7 @@ function loadVideoInfo(w) {
   const hit = videoInfoCache.get(bv);
   if (hit && Date.now() - hit.at < 10 * 60 * 1000) {
     w._bili = hit.data;
+    syncWorkCid(w);
     renderPlayerInfo(w);
     return;
   }
@@ -336,6 +380,7 @@ function loadVideoInfo(w) {
     if (!playerWork || playerWork.id !== w.id) return;
     playerWork._bili = r;
     if (!playerWork.biliMid && r.owner && r.owner.mid) playerWork.biliMid = r.owner.mid;
+    syncWorkCid(playerWork);
     renderPlayerInfo(playerWork);
   }).catch(() => { }).finally(() => { w._biliLoading = false; });
 }
@@ -501,18 +546,48 @@ function renderVpPages(w) {
   const season = b.season && b.season.title ? b.season : null;
   if (pages.length <= 1 && !season) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   box.classList.remove('hidden');
-  const cur = Number(w.cid || b.cid || 0);
+  const isLocal = !w.online && !w.remote;
+  const curCid = Number(w.cid || b.cid || 0);
+  let curPage = 0;
+  if (curCid) {
+    const hitPg = pages.find((p) => Number(p.cid) === curCid);
+    if (hitPg) curPage = Number(hitPg.page) || 0;
+  }
+  if (!curPage) curPage = workPartNo(w);
+  if (!curPage && isLocal && pages.length > 1) curPage = 1;
+  const localByPage = new Map();
+  const partsKnown = isLocal && Array.isArray(w._parts);
+  if (isLocal) {
+    for (const r of (Array.isArray(w._parts) ? w._parts : [])) {
+      let pn = workPartNo(r);
+      if (!pn && pages.length > 1) pn = 1;
+      if (!pn) continue;
+      const prev = localByPage.get(pn);
+      if (!prev || (Number(r.size) || 0) > (Number(prev.size) || 0)) localByPage.set(pn, r);
+    }
+    // 当前文件本身就是本地分P：即使列表接口还没回来也先显示为已下载
+    const ownP = workPartNo(w) || (pages.length > 1 ? 1 : 0);
+    if (ownP && !localByPage.has(ownP)) localByPage.set(ownP, w);
+  }
   const parts = [];
   if (season) parts.push('<div class="vp-sec-title">合集 · ' + esc(season.title) + (season.epCount ? ' <span>' + Number(season.epCount) + '集</span>' : '') + '</div>');
   if (pages.length > 1) {
     parts.push('<div class="vp-sec-title">视频选集 <span>' + pages.length + 'P</span></div><div class="vp-pages-list">'
-      + pages.map((p) => '<button class="vp-page-item' + ((Number(p.cid) === cur) ? ' on' : '') + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + Number(p.page) + '"><b>P' + Number(p.page) + '</b><span>' + esc(p.part || '') + '</span><em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>').join('')
+      + pages.map((p, idx) => {
+        const pno = Number(p.page) || idx + 1;
+        const on = curPage ? (pno === curPage) : (curCid && Number(p.cid) === curCid);
+        const hasLocal = localByPage.has(pno);
+        const cls = 'vp-page-item' + (on ? ' on' : '');
+        const badge = isLocal && partsKnown && !hasLocal ? '<i class="vp-page-dl off">未下载</i>' : '';
+        return '<button class="' + cls + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + pno + '" title="' + (isLocal ? (hasLocal ? '本地已下载' : (partsKnown ? '尚未下载到本地' : '')) : '') + '"><b>P' + pno + '</b><span>' + esc(p.part || '') + '</span>' + badge + '<em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>';
+      }).join('')
       + '</div>');
   }
   box.innerHTML = parts.join('');
-  $$('#vpPages .vp-page-item').forEach((el) => el.onclick = () => {
+  $$('#vpPages .vp-page-item').forEach((el) => el.onclick = async () => {
     const cid = Number(el.dataset.pcid) || 0;
-    if (!cid || cid === cur) return toast('正在播放这一P');
+    const pno = Number(el.dataset.ppage) || 0;
+    if (pno === curPage && (!curCid || cid === curCid)) return toast('正在播放这一P');
     // 切 P 前先按旧 cid 保存观看进度和弹幕/字幕状态
     saveProgress(true);
     try { if (typeof mpvOn !== 'undefined' && mpvOn) window.idy.mpv.clearSecondarySub().catch(() => { }); } catch { }
@@ -526,19 +601,34 @@ function renderVpPages(w) {
       w.ccLan = '';
       w._ccAttached = 0;
       w.cid = cid;
+      w.partNo = pno;
       resolveOnlineWork(w);
-    } else {
-      // 本地下载文件只有当前分 P；有 BV 号时其他 P 按 B 站在线流播放，和 B 站选集逻辑一致；
-      // 用副本播放，不污染队列里的本地条目，切回上一P仍播放本地文件
-      const bv = biliBvOf(w);
-      if (!bv) return toast('本地文件为当前分P，且缺少BV号无法切到其他分P');
-      const next = {
-        ...w, bvid: bv, dyId: bv, cid, online: true, remote: true, media: '',
-        _resumeMs: 0, _dmLoad: (w._dmLoad || 0) + 1, _dmAttached: 0,
-        dmFile: '', dmLoaded: false, ccFile: '', ccLan: '', _ccAttached: 0,
-      };
-      resolveOnlineWork(next);
+      return;
     }
+    // 本地多P作品：优先切到已下载的本地分P文件（不是重新在线流播）
+    let row = localByPage.get(pno);
+    if (!row && !Array.isArray(w._parts)) {
+      await loadWorkParts(w);
+      if (!playerWork || playerWork.id !== w.id) return;
+      row = (w._parts || []).find((r) => (workPartNo(r) || (pages.length > 1 ? 1 : 0)) === pno);
+    }
+    if (row) {
+      if (row.id === w.id) return toast('正在播放这一P');
+      const next = { ...row, partNo: pno, cid, _bili: w._bili, _parts: w._parts };
+      syncWorkCid(next);
+      openPlayer(next);
+      return;
+    }
+    // 未下载的分P：保留在线播放兜底，和 B 站选集逻辑一致
+    const bv = biliBvOf(w);
+    if (!bv) return toast('本地缺少该分P，且缺少BV号无法在线播放');
+    toast('该分P尚未下载到本地，已切换为在线播放');
+    const next = {
+      ...w, bvid: bv, dyId: bv, cid, partNo: pno, online: true, remote: true, media: '',
+      _resumeMs: 0, _dmLoad: (w._dmLoad || 0) + 1, _dmAttached: 0,
+      dmFile: '', dmLoaded: false, ccFile: '', ccLan: '', _ccAttached: 0,
+    };
+    resolveOnlineWork(next);
   });
 }
 
@@ -562,6 +652,7 @@ function renderPlayerInfo(w) {
   renderVpDesc(w);
   renderVpActions(w);
   renderVpOwner(w);
+  loadWorkParts(w);
   renderVpPages(w);
   renderVpStaff(w);
   if (w._biliState && w._biliState.loaded) applyBiliState(w, w._biliState);

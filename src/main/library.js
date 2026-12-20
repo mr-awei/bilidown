@@ -977,6 +977,14 @@ class Library {
     return work;
   }
 
+  // 同一稿件的全部分 P 本地文件（按 P 序号排序），作品页选集切换本地文件用
+  workParts(bvid) {
+    const id = String(bvid || '').trim();
+    if (!id) return [];
+    const rows = this.db.prepare("SELECT * FROM work WHERE douyin_id=? AND status='ok' AND kind='video'").all(id);
+    return rows.map(mapWork).sort((a, b) => (Number(a.partNo) || 0) - (Number(b.partNo) || 0) || String(a.filename || '').localeCompare(String(b.filename || '')));
+  }
+
   // UP主库：支持搜索、排序、只看已关注、只看有新视频，并返回真实总数（虚拟分组「我的点赞/我的收藏」不算UP主）
   listAuthors({ offset = 0, limit = 60, q: kw = '', sort = 'recent', subscribedOnly = false, hasNew = false } = {}) {
     const like = '%' + String(kw || '').trim() + '%';
@@ -1510,11 +1518,15 @@ class Library {
     const ct = item.createTime || Date.now();
     const yq = [Number(opts.year) || 0, Number(opts.quarter) || 0];
     // 路径长度保护：Windows 单路径超过 ~260 字符时 fs 写/ffmpeg 都会失败，超长就缩短标题
-    let fileName = base + (mediaMode === 'audio' ? '.m4a' : '.mp4');
+    const partSuffix = item.partNo ? '_P' + item.partNo : '';
+    const mediaExt = mediaMode === 'audio' ? '.m4a' : '.mp4';
+    let fileName = base + mediaExt;
     const maxNameLen = 240 - outDir.length;   // 预留 ".part" / ".aria2" 等后缀
     if (fileName.length > maxNameLen && maxNameLen >= 24) {
-      const cut = Math.max(8, maxNameLen - awemeId.length - 6);
-      fileName = base.slice(0, cut).trim() + (mediaMode === 'audio' ? '.m4a' : '.mp4');
+      // 截短标题时必须保留 _P{n} 后缀，否则多P并发会写到同一个文件名互相覆盖
+      const cut = Math.max(8, maxNameLen - awemeId.length - 6 - partSuffix.length);
+      const stem = partSuffix && base.endsWith(partSuffix) ? base.slice(0, -partSuffix.length) : base;
+      fileName = stem.slice(0, cut).trim() + partSuffix + mediaExt;
     }
     const file = path.join(outDir, fileName);
     const fileNameBase = fileName.replace(/\.(mp4|m4a)$/i, '');
@@ -3815,10 +3827,19 @@ function audioLabelFromCodec(codecs) {
   return '';
 }
 
+function workPartNo(w) {
+  const fn = String((w && w.filename) || '');
+  let m = /.*_P(\d+)(?=\D|$)/i.exec(fn);
+  if (m) return Number(m[1]) || 0;
+  m = /\sP(\d+)(?=\s|$)/i.exec(String((w && (w.title || w.dy_desc)) || ''));
+  return m ? Number(m[1]) || 0 : 0;
+}
+
 function mapWork(w) {
   return {
     id: w.id, authorId: w.author_id, author: w.author_name, douyinId: w.douyin_id,
     kind: w.kind, title: w.title, desc: w.dy_desc || '', dyId: w.douyin_id,
+    partNo: workPartNo(w),
     filename: w.filename, relPath: w.rel_path, absPath: w.abs_path,
     size: w.size, mtime: w.mtime, durationMs: w.duration_ms || w.dy_duration_ms || 0, width: w.width, height: w.height,
     qualityId: w.quality_id || 0,

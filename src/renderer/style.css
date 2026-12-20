@@ -763,6 +763,10 @@ body.mpv-ov #pOv{visibility:hidden}
 .vp-page-item:hover{border-color:#b8e8ff;color:#00aeec}
 .vp-page-item.on{border-color:#00aeec;background:#f2fbff;color:#00aeec}
 .vp-page-item.on em{color:#00aeec}
+.vp-page-dl{font-style:normal;font-size:11px;line-height:16px;padding:0 5px;border-radius:4px;background:#e9f9f1;color:#00a86b;white-space:nowrap}
+.vp-page-dl.off{background:#f1f2f3;color:#9499a0}
+.vp-page-item.on .vp-page-dl{background:#e3f6fd;color:#00aeec}
+.vp-page-item.on .vp-page-dl.off{background:#f1f2f3;color:#9499a0}
 .vp-staff-list{display:flex;flex-wrap:wrap;gap:10px}
 .vp-staff-item{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:17px;background:#f6f7f8;font-size:13px;color:#61666d}
 .vp-staff-item .avatar{width:22px;height:22px;font-size:10px}

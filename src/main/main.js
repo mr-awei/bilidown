@@ -812,6 +812,7 @@ app.whenReady().then(async () => {
   rpc('authors:list', (_e, opt) => lib.listAuthors(opt || {}));
   rpc('authors:get', (_e, id) => lib.getAuthor(id));
   rpc('works:get', (_e, id) => lib.getWork(id));
+  rpc('works:parts', (_e, bvid) => lib.workParts(bvid));
   rpc('work:audio', (_e, id) => lib.probeAudio(id));
   rpc('works:search', (_e, text, opt) => lib.search(text, opt || {}));
   rpc('feed:start', (_e, opt) => lib.startFeed(opt || {}));
@@ -3281,22 +3282,45 @@ app.whenReady().then(async () => {
       if (!row || !row.abs_path) return false;
       return fs.existsSync(row.abs_path);
     };
+    // 本地已落盘的分 P 序号：库里按同一稿件查全部行（文件名 _P{n}；无标记视为单P/P1）
+    const localPartSet = (awemeId) => {
+      const set = new Set();
+      try {
+        const rows = lib.db.prepare("SELECT filename,abs_path FROM work WHERE douyin_id=? AND status='ok'").all(String(awemeId)) || [];
+        for (const r of rows) {
+          if (!r || !r.abs_path || !fs.existsSync(r.abs_path)) continue;
+          const m = /.*_P(\d+)(?=\D|$)/i.exec(String(r.filename || ''));
+          set.add(m ? Number(m[1]) || 1 : 0);
+        }
+      } catch { }
+      return set;
+    };
     // 索引可能还没扫到刚下/外部工具放进去的文件：再按UP主目录里的「ID_…」文件名查重（含年份/季度子目录）
     const diskIdCache = new Map();
+    const diskPartCache = new Map();
     const diskIdsFor = (authorDirName) => {
       if (diskIdCache.has(authorDirName)) return diskIdCache.get(authorDirName);
       const set = new Set();
+      const partsMap = new Map();
       const walk = (dir, depth) => {
         let es; try { es = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const e of es) {
           // 文件名里的 BV/av 号可能出现在任意位置（模板如 %Desc_%ID），不能只匹配开头
           const m = e.name.match(/(BV[0-9A-Za-z]{8,}|av\d{6,})/);
-          if (m) set.add(m[1]);
+          if (m) {
+            const id = m[1];
+            set.add(id);
+            const pm = /.*_P(\d+)(?=\D|$)/i.exec(e.name);
+            const pset = partsMap.get(id) || new Set();
+            pset.add(pm ? Number(pm[1]) || 1 : 0);
+            partsMap.set(id, pset);
+          }
           if (e.isDirectory() && depth < 4) walk(path.join(dir, e.name), depth + 1);
         }
       };
       walk(path.join(lib.sourceRoot, authorDirName), 0);
       diskIdCache.set(authorDirName, set);
+      diskPartCache.set(authorDirName, partsMap);
       return set;
     };
     // —— 采集设置过滤（采集条件：日期区间 / 时长）——
@@ -3471,6 +3495,7 @@ app.whenReady().then(async () => {
         const dirHint = (t.dirHint && !/[\\/]/.test(t.dirHint)) ? t.dirHint : existingAuthorDir(t.secUid, authorName);
         const authorDirName = dirHint || Library.safeName(authorName || 'B站下载') || 'B站下载';
         const diskIds = skipExisting ? diskIdsFor(authorDirName) : null;
+        const diskParts = skipExisting ? (diskPartCache.get(authorDirName) || new Map()) : null;
         let profileWorkCount = null;
         // 先核验UP主绑定，MID 挂错人就直接停，绝不把别人的视频下进这个UP主目录
         if (t.id && t.secUid) {
@@ -3516,8 +3541,8 @@ app.whenReady().then(async () => {
         let newWorksDispatched = 0;
         // 下载单个条目（含多 P 的单个分 P）；由文件级并发池调度，多个条目可同时下载
         const runUnitJob = async ({ it, full, unit, dir, ownSec }) => {
-          const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
-          logActivity('dl', `start ${authorName} ${it.awemeId} p${unit.page || 1} ${String(unit.desc || it.title || '').slice(0, 60)}`);
+          const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', partNo: Number(unit.partNo) || 0, cid: Number(unit.cid) || 0, durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
+          logActivity('dl', `start ${authorName} ${it.awemeId} p${unit.partNo || unit.page || 1} ${String(unit.desc || it.title || '').slice(0, 60)}`);
           let lastPct = -1, lastAt = 0;
           const onProg = (p) => {
             if (!p) return;
@@ -3539,6 +3564,11 @@ app.whenReady().then(async () => {
             const res = await downloadOne(unit, dir, ownSec, true, onProg);
             downloaded++; fresh++; pageFresh++; syncAuthorState();
             if (diskIds) diskIds.add(String(it.awemeId));
+            if (diskParts) {
+              const ps = diskParts.get(String(it.awemeId)) || new Set();
+              ps.add(Number(unit.partNo) || 0);
+              diskParts.set(String(it.awemeId), ps);
+            }
             recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
             logActivity('dl', `done ${authorName} ${it.awemeId}`);
           } catch (err) {
@@ -3648,28 +3678,48 @@ app.whenReady().then(async () => {
             } else oldStreak = 0;
             const why = filterReason(it);
             if (why) { skipped++; continue; }
-            if (skipExisting && (hasLocal(it.awemeId) || (diskIds && diskIds.has(String(it.awemeId))))) {
-              skipped++; pageExisting++; continue;
-            }
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
             const dir = dirFor(authorDirName, it);
-            newWorksDispatched++;
             // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
             await riskWait();
+            // 先拿分P列表：多P稿件不管新老记录都要按全部P拆任务；分P接口失败会回退详情 pages
+            // 空间列表若明确 videos===1 就不额外打分P接口，减少采集请求量
+            const knownSingle = Number(it.videos) === 1;
             let parts = [];
-            try { parts = await dy.pages(it.awemeId); } catch { parts = []; }
+            if (!knownSingle) {
+              try { parts = await dy.pages(it.awemeId); } catch { parts = []; }
+              if ((!parts || !parts.length) && Array.isArray(it.pages)) parts = it.pages;
+            }
             if (parts.length === 1 && parts[0].cid) full.cid = parts[0].cid;
-            // 多 P 稿件：采集路径也全部分 P 下载
-            const units = parts.length > 1
+            const numbered = parts.length > 1;
+            const allUnits = numbered
               ? parts.map((pg) => ({
                 ...full, cid: pg.cid, partNo: pg.page, partName: pg.part,
                 desc: `${full.desc || ''} P${pg.page}${pg.part ? ' ' + pg.part : ''}`.trim(),
                 durationMs: Number(pg.duration) ? pg.duration * 1000 : full.durationMs,
               }))
               : [full];
+            let units = allUnits;
+            if (skipExisting) {
+              const dbParts = localPartSet(it.awemeId);
+              const diskSet = diskParts ? diskParts.get(String(it.awemeId)) : null;
+              const hasPart = (n) => {
+                const p = Number(n) || 0;
+                return dbParts.has(p) || (p === 1 && dbParts.has(0)) || !!(diskSet && (diskSet.has(p) || (p === 1 && diskSet.has(0))));
+              };
+              if (!numbered) {
+                if (hasPart(0) || hasPart(1)) { skipped++; pageExisting++; continue; }
+              } else {
+                // 已经下过部分分P的多P稿件：只补缺失分P，全部本地已有才跳过
+                const missing = allUnits.filter((u) => !hasPart(Number(u.partNo) || 0));
+                if (!missing.length) { skipped++; pageExisting++; continue; }
+                units = missing;
+              }
+            }
+            newWorksDispatched++;
             for (const unit of units) {
               // 扫描到未下载作品先入下载列表为“待下载”，拿到文件下载槽后再转为“下载中”
-              const pend = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'pending', progress: 0, phase: '', reason: '', kind: 'video', dir: dir.dirRel });
+              const pend = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', partNo: Number(unit.partNo) || 0, cid: Number(unit.cid) || 0, durationMs: unit.durationMs || 0, status: 'pending', progress: 0, phase: '', reason: '', kind: 'video', dir: dir.dirRel });
               pageJobs.push({ it, full, unit, dir, ownSec, entry: pend });
             }
             // 达到该UP主的累计新采上限：不再翻下一页
@@ -3902,6 +3952,7 @@ app.whenReady().then(async () => {
           const partSel = Number(t.part) || Number(pick && pick.part) || 0;
           let parts = [];
           try { parts = await dy.pages(item.awemeId); } catch { parts = []; }
+          if ((!parts || !parts.length) && Array.isArray(item.pages)) parts = item.pages;
           if (partSel) parts = parts.filter((p) => Number(p.page) === Number(partSel));
           if (partSel && !parts.length) { failed++; downloadFailed++; recentSave(); push({ target: t.raw, ok: false, reason: '没有第 ' + partSel + ' 分 P' }); finishTarget(); continue; }
           const numberedParts = !!partSel || parts.length > 1;
@@ -3910,8 +3961,13 @@ app.whenReady().then(async () => {
           const hasLocalPart = (partNo) => {
             if (!numberedParts) return hasLocal(item.awemeId);
             const rows = lib.db.prepare("SELECT filename,abs_path FROM work WHERE douyin_id=? AND status='ok'").all(String(item.awemeId)) || [];
-            const tag = '_P' + Number(partNo);
-            return rows.some((r) => r && r.abs_path && String(r.filename || '').includes(tag) && fs.existsSync(r.abs_path));
+            const want = Number(partNo) || 0;
+            return rows.some((r) => {
+              if (!r || !r.abs_path || !fs.existsSync(r.abs_path)) return false;
+              const pm = /.*_P(\d+)(?=\D|$)/i.exec(String(r.filename || ''));
+              const rp = pm ? Number(pm[1]) || 0 : 0;
+              return rp === want || (want === 1 && rp === 0);
+            });
           };
           if (skipExisting && !isPartPath && hasLocal(item.awemeId)) { push({ target: t.raw, ok: true, skipped: true, title: item.desc }); skipped++; finishTarget(); continue; }
           if (isPartPath) {
