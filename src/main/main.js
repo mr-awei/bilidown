@@ -2419,8 +2419,14 @@ app.whenReady().then(async () => {
   });
 
   // 失败下载记录重试：按视频 ID 重新拉详情并落回原目录；最多一次 100 条，避免误点后长时间占满请求
+  // 失败项重试状态：与正式采集分开，但共用顶部的暂停 / 停止按钮
+  const retryState = { running: false, paused: false, stop: false };
+  const retryGate = async () => {
+    while (retryState.running && retryState.paused && !retryState.stop) await new Promise((r) => setTimeout(r, 250));
+  };
   rpc('collect:retryRecent', async (_e, opt = {}) => {
     if (collectState.running) return { ok: false, error: '采集任务运行中，请停止后再重试失败项' };
+    if (retryState.running) return { ok: false, error: '失败项重试正在进行中' };
     const ridSet = new Set((Array.isArray(opt.rids) ? opt.rids : []).map(String).filter(Boolean));
     let rows = collectRecent.filter((r) => r && r.awemeId
       && (ridSet.size ? ridSet.has(String(r.rid)) : r.status === 'fail'));
@@ -2430,79 +2436,118 @@ app.whenReady().then(async () => {
     if (!rows.length) return { ok: false, error: '没有可重试的失败下载记录' };
 
     const st = collectSettings();
-    let success = 0, failed = 0;
-    // 重试多条失败记录时并发下载（受文件级槽位限制）
-    await Promise.all(rows.map(async (entry) => {
-      await acquireFileSlot();
-      try {
-        recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
+    let success = 0, failed = 0, stopped = false;
+    retryState.running = true; retryState.paused = false; retryState.stop = false;
+    broadcast('collect:progress', { type: 'state', retrying: true });
+    try {
+      // 重试多条失败记录时并发下载（受文件级槽位限制）
+      await Promise.all(rows.map(async (entry) => {
+        await acquireFileSlot();
         try {
-          const item = await dy.detail(entry.awemeId);
-          if (!item) throw new Error('拿不到视频详情（可能需要登录、触发风控或视频已删除）');
-          // 失败行如果是多 P 的某个分 P，重试必须按原分 P 下，不能退化成 P1
-          const explicitPart = Number(entry.partNo) || 0;
-          const descTail = String(entry.desc || '').match(/\sP(\d+)(?=\s|$)/g);
-          const guessPart = explicitPart || (descTail && descTail.length ? Number(descTail[descTail.length - 1].trim().slice(1)) || 0 : 0);
-          if (guessPart > 0) {
-            let pages = [];
-            try { pages = await dy.pages(entry.awemeId); } catch { pages = []; }
-            const pg = pages.find((p) => Number(p.page) === guessPart);
-            // 未显式记录 partNo 的老记录，只有「标题尾部正好是 P{n} {分P名}」且确实是多 P 才认定，避免把标题里带 P 数字的单 P 视频误判
-            const confirmed = pg && (explicitPart ? true : (pages.length > 1 && String(entry.desc || '').endsWith(' P' + pg.page + ' ' + pg.part)));
-            if (confirmed) {
-              item.cid = pg.cid;
-              item.partNo = pg.page;
-              item.partName = pg.part;
-              item.desc = String(item.desc || item.title || '').replace(/\sP\d+(\s|$).*$/, '') + ' P' + pg.page + ' ' + pg.part;
-            } else if (explicitPart) throw new Error('找不到第 ' + guessPart + ' 分 P（稿件可能已修改）');
-          }
-          if (!entry.desc && item.title) entry.desc = item.title;
-          let dirRel = String(entry.dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-          let expectedSecUid = '';
-          if (!dirRel || entry.author) {
-            const a = entry.author
-              ? lib.db.prepare('SELECT dir_rel,sec_uid FROM author WHERE name=? OR alias=? ORDER BY CASE WHEN dir_rel=? THEN 0 ELSE 1 END LIMIT 1')
-                .get(entry.author, entry.author, dirRel.split('/')[0] || '')
-              : null;
-            if (a) {
-              if (!dirRel && a.dir_rel) dirRel = a.dir_rel;
-              expectedSecUid = a.sec_uid || '';
+          await retryGate();
+          if (retryState.stop) { stopped = true; return; }
+          recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
+          try {
+            const item = await dy.detail(entry.awemeId);
+            if (!item) throw new Error('拿不到视频详情（可能需要登录、触发风控或视频已删除）');
+            // 失败行如果是多 P 的某个分 P，重试必须按原分 P 下，不能退化成 P1
+            const explicitPart = Number(entry.partNo) || 0;
+            const descTail = String(entry.desc || '').match(/\sP(\d+)(?=\s|$)/g);
+            const guessPart = explicitPart || (descTail && descTail.length ? Number(descTail[descTail.length - 1].trim().slice(1)) || 0 : 0);
+            if (guessPart > 0) {
+              let pages = [];
+              try { pages = await dy.pages(entry.awemeId); } catch { pages = []; }
+              const pg = pages.find((p) => Number(p.page) === guessPart);
+              // 未显式记录 partNo 的老记录，只有「标题尾部正好是 P{n} {分P名}」且确实是多 P 才认定，避免把标题里带 P 数字的单 P 视频误判
+              const confirmed = pg && (explicitPart ? true : (pages.length > 1 && String(entry.desc || '').endsWith(' P' + pg.page + ' ' + pg.part)));
+              if (confirmed) {
+                item.cid = pg.cid;
+                item.partNo = pg.page;
+                item.partName = pg.part;
+                item.desc = String(item.desc || item.title || '').replace(/\sP\d+(\s|$).*$/, '') + ' P' + pg.page + ' ' + pg.part;
+              } else if (explicitPart) throw new Error('找不到第 ' + guessPart + ' 分 P（稿件可能已修改）');
+            }
+            if (!entry.desc && item.title) entry.desc = item.title;
+            let dirRel = String(entry.dir || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            let expectedSecUid = '';
+            if (!dirRel || entry.author) {
+              const a = entry.author
+                ? lib.db.prepare('SELECT dir_rel,sec_uid FROM author WHERE name=? OR alias=? ORDER BY CASE WHEN dir_rel=? THEN 0 ELSE 1 END LIMIT 1')
+                  .get(entry.author, entry.author, dirRel.split('/')[0] || '')
+                : null;
+              if (a) {
+                if (!dirRel && a.dir_rel) dirRel = a.dir_rel;
+                expectedSecUid = a.sec_uid || '';
+              }
+            }
+            if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
+            let rPct = -1, rAt = 0;
+            const onProg = (p) => {
+              if (!p) return;
+              const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+              if (pct < rPct) rPct = -1;
+              const rMeta = recentMetaPatch(entry, p);
+              if (pct === rPct && p.phase === entry.phase && !rMeta) return;
+              const now = Date.now();
+              if (!rMeta && now - rAt < 120 && pct < 100) return;
+              rAt = now; rPct = pct;
+              recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(rMeta || {}) });
+            };
+            const dlOpts = {
+              group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
+              expectedSecUid,
+              requireAuthorMatch: !!expectedSecUid,
+              quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
+              subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
+              danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
+              danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
+              chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
+              shouldStop: () => retryState.stop || retryState.paused,
+              hardStop: () => retryState.stop,
+            };
+            let res = null;
+            for (;;) {
+              await retryGate();
+              if (retryState.stop) { stopped = true; recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' }); recentSave(); return; }
+              try {
+                res = await lib.downloadAweme(item, onProg, dlOpts);
+                break;
+              } catch (e) {
+                if (retryState.stop) {
+                  stopped = true;
+                  recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' });
+                  recentSave();
+                  return;
+                }
+                if (retryState.paused && e && (e.aborted || /已手动停止/.test(String(e.message || '')))) {
+                  recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已暂停（点继续续传）' });
+                  recentSave();
+                  continue;
+                }
+                throw e;
+              }
+            }
+            recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '', qualityLabel: (res && res.qualityLabel) || '', audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+            success++;
+          } catch (err) {
+            if (retryState.stop) {
+              stopped = true;
+              recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' });
+            } else {
+              const msg = (err && err.message) || '重试失败';
+              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: msg });
+              failed++;
             }
           }
-          if (!dirRel) dirRel = Library.safeName(item.nickname || entry.author || 'B站下载') || 'B站下载';
-          let rPct = -1, rAt = 0;
-          const res = await lib.downloadAweme(item, (p) => {
-            if (!p) return;
-            const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
-            if (pct < rPct) rPct = -1;
-            const rMeta = recentMetaPatch(entry, p);
-            if (pct === rPct && p.phase === entry.phase && !rMeta) return;
-            const now = Date.now();
-            if (!rMeta && now - rAt < 120 && pct < 100) return;
-            rAt = now; rPct = pct;
-            recentUpdate(entry, { progress: pct, phase: p.phase || 'download', speed: p.speed || 0, eta: p.eta || 0, ...(rMeta || {}) });
-          }, {
-            group: '', dirRel, tpl: st.tpl, descLen: st.descLen,
-            expectedSecUid,
-            requireAuthorMatch: !!expectedSecUid,
-            quality: st.quality, codecPriority: st.codecPriority, mediaMode: st.mediaMode, audioPrefer: st.audioPrefer, coverMode: st.coverMode,
-            subtitles: st.subtitles, subtitleFormat: st.subtitleFormat,
-            danmaku: st.danmaku, danmakuFormat: st.danmakuFormat,
-            danmakuStyle: { fontSize: st.dmFontSize, opacity: st.dmOpacity, color: st.dmColor, font: st.dmFont, area: st.dmArea },
-            chapters: st.chapters, nfo: st.nfo, threads: st.threads, aria2c: st.aria2c, apiMode: st.apiMode, playExtra: st.playExtra,
-          });
-          recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '', qualityLabel: (res && res.qualityLabel) || '', audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-          success++;
-        } catch (err) {
-          const msg = (err && err.message) || '重试失败';
-          recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: msg });
-          failed++;
-        }
-        recentSave();
-      } finally { releaseFileSlot(); }
-    }));
+          recentSave();
+        } finally { releaseFileSlot(); }
+      }));
+    } finally {
+      retryState.running = false; retryState.paused = false; retryState.stop = false;
+      broadcast('collect:progress', { type: 'state', retrying: false });
+    }
     if (success) broadcast('library:reloaded', { at: Date.now(), reason: 'collect-retry' });
-    return { ok: true, success, failed, total: rows.length, truncated: !ridSet.size && failedAvailable > rows.length };
+    return { ok: true, success, failed, total: rows.length, stopped, truncated: !ridSet.size && failedAvailable > rows.length };
   });
 
   // 采集列表（UP主）状态：每位UP主上次采集结果，落 data/collect-authors.json，断点续采靠它
@@ -2535,7 +2580,13 @@ app.whenReady().then(async () => {
       };
     });
   }
-  rpc('collect:list', () => ({ running: collectState.running, paused: collectState.paused, stopping: !!(collectState.running && collectState.stop), items: collectAuthorsList() }));
+  rpc('collect:list', () => ({
+    running: collectState.running || retryState.running,
+    paused: collectState.running ? collectState.paused : retryState.paused,
+    stopping: !!((collectState.running && collectState.stop) || (retryState.running && retryState.stop)),
+    retrying: retryState.running,
+    items: collectAuthorsList()
+  }));
   rpc('collect:stateReset', (_e, id) => {
     if (id) { delete authorStateMap[id]; broadcast('collect:author', { id }); }
     else authorStateMap = {};
@@ -4133,11 +4184,21 @@ app.whenReady().then(async () => {
     return { ...r, missingSecUid: noSec };
   });
 
-  rpc('dy:collectStop', () => { collectState.stop = true; collectState.paused = false; return true; });
+  rpc('dy:collectStop', () => {
+    collectState.stop = true; collectState.paused = false;
+    if (retryState.running) { retryState.stop = true; retryState.paused = false; }
+    return true;
+  });
   rpc('dy:collectPause', (_e, on) => {
-    if (!collectState.running) return { ok: false, paused: false };
-    collectState.paused = on !== false;
-    return { ok: true, paused: collectState.paused };
+    if (collectState.running) {
+      collectState.paused = on !== false;
+      return { ok: true, paused: collectState.paused, retrying: false };
+    }
+    if (retryState.running) {
+      retryState.paused = on !== false;
+      return { ok: true, paused: retryState.paused, retrying: true };
+    }
+    return { ok: false, paused: false };
   });
   rpc('authors:ids', (_e, opt) => lib.authorIds(opt || {}));
 

@@ -67,7 +67,7 @@ async function renderCollect() {
 
   // —— 左：采集列表（UP主）——
   let caItems = [];
-  let caRunning = false, caPaused = false, caStopping = false;
+  let caRunning = false, caPaused = false, caStopping = false, caRetrying = false;
   const picked = new Set();
   const dispName = (a) => a.alias || a.name;
   const selectable = (a) => !!(a.secUid && a.dirRel && !a.blocked && !a.hidden);
@@ -227,6 +227,7 @@ async function renderCollect() {
     const first = !caItems.length;
     caItems = r.items || [];
     caRunning = !!r.running;
+    caRetrying = !!r.retrying;
     caPaused = !!r.paused;
     caStopping = caRunning && !!r.stopping;
     if (first) for (const a of caItems) if (selectable(a)) picked.add(a.id);
@@ -244,13 +245,13 @@ async function renderCollect() {
       $('#caPause').textContent = caPaused ? '继续' : '暂停';
     }
     const cs = $('#colState');
-    if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : '采集中…')) : '空闲';
+    if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : (caRetrying ? '重试下载中…' : '采集中…'))) : '空闲';
     for (const id of ['colQuality', 'colAudio']) {
       const el = $('#' + id);
       if (el) el.disabled = caRunning;
     }
     if ($('#collectList')) updateDlTools();
-    const sig = JSON.stringify({ run: caRunning, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.status, a.page, a.pages, a.total, a.seen, a.fresh, a.skipped, a.failed, a.reason]) });
+    const sig = JSON.stringify({ run: caRunning, retry: caRetrying, pause: caPaused, stop: caStopping, items: caItems.map((a) => [a.id, a.alias, a.name, a.hidden, a.blocked, a.group, a.dirRel, a.workCount, a.status, a.page, a.pages, a.total, a.seen, a.fresh, a.skipped, a.failed, a.reason]) });
     if (sig !== caSig) { caSig = sig; paintAuthors(); }
   };
   $('#caList').onclick = (e) => {
@@ -536,9 +537,11 @@ async function renderCollect() {
       const res = await window.idy.collectRetryRecent(opt).catch((err) => ({ ok: false, error: err.message }));
       if (!res || !res.ok) { toast((res && res.error) || '重试失败'); return; }
       dlPicked.clear();
-      toast(`重试完成：成功 ${res.success} 条${res.failed ? `，仍失败 ${res.failed} 条` : ''}${res.truncated ? '；单次最多 100 条，可再次点击继续' : ''}`);
+      toast(res.stopped
+        ? `重试已停止：成功 ${res.success} 条${res.failed ? `，失败 ${res.failed} 条` : ''}`
+        : `重试完成：成功 ${res.success} 条${res.failed ? `，仍失败 ${res.failed} 条` : ''}${res.truncated ? '；单次最多 100 条，可再次点击继续' : ''}`);
       await refreshRecent();
-      if (res.success) await refreshAuthors();
+      await refreshAuthors();
     } finally {
       dlRunning = false;
       updateDlTools();
@@ -678,7 +681,7 @@ async function renderCollect() {
     const i = caItems.findIndex((x) => x.id === a.id);
     if (i >= 0) { caItems[i] = { ...caItems[i], ...a }; paintAuthors(); }
   }));
-  onLeave(window.idy.onCollect((p) => { if ($('#caList') && (p.type === 'done' || p.summary)) refreshAuthors(); }));
+  onLeave(window.idy.onCollect((p) => { if ($('#caList') && (p && (p.type === 'done' || p.summary || p.type === 'state'))) refreshAuthors(); }));
 
   let pollTimer = 0;
   onLeave(() => { if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; } });
@@ -731,25 +734,26 @@ async function renderCollect() {
     caStopping = true;
     if ($('#caStop')) { $('#caStop').disabled = true; $('#caStop').textContent = '正在停止…'; }
     if ($('#colState')) $('#colState').textContent = '正在停止…';
-    if ($('#caSum')) $('#caSum').textContent = '正在停止…当前这条下完即结束';
+    if ($('#caSum')) $('#caSum').textContent = caRetrying ? '正在停止重试下载…' : '正在停止…当前这条下完即结束';
     const ok = await window.idy.dyCollectStop().catch((e) => { toast('停止失败：' + (e.message || '未知错误')); return false; });
     if (!ok) {
       caStopping = false;
       await refreshAuthors();
       return;
     }
-    toast('已请求停止，当前这条下完就收手');
+    toast(caRetrying ? '已请求停止重试下载' : '已请求停止，当前这条下完就收手');
     refreshAuthors();
   };
   $('#caPause').onclick = async () => {
     const epoch = ROUTE_EPOCH;
     const r = await window.idy.dyCollectPause(!caPaused).catch(() => null);
     if (!routeAlive(epoch)) return;
-    if (!r || !r.ok) return toast('当前没有运行中的采集任务');
+    if (!r || !r.ok) return toast('当前没有运行中的采集或重试任务');
     caPaused = !!r.paused;
     const btn = $('#caPause');
     if (btn) btn.textContent = caPaused ? '继续' : '暂停';
-    toast(caPaused ? '已暂停：已中断当前下载（分片保留），点「继续」自动续传' : '已继续采集，断点续传中');
+    toast(caPaused ? '已暂停：已中断当前下载（分片保留），点「继续」自动续传' : (r.retrying ? '已继续重试下载，断点续传中' : '已继续采集，断点续传中'));
+    refreshAuthors();
   };
   $('#caReset').onclick = async () => {
     if (caRunning) return toast('采集中，请先停止采集再重置状态');
