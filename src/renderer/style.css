@@ -740,6 +740,10 @@ body.mpv-ov #pOv{visibility:hidden}
 .vp-owner-main-btn:hover{background:#26bdf0}
 .vp-owner-bili-btn{background:#fff;color:#00aeec;border:1px solid #00aeec}
 .vp-owner-bili-btn:hover{background:#f2fbff}
+.vp-owner-follow{background:#fb7299;color:#fff;border:1px solid #fb7299}
+.vp-owner-follow:hover{background:#ff85a8}
+.vp-owner-follow.on{background:#f4f5f7;color:#61666d;border-color:#e3e5e7}
+.vp-owner-follow.on:hover{background:#e9ebee}
 .vp-sec-title{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:#18191c;margin-bottom:10px}
 .vp-sec-title span{font-size:12px;font-weight:400;color:#9499a0}
 .vp-pages,.vp-staff,.vp-dynamic{padding-top:12px;border-top:1px solid #f1f2f3}

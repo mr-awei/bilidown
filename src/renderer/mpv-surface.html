@@ -109,6 +109,12 @@
       e.stopPropagation();
       return;
     }
+    // 控件栏/Menu 的空白区域不是视频画面，不能透传成点击播放/暂停
+    if (e.target && e.target.closest && e.target.closest('#ov .p-controls, #ov .vp-menu')) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     post({ type: 'ov-click', x: e.clientX, y: e.clientY });
   });
   document.addEventListener('contextmenu', (e) => {

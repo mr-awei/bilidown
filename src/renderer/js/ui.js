@@ -465,9 +465,12 @@ function vpUpdateProgress(pct) {
   const rect = $('#vpPeakRect');
   if (rect) { rect.setAttribute('width', String(p)); rect.setAttribute('height', '20'); }
 }
+let seekInputAt = 0;
 $('#vid').ontimeupdate = () => {
   const v = $('#vid');
   if (!Number.isFinite(v.duration)) return;
+  // 用户正在拖动进度条时，别让 timeupdate 把滑块拽回去
+  if (Date.now() - seekInputAt < 600) return;
   const val = Math.round(v.currentTime / v.duration * 1000);
   $('#seek').value = String(val);
   vpUpdateProgress(val / 10);
@@ -478,8 +481,14 @@ $('#vid').ontimeupdate = () => {
 $('#vid').onended = () => { saveProgress(true); };
 $('#seek').oninput = () => {
   const v = $('#vid');
-  vpUpdateProgress(Number($('#seek').value) / 10);
-  if (Number.isFinite(v.duration)) v.currentTime = Number($('#seek').value) / 1000 * v.duration;
+  seekInputAt = Date.now();
+  const val = Number($('#seek').value) || 0;
+  vpUpdateProgress(val / 10);
+  if (Number.isFinite(v.duration)) {
+    const t = val / 1000 * v.duration;
+    v.currentTime = t;
+    $('#curTime').textContent = fmtTime(t);
+  }
 };
 $('#muteBtn').onclick = () => {
   const v = $('#vid');
@@ -505,7 +514,13 @@ function cycleSpeed() {
   const next = rates[(rates.indexOf(cur) + 1) % rates.length] || 1;
   setPlaybackRate(next);
 }
-$('#speedBtn').onclick = cycleSpeed;
+$('#speedBtn').onclick = () => {
+  const rates = [2, 1.5, 1.25, 1, 0.75, 0.5, 3, 2.5];
+  const cur = Number($('#vid').playbackRate) || 1;
+  openVpStreamMenu('倍速', 'speedBtn', rates.map((r) => ({
+    title: r.toFixed(1) + 'x', sub: '', cur: Math.abs(r - cur) < 0.01,
+  })), (i) => { if (rates[i]) setPlaybackRate(rates[i]); });
+};
 async function openTrackPicker(kind) {
   if (typeof mpvOn === 'undefined' || !mpvOn) return toast('仅 mpv 播放内核支持切换轨道');
   const tracks = await window.idy.mpv.tracks().catch(() => []);
@@ -519,37 +534,14 @@ async function openTrackPicker(kind) {
   const r = await window.idy.mpv.setTrack(kind, i === 0 ? 'no' : list[i - 1].id).catch((e) => ({ ok: false, error: e.message }));
   toast(r && r.ok ? (i === 0 ? '已关闭' : '已切换轨道') : ('切换失败：' + ((r && r.error) || '未知错误')));
 }
-if ($('#subBtn')) $('#subBtn').onclick = () => openTrackPicker('sub');
+if ($('#subBtn')) $('#subBtn').onclick = () => {
+  if (playerWork && playerWork.online) pickOnlineSubtitle();
+  else openTrackPicker('sub');
+};
 if ($('#audioBtn')) $('#audioBtn').onclick = () => openTrackPicker('audio');
 $('#fullBtn').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); };
-$('#favBtn').onclick = async () => {
-  if (!playerWork) return;
-  const w = playerWork;
-  if (w.remote) return toast('在线播放暂不支持收藏，下载后可在本地收藏');
-  const r = await window.idy.toggleFav(w.id).catch((e) => ({ error: e.message }));
-  if (r && r.error) return toast('收藏失败：' + r.error);
-  if (!playerWork || playerWork.id !== w.id) return;
-  const on = !!r.liked;
-  $('#favBtn').classList.toggle('on', on);
-  const b = w._bili || {};
-  const base = Number((b.stat && b.stat.favorite !== undefined) ? b.stat.favorite : (w.collects || 0));
-  vpSetStat('#favCount', base + (on ? 1 : 0));
-  toast(on ? '已收藏' : '已取消收藏');
-};
-$('#likeBtn').onclick = async () => {
-  if (!playerWork) return;
-  const w = playerWork;
-  if (w.remote) return toast('在线播放暂不支持点赞');
-  const r = await window.idy.toggleLike(w.id).catch((e) => ({ error: e.message }));
-  if (r && r.error) return toast('操作失败：' + r.error);
-  if (!playerWork || playerWork.id !== w.id) return;
-  const on = !!r.liked;
-  $('#likeBtn').classList.toggle('on', on);
-  const b = w._bili || {};
-  const base = Number((b.stat && b.stat.like !== undefined) ? b.stat.like : (w.likes || 0));
-  vpSetStat('#likeCount', base + (on ? 1 : 0));
-  toast(on ? '已点赞（本地）' : '已取消点赞');
-};
+$('#favBtn').onclick = () => toggleBiliFav(playerWork);
+$('#likeBtn').onclick = () => toggleBiliLike(playerWork);
 $('#shareBtn').onclick = () => {
   if (!playerWork) return;
   const p = playerWork.absPath || playerWork.relPath || '';

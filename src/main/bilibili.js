@@ -279,6 +279,7 @@ class Bilibili {
       let u;
       try { u = new URL(url); } catch (e) { return reject(e); }
       const mod = u.protocol === 'http:' ? require('node:http') : require('node:https');
+      if (body && headers['Content-Type'] && headers['Content-Length'] === undefined) headers['Content-Length'] = Buffer.byteLength(String(body));
       const ro = { method, headers };
       if (u.protocol === 'https:' && this.proxy) ro.agent = new ProxyHttpsAgent(this.proxy);
       const req = mod.request(u, ro, (res) => {
@@ -1482,6 +1483,95 @@ class Bilibili {
     const data = await this.http('/x/web-interface/nav').catch(() => null);
     if (!data || !data.isLogin) return { login: false, active: false, type: 0, status: 0 };
     return { login: true, active: Number(data.vipStatus) === 1, type: Number(data.vipType) || 0, status: Number(data.vipStatus) || 0 };
+  }
+
+  // ---------- 作品页互动（严格按 B 站账号逻辑：点赞 / 投币 / 收藏 / 关注 / 发弹幕） ----------
+  async csrfToken() {
+    const ck = await this.ses.cookies.get({ domain: '.bilibili.com' }).catch(() => []);
+    const hit = ck.find((c) => c.name === 'bili_jct');
+    return hit ? String(hit.value || '') : '';
+  }
+
+  // 写操作一次成功/失败均不自动重试，避免投币、弹幕重复提交
+  postForm(pathName, params = {}) {
+    return this.enqueue(async () => {
+      const st = await this.loginState().catch(() => ({ loggedIn: false }));
+      if (!st.loggedIn) { const e = new Error('请先登录B站账号'); e.needLogin = true; throw e; }
+      const csrf = await this.csrfToken();
+      if (!csrf) { const e = new Error('登录态缺少 csrf，请重新登录B站账号'); e.needLogin = true; throw e; }
+      const body = new URLSearchParams({ ...params, csrf }).toString();
+      const data = await this._httpOnce(pathName, {}, { method: 'POST', body });
+      this.noteHealthy();
+      return data;
+    });
+  }
+
+  // 只读查询当前账号对这条稿件 / UP主的操作状态
+  async archiveState(bvid, mid = '') {
+    const st = await this.loginState().catch(() => ({ loggedIn: false }));
+    if (!st.loggedIn) return { ok: true, loggedIn: false, like: false, favorite: false, coin: 0, following: false };
+    const bv = String(bvid || '');
+    const [rel, coins] = await Promise.all([
+      this.http('/x/web-interface/archive/relation', { bvid: bv }).catch(() => null),
+      this.http('/x/web-interface/archive/coins', { bvid: bv }).catch(() => null),
+    ]);
+    return {
+      ok: true, loggedIn: true,
+      like: !!(rel && rel.like), favorite: !!(rel && rel.favorite),
+      coin: Number((coins && coins.multiply) || 0) || 0,
+      following: !!(rel && rel.attention),
+      targetMid: String(mid || ''),
+    };
+  }
+
+  async resolveAid(bvid, aid = 0) {
+    let rid = Number(aid) || 0;
+    if (!rid) {
+      const d = await this.detail(String(bvid || ''));
+      rid = Number(d && d.aid) || 0;
+    }
+    if (!rid) throw new Error('缺少 aid，无法执行操作');
+    return rid;
+  }
+
+  async likeArchive(bvid, on, aid = 0) {
+    const rid = await this.resolveAid(bvid, aid);
+    return this.postForm('/x/web-interface/archive/like', { aid: rid, like: on ? 1 : 2 });
+  }
+
+  async coinArchive(bvid, count = 1, selectLike = true, aid = 0) {
+    const n = Math.min(2, Math.max(1, Math.round(Number(count) || 1)));
+    const rid = await this.resolveAid(bvid, aid);
+    return this.postForm('/x/web-interface/coin/add', { aid: rid, multiply: n, select_like: selectLike ? 1 : 0 });
+  }
+
+  async favArchive(bvid, aid, on) {
+    const rid = await this.resolveAid(bvid, aid);
+    const me = await this.self();
+    if (!me || !me.uid) { const e = new Error('请先登录B站账号'); e.needLogin = true; throw e; }
+    const fl = await this.http('/x/v3/fav/folder/created/list-all', { up_mid: me.uid });
+    const folders = ((fl && fl.list) || []).filter((f) => f && f.id);
+    if (!folders.length) throw new Error('没有可用的B站收藏夹');
+    const target = folders[0];
+    return this.postForm('/x/v3/fav/resource/deal', {
+      rid, type: 2,
+      add_media_ids: on ? String(target.id) : '',
+      del_media_ids: on ? '' : folders.map((f) => String(f.id)).join(','),
+    });
+  }
+
+  followUser(mid, on) {
+    return this.postForm('/x/relation/modify', {
+      fid: String(mid || ''), act: on ? 1 : 2, re_src: 11,
+    });
+  }
+
+  sendDanmaku(bvid, cid, msg, progressMs = 0) {
+    return this.postForm('/x/v2/dm/post', {
+      type: 1, oid: Number(cid) || 0, bvid: String(bvid || ''),
+      msg: String(msg || ''), progress: Math.max(0, Math.round(Number(progressMs) || 0)),
+      mode: 1, fontsize: 25, color: 16777215, plat: 1,
+    });
   }
 
   // 关注列表（B站接口 /x/relation/followings）

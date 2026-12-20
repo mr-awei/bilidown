@@ -223,6 +223,80 @@ function biliBvOf(w) {
   return m ? m[0] : '';
 }
 
+// 观看进度键：在线视频按稿件+分P 分开记，切 P 不会串进度；本地稿件保持原 id 兼容旧记录
+function watchKeyOf(w) {
+  if (!w) return '';
+  if (w.online || w.remote) return String(w.id || ('online:' + (w.bvid || ''))) + '@' + String(Number(w.cid) || 0);
+  return String(w.id || '');
+}
+
+const biliRelationCache = new Map();
+let biliRelationSeq = 0;
+function biliOwnerMid(w) {
+  return String((w && w._bili && w._bili.owner && w._bili.owner.mid) || (w && w.biliMid) || '');
+}
+function applyBiliState(w, s) {
+  if (!w || !s || !s.loggedIn) return;
+  if (!w._biliState || !w._biliState.loaded) w._biliState = { ...s, loaded: true, at: Date.now() };
+  const like = $('#likeBtn'), coin = $('#coinBtn'), fav = $('#favBtn');
+  if (like) like.classList.toggle('on', !!s.like);
+  if (coin) coin.classList.toggle('on', Number(s.coin || 0) > 0);
+  if (fav) fav.classList.toggle('on', !!s.favorite);
+  const fb = $('#vpFollowBtn');
+  if (fb) {
+    fb.classList.toggle('on', !!s.following);
+    fb.textContent = s.following ? '已关注' : '关注';
+    fb.title = s.following ? '点击取消关注' : '关注该UP主';
+  }
+}
+async function loadBiliRelation(w) {
+  if (!w || !window.idy.biliState) return;
+  const bv = biliBvOf(w);
+  if (!bv) return;
+  if (w._biliState && w._biliState.loaded && w._biliState.loggedIn) {
+    applyBiliState(w, w._biliState);
+    if (Date.now() - (w._biliState.at || 0) < 15000) return;
+  }
+  const hit = biliRelationCache.get(bv);
+  if (hit && Date.now() - hit.at < 15000) {
+    w._biliState = { ...hit.data, loaded: true, at: hit.at };
+    applyBiliState(w, w._biliState);
+    return;
+  }
+  const seq = ++biliRelationSeq;
+  const r = await window.idy.biliState(bv, biliOwnerMid(w)).catch(() => null);
+  if (!r || !r.ok || !r.loggedIn) return;
+  biliRelationCache.set(bv, { at: Date.now(), data: r });
+  if (seq !== biliRelationSeq || !playerWork || playerWork.id !== w.id) return;
+  w._biliState = { ...r, loaded: true, at: Date.now() };
+  applyBiliState(w, w._biliState);
+}
+function refreshBiliRelation(w) {
+  if (!w) return;
+  const bv = biliBvOf(w);
+  if (bv) biliRelationCache.delete(bv);
+  if (w._biliState) w._biliState = null;
+  biliRelationSeq++;
+  loadBiliRelation(w);
+}
+async function toggleBiliFollow(w) {
+  const mid = biliOwnerMid(w);
+  if (!mid) return toast('缺少UP主信息');
+  const on = !(w._biliState && w._biliState.following);
+  const r = await window.idy.biliFollow(mid, on).catch((e) => ({ ok: false, error: e.message }));
+  if (!r || !r.ok) {
+    if (r && r.needLogin) return toast('请先登录B站账号');
+    return toast((on ? '关注' : '取消关注') + '失败：' + ((r && r.error) || '未知错误'));
+  }
+  if (!w._biliState) w._biliState = { loggedIn: true, loaded: true, at: Date.now(), like: false, favorite: false, coin: 0 };
+  w._biliState.following = on;
+  const fb = $('#vpFollowBtn');
+  if (fb) { fb.classList.toggle('on', on); fb.textContent = on ? '已关注' : '关注'; fb.title = on ? '点击取消关注' : '关注该UP主'; }
+  const hit = biliRelationCache.get(biliBvOf(w));
+  if (hit && hit.data) hit.data.following = on;
+  toast(on ? '已关注 UP 主' : '已取消关注');
+}
+
 function fmtBiliTime(ts) {
   const d = new Date(Number(ts) || 0);
   if (!ts || Number.isNaN(d.getTime())) return '';
@@ -381,7 +455,8 @@ function renderVpDesc(w) {
   }
   const cp = $('#vpCopyright');
   if (cp) {
-    const note = b.noReprint ? '未经作者授权，禁止转载' : (b.copyright === 1 ? '自制稿件' : '');
+    // B 站只在禁止转载时显示这句；原不展示“自制稿件”字样
+    const note = b.noReprint ? '未经作者授权，禁止转载' : '';
     cp.textContent = note;
     cp.classList.toggle('hidden', !note);
   }
@@ -405,6 +480,7 @@ function renderVpOwner(w) {
     + '<div class="vp-owner-sub">' + [fans ? fmtCount(fans) + '粉丝' : '', mid ? 'UID ' + esc(mid) : ''].filter(Boolean).join(' · ') + '</div>'
     + (dyn ? '<div class="vp-owner-dyn">' + linkifyBili(dyn) + '</div>' : '') + '</div>'
     + '<div class="vp-owner-btns">' + (canLocal ? '<button class="vp-owner-main-btn" id="vpOwnerLocalBtn">进入UP主主页</button>' : '')
+    + (mid ? '<button class="vp-owner-follow' + (w._biliState && w._biliState.loaded && w._biliState.following ? ' on' : '') + '" id="vpFollowBtn">' + (w._biliState && w._biliState.loaded && w._biliState.following ? '已关注' : '关注') + '</button>' : '')
     + (mid ? '<button class="vp-owner-bili-btn" id="vpOwnerBiliBtn">B站空间</button>' : '') + '</div>';
   const goOwner = () => {
     if (canLocal) { closePlayer(); location.hash = '#/author/' + w.authorId; return; }
@@ -413,6 +489,7 @@ function renderVpOwner(w) {
   };
   const nm = $('#vpOwnerName'); if (nm) nm.onclick = goOwner;
   const lb = $('#vpOwnerLocalBtn'); if (lb) lb.onclick = goOwner;
+  const fb = $('#vpFollowBtn'); if (fb) fb.onclick = () => toggleBiliFollow(w);
   const bb = $('#vpOwnerBiliBtn'); if (bb) bb.onclick = () => { if (mid) window.idy.openExternal('https://space.bilibili.com/' + mid); };
 }
 
@@ -421,24 +498,46 @@ function renderVpPages(w) {
   if (!box) return;
   const b = w._bili || {};
   const pages = Array.isArray(b.pages) ? b.pages : [];
-  if (pages.length <= 1) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const season = b.season && b.season.title ? b.season : null;
+  if (pages.length <= 1 && !season) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   box.classList.remove('hidden');
   const cur = Number(w.cid || b.cid || 0);
-  box.innerHTML = '<div class="vp-sec-title">视频选集 <span>' + pages.length + 'P</span></div><div class="vp-pages-list">'
-    + pages.map((p) => '<button class="vp-page-item' + ((Number(p.cid) === cur) ? ' on' : '') + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + Number(p.page) + '"><b>P' + Number(p.page) + '</b><span>' + esc(p.part || '') + '</span><em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>').join('')
-    + '</div>';
+  const parts = [];
+  if (season) parts.push('<div class="vp-sec-title">合集 · ' + esc(season.title) + (season.epCount ? ' <span>' + Number(season.epCount) + '集</span>' : '') + '</div>');
+  if (pages.length > 1) {
+    parts.push('<div class="vp-sec-title">视频选集 <span>' + pages.length + 'P</span></div><div class="vp-pages-list">'
+      + pages.map((p) => '<button class="vp-page-item' + ((Number(p.cid) === cur) ? ' on' : '') + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + Number(p.page) + '"><b>P' + Number(p.page) + '</b><span>' + esc(p.part || '') + '</span><em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>').join('')
+      + '</div>');
+  }
+  box.innerHTML = parts.join('');
   $$('#vpPages .vp-page-item').forEach((el) => el.onclick = () => {
     const cid = Number(el.dataset.pcid) || 0;
+    if (!cid || cid === cur) return toast('正在播放这一P');
+    // 切 P 前先按旧 cid 保存观看进度和弹幕/字幕状态
+    saveProgress(true);
+    try { if (typeof mpvOn !== 'undefined' && mpvOn) window.idy.mpv.clearSecondarySub().catch(() => { }); } catch { }
     if (w.online) {
-      if (!cid || cid === cur) return toast('正在播放这一P');
-      w.cid = cid;
       w._resumeMs = 0;
       w._dmLoad = (w._dmLoad || 0) + 1;
       w._dmAttached = 0;
       w.dmFile = '';
+      w.dmLoaded = false;
+      w.ccFile = '';
+      w.ccLan = '';
+      w._ccAttached = 0;
+      w.cid = cid;
       resolveOnlineWork(w);
     } else {
-      toast('本地文件为当前分P' + (pages.length > 1 ? '，其他分P请在B站下载' : ''));
+      // 本地下载文件只有当前分 P；有 BV 号时其他 P 按 B 站在线流播放，和 B 站选集逻辑一致；
+      // 用副本播放，不污染队列里的本地条目，切回上一P仍播放本地文件
+      const bv = biliBvOf(w);
+      if (!bv) return toast('本地文件为当前分P，且缺少BV号无法切到其他分P');
+      const next = {
+        ...w, bvid: bv, dyId: bv, cid, online: true, remote: true, media: '',
+        _resumeMs: 0, _dmLoad: (w._dmLoad || 0) + 1, _dmAttached: 0,
+        dmFile: '', dmLoaded: false, ccFile: '', ccLan: '', _ccAttached: 0,
+      };
+      resolveOnlineWork(next);
     }
   });
 }
@@ -465,6 +564,8 @@ function renderPlayerInfo(w) {
   renderVpOwner(w);
   renderVpPages(w);
   renderVpStaff(w);
+  if (w._biliState && w._biliState.loaded) applyBiliState(w, w._biliState);
+  loadBiliRelation(w);
   const dmBar = document.querySelector('.vp-dmbar');
   if (dmBar) dmBar.classList.remove('hidden');
   const watch = $('#vpWatching');
@@ -524,13 +625,18 @@ function updateOnlineControls(w) {
 async function mpvAttachDanmaku(w) {
   if (!w || !w.online || !w.dmFile || !w.dmLoaded) return;
   if (typeof mpvOn === 'undefined' || !mpvOn) return;
+  // 文件还没 file-loaded 时 sub-add 会失败/被重载冲掉，等 loadedmetadata 触发再挂
+  if (typeof mpvSt !== 'undefined' && (!mpvSt || !mpvSt.loaded)) return;
   const key = w._dmLoad || 0;
   if (!key) return;
   if (w._dmAttached === key) { try { await window.idy.mpv.subVisible(dmOn); } catch { } return; }
-  w._dmAttached = key;
+  if (w._dmBusy === key) return;
+  w._dmBusy = key;
   const r = await window.idy.mpv.addSub(w.dmFile, 'B站弹幕').catch(() => ({ ok: false }));
+  if (w._dmBusy === key) w._dmBusy = 0;
   if (!playerWork || playerWork.id !== w.id) return;
-  if (!r || !r.ok) { w._dmAttached = 0; return; }
+  if (!r || !r.ok) return;
+  w._dmAttached = key;
   try { await window.idy.mpv.subVisible(dmOn); } catch { }
 }
 
@@ -545,6 +651,57 @@ function loadOnlineDanmaku(w) {
     w.dmCount = r.count || 0;
     mpvAttachDanmaku(w);
   }).catch(() => { });
+}
+
+// CC 字幕：作为副字幕轨叠加在 mpv 上，与 B 站弹幕互不干扰；切画质重载后自动重挂
+async function mpvAttachCC(w) {
+  if (!w || !w.online || !w.ccFile) return;
+  if (typeof mpvOn === 'undefined' || !mpvOn) return;
+  if (typeof mpvSt !== 'undefined' && (!mpvSt || !mpvSt.loaded)) return;
+  const key = w._dmLoad || 0;
+  if (!key || w._ccAttached === key || w._ccBusy === key) return;
+  w._ccBusy = key;
+  const r = await window.idy.mpv.addSecondarySub(w.ccFile, w.ccName || 'CC字幕').catch(() => ({ ok: false }));
+  if (w._ccBusy === key) w._ccBusy = 0;
+  if (!playerWork || playerWork.id !== w.id) return;
+  if (!r || !r.ok) {
+    toast('字幕挂载失败：' + ((r && r.error) || '未知错误'));
+    return;
+  }
+  w._ccAttached = key;
+}
+
+async function pickOnlineSubtitle() {
+  const w = playerWork;
+  if (!w || !w.online) return;
+  if (typeof mpvOn === 'undefined' || !mpvOn) return toast('当前播放模式不支持CC字幕');
+  if (!w.bvid || !w.cid) return toast('还没有分P信息，稍后再试');
+  const r = await window.idy.onlineSubtitles(w.bvid, w.cid).catch(() => ({ ok: false, list: [] }));
+  const subs = Array.isArray(r && r.list) ? r.list : [];
+  if (!subs.length) return toast('该视频没有CC字幕');
+  const items = [{ title: '关闭', sub: '不显示CC字幕', cur: !w.ccFile }].concat(subs.map((s) => ({
+    title: s.lanDoc || s.lan, sub: s.lan, cur: w.ccLan === s.lan,
+  })));
+  openVpStreamMenu('字幕', 'subBtn', items, async (i) => {
+    if (!playerWork || playerWork.id !== w.id) return;
+    if (i === 0) {
+      w.ccFile = ''; w.ccLan = ''; w.ccName = ''; w._ccAttached = 0;
+      try { await window.idy.mpv.clearSecondarySub(); } catch { }
+      return toast('已关闭字幕');
+    }
+    const s = subs[i - 1];
+    if (!s) return;
+    toast('正在加载字幕…');
+    const res = await window.idy.onlineSubtitleFile(w.bvid, w.cid, s.lan).catch((e) => ({ ok: false, error: e.message }));
+    if (!playerWork || playerWork.id !== w.id) return;
+    if (!res || !res.ok) return toast('字幕加载失败：' + ((res && res.error) || '未知错误'));
+    w.ccFile = res.file;
+    w.ccLan = s.lan;
+    w.ccName = res.lanDoc || s.lanDoc || s.lan;
+    w._ccAttached = 0;
+    await mpvAttachCC(w);
+    if (playerWork && playerWork.id === w.id && w.ccFile) toast('已开启字幕：' + w.ccName);
+  });
 }
 
 // 在线画质/音质：B站风格右下角浮层（不用居中大弹窗；挂在 #pOv 内，mpv 浮层窗口同步克隆）
@@ -597,7 +754,7 @@ document.addEventListener('click', (e) => {
   const m = $('#vpStreamMenu');
   if (!m || m.classList.contains('hidden')) return;
   const t = e.target;
-  if (t && t.closest && (t.closest('.vp-menu') || t.closest('#qualityBtn') || t.closest('#onlineAudioBtn'))) return;
+  if (t && t.closest && (t.closest('.vp-menu') || t.closest('#qualityBtn') || t.closest('#onlineAudioBtn') || t.closest('#subBtn') || t.closest('#speedBtn'))) return;
   closeVpStreamMenu();
 }, true);
 
@@ -686,8 +843,10 @@ async function switchOnlineStream(patch) {
   const onMeta = () => {
     if (!playerWork || playerWork.id !== cur.id) return;
     cur.dmLoaded = true;
-    if (useMpv) mpvAttachDanmaku(cur);
-    else {
+    if (useMpv) {
+      mpvAttachDanmaku(cur);
+      mpvAttachCC(cur);
+    } else {
       if (wasPaused) vid.pause(); else vid.play().catch(() => { });
     }
   };
@@ -749,6 +908,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   for (const sel of ['#colBtn']) $(sel).classList.toggle('hidden', !!w.remote);
   $('#vid').playbackRate = 1;
   if ($('#speedBtn')) $('#speedBtn').textContent = '倍速';
+  if ($('#playBtn')) $('#playBtn').textContent = '▶';
   renderQueue();
   renderPlayerInfo(w);
   $('#player').scrollTop = 0;
@@ -779,6 +939,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
       if (!playerWork || playerWork.id !== w.id) return;
       w.dmLoaded = true;
       mpvAttachDanmaku(w);
+      mpvAttachCC(w);
     };
     $('#vid').addEventListener('loadedmetadata', dmReady, { once: true });
     loadOnlineDanmaku(w);
@@ -792,7 +953,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   setVolume(savedVolume(), true);
   $('#vid').muted = startMuted;
   $('#muteBtn').textContent = startMuted ? '🔇' : '🔊';
-  if (!w.remote) window.idy.watch(w.id).then((st) => {
+  if (w.kind === 'video') window.idy.watch(watchKeyOf(w)).then((st) => {
     if (!st || !st.pos_ms || st.finished) return;
     if (!playerWork || playerWork.id !== w.id) return;
     const seekResume = () => {
@@ -874,12 +1035,28 @@ if ($('#dmBtn')) $('#dmBtn').onclick = () => {
 };
 if ($('#dmRule')) $('#dmRule').onclick = () => window.idy.openExternal('https://www.bilibili.com/blackboard/danmaku-rule.html');
 if ($('#dmInput')) $('#dmInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#dmSend')?.click(); } });
-if ($('#dmSend')) $('#dmSend').onclick = () => {
+if ($('#dmSend')) $('#dmSend').onclick = async () => {
   const inp = $('#dmInput');
   const txt = String((inp && inp.value) || '').trim();
   if (!txt) { toast('先写点弹幕内容吧'); if (inp) inp.focus(); return; }
-  if (inp) inp.value = '';
-  toast('当前仅支持展示B站弹幕，发送请前往B站');
+  const w = playerWork;
+  if (!w) return;
+  const bv = biliBvOf(w);
+  const cid = Number(w.cid) || 0;
+  if (!bv || !cid) return toast('缺少稿件/分P信息，无法发送弹幕');
+  if (txt.length > 100) return toast('弹幕最多 100 字');
+  toast('正在发送弹幕…');
+  const r = await window.idy.biliDanmaku(bv, cid, txt, Math.round(($('#vid').currentTime || 0) * 1000)).catch((e) => ({ ok: false, error: e.message }));
+  if (!r || !r.ok) {
+    if (r && r.needLogin) return toast('请先登录B站账号后发送弹幕');
+    return toast('弹幕发送失败：' + ((r && r.error) || '未知错误'));
+  }
+  if (playerWork && playerWork.id === w.id && inp) inp.value = '';
+  if (w._bili && w._bili.stat) {
+    w._bili.stat.danmaku = (Number(w._bili.stat.danmaku) || 0) + 1;
+    vpSetStat('#vpDanmaku', w._bili.stat.danmaku);
+  }
+  toast('弹幕已发送');
 };
 if ($('#dmSetBtn')) $('#dmSetBtn').onclick = async () => {
   const i = await pickModal('弹幕设置', [
@@ -931,14 +1108,129 @@ if ($('#noteBtn')) $('#noteBtn').onclick = async () => {
   $('#noteBtn')?.classList.toggle('on', !!val);
   toast(val ? '笔记已保存' : '笔记已清空');
 };
-if ($('#coinBtn')) $('#coinBtn').onclick = () => {
+async function toggleBiliLike(w) {
+  if (!w) return;
+  const btn = $('#likeBtn');
+  if (!btn) return;
+  const bv = biliBvOf(w);
+  const was = btn.classList.contains('on');
+  if (bv && window.idy.biliLike) {
+    const on = !was;
+    const aid = Number((w._bili && w._bili.aid) || w.aid || 0) || 0;
+    const r = await window.idy.biliLike(bv, on, aid).catch((e) => ({ ok: false, error: e.message }));
+    if (r && r.ok) {
+      if (!playerWork || playerWork.id !== w.id) return;
+      btn.classList.toggle('on', on);
+      if (!w._biliState) w._biliState = { loggedIn: true, loaded: true, at: Date.now(), like: on, favorite: $('#favBtn')?.classList.contains('on') || false, coin: 0, following: false };
+      w._biliState.like = on; w._biliState.at = Date.now();
+      const hit = biliRelationCache.get(bv);
+      if (hit && hit.data) { hit.data.like = on; hit.at = Date.now(); }
+      const b = w._bili || {};
+      const base = Number((b.stat && b.stat.like !== undefined) ? b.stat.like : (w.likes || 0));
+      const delta = (on && !was) ? 1 : (!on && was ? -1 : 0);
+      vpSetStat('#likeCount', Math.max(0, base + delta));
+      return toast(on ? '已点赞' : '已取消点赞');
+    }
+    if (!(r && r.needLogin) || w.remote) {
+      return toast('操作失败：' + ((r && r.needLogin) ? '请先登录B站账号' : ((r && r.error) || '未知错误')));
+    }
+  }
+  const r = await window.idy.toggleLike(w.id).catch((e) => ({ error: e.message }));
+  if (r && r.error) return toast('操作失败：' + r.error);
+  if (!playerWork || playerWork.id !== w.id) return;
+  const on = !!r.liked;
+  btn.classList.toggle('on', on);
+  const b = w._bili || {};
+  const base = Number((b.stat && b.stat.like !== undefined) ? b.stat.like : (w.likes || 0));
+  const delta = (on && !was) ? 1 : (!on && was ? -1 : 0);
+  vpSetStat('#likeCount', Math.max(0, base + delta));
+  toast(on ? '已点赞（本地）' : '已取消点赞（本地）');
+}
+
+async function toggleBiliFav(w) {
+  if (!w) return;
+  const btn = $('#favBtn');
+  if (!btn) return;
+  const bv = biliBvOf(w);
+  const was = btn.classList.contains('on');
+  if (bv && window.idy.biliFav) {
+    const on = !was;
+    const aid = Number((w._bili && w._bili.aid) || w.aid || 0) || 0;
+    const r = await window.idy.biliFav(bv, aid, on).catch((e) => ({ ok: false, error: e.message }));
+    if (r && r.ok) {
+      if (!playerWork || playerWork.id !== w.id) return;
+      btn.classList.toggle('on', on);
+      if (!w._biliState) w._biliState = { loggedIn: true, loaded: true, at: Date.now(), like: $('#likeBtn')?.classList.contains('on') || false, favorite: on, coin: 0, following: false };
+      w._biliState.favorite = on; w._biliState.at = Date.now();
+      const hit = biliRelationCache.get(bv);
+      if (hit && hit.data) { hit.data.favorite = on; hit.at = Date.now(); }
+      const b = w._bili || {};
+      const base = Number((b.stat && b.stat.favorite !== undefined) ? b.stat.favorite : (w.collects || 0));
+      const delta = (on && !was) ? 1 : (!on && was ? -1 : 0);
+      vpSetStat('#favCount', Math.max(0, base + delta));
+      return toast(on ? '已收藏到B站默认收藏夹' : '已取消收藏');
+    }
+    if (!(r && r.needLogin) || w.remote) {
+      return toast('收藏失败：' + ((r && r.needLogin) ? '请先登录B站账号' : ((r && r.error) || '未知错误')));
+    }
+  }
+  const r = await window.idy.toggleFav(w.id).catch((e) => ({ error: e.message }));
+  if (r && r.error) return toast('收藏失败：' + r.error);
+  if (!playerWork || playerWork.id !== w.id) return;
+  const on = !!r.liked;
+  btn.classList.toggle('on', on);
+  const b = w._bili || {};
+  const base = Number((b.stat && b.stat.favorite !== undefined) ? b.stat.favorite : (w.collects || 0));
+  const delta = (on && !was) ? 1 : (!on && was ? -1 : 0);
+  vpSetStat('#favCount', Math.max(0, base + delta));
+  toast(on ? '已收藏（本地）' : '已取消收藏（本地）');
+}
+
+if ($('#coinBtn')) $('#coinBtn').onclick = async () => {
   const btn = $('#coinBtn');
-  if (!btn || !playerWork) return;
+  const w = playerWork;
+  if (!btn || !w) return;
+  const bv = biliBvOf(w);
+  const b = w._bili || {};
+  const base = Number((b.stat && b.stat.coin !== undefined) ? b.stat.coin : (w.coins || 0));
+  const curCoins = Number((w._biliState && w._biliState.coin) || 0);
+  if (bv && window.idy.biliCoin) {
+    if (curCoins >= 2) return toast('该视频已投满 2 个硬币');
+    let n = 1;
+    if (curCoins === 0) {
+      const i = await pickModal('投币', [
+        { title: '投 1 个硬币', sub: '同时点赞该视频' },
+        { title: '投 2 个硬币', sub: '同时点赞该视频' },
+      ]);
+      if (i < 0) return;
+      n = i === 1 ? 2 : 1;
+    }
+    if (!playerWork || playerWork.id !== w.id) return;
+    const aid = Number((w._bili && w._bili.aid) || w.aid || 0) || 0;
+    const r = await window.idy.biliCoin(bv, n, aid).catch((e) => ({ ok: false, error: e.message }));
+    if (r && r.ok) {
+      if (!playerWork || playerWork.id !== w.id) return;
+      const wasLike = btn && $('#likeBtn') ? $('#likeBtn').classList.contains('on') : false;
+      if (!w._biliState) w._biliState = { loggedIn: true, loaded: true, at: Date.now(), like: wasLike || true, favorite: $('#favBtn')?.classList.contains('on') || false, coin: 0, following: false };
+      w._biliState.coin = Math.min(2, curCoins + n);
+      w._biliState.like = true;
+      w._biliState.at = Date.now();
+      btn.classList.toggle('on', true);
+      const likeBtn = $('#likeBtn');
+      if (likeBtn) likeBtn.classList.add('on');
+      if (!wasLike) vpSetStat('#likeCount', base >= 0 ? (Number((b.stat && b.stat.like !== undefined) ? b.stat.like : (w.likes || 0)) + 1) : 0);
+      vpSetStat('#coinCount', Math.max(0, base + n));
+      const hit = biliRelationCache.get(bv);
+      if (hit && hit.data) { hit.data.coin = w._biliState.coin; hit.data.like = true; hit.at = Date.now(); }
+      return toast('已投 ' + n + ' 个硬币');
+    }
+    if (r && r.needLogin) {
+      if (w.remote) return toast('请先登录B站账号');
+    } else return toast('投币失败：' + ((r && r.error) || '未知错误'));
+  }
   const on = btn.classList.toggle('on');
-  const b = playerWork._bili || {};
-  const base = Number((b.stat && b.stat.coin !== undefined) ? b.stat.coin : (playerWork.coins || 0));
-  vpSetStat('#coinCount', base + (on ? 1 : 0));
-  toast(on ? '已投币（本机标记）' : '已取消投币');
+  vpSetStat('#coinCount', Math.max(0, base + (on ? 1 : -1)));
+  toast(on ? '已投币（本地）' : '已取消投币（本地）');
 };
 
 // 进度不再每秒写库：内存里攒着，5 秒或切条/暂停/退出时落一次
@@ -953,15 +1245,20 @@ function flushWatch() {
   window.idy.saveWatch(p.id, p.pos, p.dur, p.done).catch(() => { });
 }
 function saveProgress(force = false) {
-  if (!playerWork || playerWork.remote || playerWork.kind !== 'video') return;
+  if (!playerWork || playerWork.kind !== 'video') return;
   const v = $('#vid');
   if (!v.duration) return;
   const now = Date.now();
   if (!force && now - saveAt < 1000) return;
   saveAt = now;
-  pendingWatch = { id: playerWork.id, pos: v.currentTime * 1000, dur: v.duration * 1000, done: !!v.ended };
+  // 在线视频和本地视频一样记录观看进度（按稿件+分P 分键），下次打开按 B 站逻辑续播
+  pendingWatch = { id: watchKeyOf(playerWork), pos: v.currentTime * 1000, dur: v.duration * 1000, done: !!v.ended };
   if (force) flushWatch();
   else if (!watchTimer) watchTimer = setTimeout(flushWatch, 5000);
 }
 window.addEventListener('beforeunload', flushWatch);
+if (window.idy.onDyLogin) window.idy.onDyLogin(() => {
+  biliRelationCache.clear();
+  if (playerWork) refreshBiliRelation(playerWork);
+});
 

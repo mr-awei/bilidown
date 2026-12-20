@@ -442,7 +442,7 @@ function createWindow() {
   win = new BrowserWindow(opts);
   try { win.webContents.setBackgroundThrottling(false); } catch { }
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (process.env.BILIDOWN_HIDDEN === '1') return; win.show(); });
   win.on('maximize', () => win.webContents.send('win:state', { maximized: true }));
   win.on('unmaximize', () => win.webContents.send('win:state', { maximized: false }));
   // 画面窗口是独立的原生窗口，主窗口一移动/缩放就得跟着挪，否则视频会错位
@@ -783,6 +783,8 @@ app.whenReady().then(async () => {
   rpc('mpv:loadDash', (_e, videoUrl, audioUrl, startMs, subFile) => mpvEngine().loadDash(String(videoUrl || ''), String(audioUrl || ''), Math.max(0, Math.round(startMs || 0)), String(subFile || '')));
   rpc('mpv:addSub', (_e, file, title) => mpvEngine().addSub(String(file || ''), String(title || 'B站弹幕')));
   rpc('mpv:swapAudio', (_e, url, title) => mpvEngine().swapAudio(String(url || ''), String(title || '在线音轨')));
+  rpc('mpv:addSecondarySub', (_e, file, title) => mpvEngine().addSecondarySub(String(file || ''), String(title || 'CC字幕')));
+  rpc('mpv:clearSecondarySub', () => mpvEngine().clearSecondarySub());
   rpc('mpv:subVisible', (_e, on) => mpvEngine().setSubVisible(!!on));
   rpc('mpv:play', () => { mpvEngine().play(); return true; });
   rpc('mpv:pause', () => { mpvEngine().pause(); return true; });
@@ -1047,6 +1049,74 @@ app.whenReady().then(async () => {
       return data;
     } catch (e) { return { ok: false, error: e.message || '获取B站视频信息失败' }; }
   });
+
+  // ---------- 作品页互动：按 B 站账号真实逻辑 ----------
+  const wrapBiliAction = async (fn) => {
+    try { await fn(); return { ok: true }; }
+    catch (e) {
+      const msg = (e && e.message) || '操作失败';
+      return { ok: false, error: msg, needLogin: !!(e && e.needLogin) || /未登录|-101/.test(msg) };
+    }
+  };
+  rpc('bili:state', async (_e, bvid, mid) => {
+    try { return await dy.archiveState(bvid, mid); }
+    catch (e) { return { ok: false, error: e.message || '查询失败', loggedIn: false }; }
+  });
+  rpc('bili:like', (_e, bvid, on, aid) => wrapBiliAction(() => dy.likeArchive(bvid, !!on, aid)));
+  rpc('bili:coin', (_e, bvid, count, aid) => wrapBiliAction(() => dy.coinArchive(bvid, count, true, aid)));
+  rpc('bili:fav', (_e, bvid, aid, on) => wrapBiliAction(() => dy.favArchive(bvid, aid, !!on)));
+  rpc('bili:follow', (_e, mid, on) => wrapBiliAction(() => dy.followUser(mid, !!on)));
+  rpc('bili:danmaku', (_e, bvid, cid, msg, progressMs) => wrapBiliAction(() => dy.sendDanmaku(bvid, cid, msg, progressMs)));
+
+  // ---------- 作品页 CC 字幕（B 站 player/v2 字幕列表，转 SRT 交给 mpv 副字幕轨） ----------
+  const onlineSubCache = new Map();
+  const getOnlineSubs = async (bvid, cid) => {
+    const key = String(bvid) + '|' + Number(cid || 0);
+    const hit = onlineSubCache.get(key);
+    if (hit && Date.now() - hit.at < (hit.list.length ? 10 * 60 * 1000 : 20 * 1000)) return hit.list;
+    let list = [];
+    try { list = await dy.subtitle(String(bvid || ''), Number(cid) || 0); } catch { list = []; }
+    // 空结果多为 B 站接口波动，只短缓存 20s，避免长时间误判“无字幕”
+    if (list.length) {
+      onlineSubCache.set(key, { at: Date.now(), list });
+      if (onlineSubCache.size > 60) onlineSubCache.delete(onlineSubCache.keys().next().value);
+    }
+    return list;
+  };
+  const srtTime = (sec) => {
+    const ms = Math.max(0, Math.round((Number(sec) || 0) * 1000));
+    const p = (n, w = 2) => String(n).padStart(w, '0');
+    return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms % 3600000 / 60000))}:${p(Math.floor(ms % 60000 / 1000))},${p(ms % 1000, 3)}`;
+  };
+  rpc('online:subtitles', async (_e, bvid, cid) => {
+    try {
+      const list = await getOnlineSubs(bvid, cid);
+      return { ok: true, list: list.map((s) => ({ lan: String(s.lan || ''), lanDoc: String(s.lanDoc || s.lan || '') })).filter((s) => s.lan) };
+    } catch (e) { return { ok: false, error: e.message || '字幕列表获取失败', list: [] }; }
+  });
+  rpc('online:subtitleFile', async (_e, bvid, cid, lan) => {
+    try {
+      const key = String(lan || '');
+      const list = await getOnlineSubs(bvid, cid);
+      const hit = list.find((s) => String(s.lan || '') === key);
+      if (!hit || !Array.isArray(hit.items) || !hit.items.length) return { ok: false, error: '未找到该字幕' };
+      const dir = path.join(DATA_DIR, 'cache', 'subtitle');
+      await fs.promises.mkdir(dir, { recursive: true });
+      const safe = key.replace(/[^A-Za-z0-9_-]/g, '_');
+      const file = path.join(dir, `${Number(cid) || 0}-${safe}.srt`);
+      const out = [];
+      hit.items.forEach((it, i) => {
+        const text = String(it.text || '').replace(/\r/g, '').trim();
+        if (!text) return;
+        out.push(String(i + 1), `${srtTime(it.from)} --> ${srtTime(it.to)}`, text, '');
+      });
+      if (!out.length) return { ok: false, error: '字幕内容为空' };
+      await fs.promises.writeFile(file, out.join('\n'), 'utf8');
+      if (!fs.existsSync(file) || !fs.statSync(file).size) return { ok: false, error: '字幕文件生成失败' };
+      return { ok: true, file, lanDoc: hit.lanDoc || key };
+    } catch (e) { return { ok: false, error: e.message || '字幕加载失败' }; }
+  });
+
   rpc('fav:toggle', (_e, id) => ({ liked: lib.toggleFav(id) }));
   rpc('fav:list', (_e, offset, limit) => lib.listFavs(offset || 0, limit || 60));
   rpc('fav:is', (_e, id) => lib.isFav(id));

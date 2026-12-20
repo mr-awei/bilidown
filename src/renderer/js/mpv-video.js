@@ -35,9 +35,11 @@ let mpvNativeSrc = null;
 async function mpvInit() {
   if (!window.idy || !window.idy.mpv) return;
   let info = null;
-  try { info = await window.idy.mpv.info(); } catch { info = null; }
-  if (!info) {
-    try { info = window.idy.mpv.infoSync(); } catch { info = null; }
+  // 先用同步探测，保证脚本加载完立刻接管：旧实现异步 info() 返回前点开视频会走原生 <video>，
+  // 随后 mpv 接管把 muted/进度等属性盖掉（刚点开就变成没静音/没加载）
+  try { info = window.idy.mpv.infoSync(); } catch { info = null; }
+  if (!info || !info.available) {
+    try { info = await window.idy.mpv.info(); } catch { info = null; }
   }
   if (!info || !info.available) {
     if (info && info.error) console.warn('[mpv] 不可用，继续用内置 <video>：' + info.error);
@@ -46,6 +48,8 @@ async function mpvInit() {
   mpvOn = true;
   document.body.classList.add('mpv-engine');
   mpvPatchVid();
+  window.idy.mpv.volume(Math.min(1, Math.max(0, Number(mpvSt.volume) || 0)));
+  window.idy.mpv.mute(!!mpvSt.muted);
   window.idy.mpv.onState(mpvOnState);
   window.idy.mpv.onInput(mpvOnInput);
   // 浮层窗口刚加载完时，之前推过去的浮层 HTML 可能还没被接收，这里强制重发一次
@@ -87,6 +91,9 @@ function mpvPatchVid() {
   if (!vid) return;
   const proto = HTMLMediaElement.prototype;
   mpvNativeSrc = Object.getOwnPropertyDescriptor(proto, 'src');
+  // 接管前已经设置过的原生音量/静音不能丢（例如启动后立即点开视频）
+  mpvSt.volume = Math.min(1, Math.max(0, Number(vid.volume) || 0));
+  mpvSt.muted = !!vid.muted;
 
   const def = (name, get, set) => {
     Object.defineProperty(vid, name, { configurable: true, enumerable: true, get, set });
@@ -211,6 +218,10 @@ function mpvOnState(s) {
   if ((mpvSt.videoW !== prev.videoW || mpvSt.videoH !== prev.videoH) && mpvSt.videoW > 0 && typeof updatePlayerQuality === 'function' && typeof playerWork !== 'undefined' && playerWork) {
     try { updatePlayerQuality(playerWork); } catch { }
   }
+  if (mpvSt.loaded && !prev.loaded && typeof playerWork !== 'undefined' && playerWork && playerWork.online) {
+    if (typeof mpvAttachDanmaku === 'function') { try { mpvAttachDanmaku(playerWork); } catch { } }
+    if (typeof mpvAttachCC === 'function') { try { mpvAttachCC(playerWork); } catch { } }
+  }
   if (mpvSt.duration > 0 && mpvMetaFor !== mpvSt.id) {
     mpvMetaFor = mpvSt.id;
     mpvFire('durationchange');
@@ -257,6 +268,12 @@ function mpvHitOverlay(x, y) {
 function mpvDoClick(x, y) {
   const hit = mpvHitOverlay(x, y);
   if (hit) { try { hit.click(); } catch { } return; }
+  // 右下角菜单开着时，点画面外只收起菜单，不触发暂停/播放（和 B 站一致）
+  const menu = $('#vpStreamMenu');
+  if (menu && !menu.classList.contains('hidden') && typeof closeVpStreamMenu === 'function') {
+    closeVpStreamMenu();
+    return;
+  }
   const vid = $('#vid');
   if (vid) vid.click();
 }

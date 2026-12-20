@@ -244,6 +244,9 @@ class MpvEngine extends EventEmitter {
     }
     this.started = true;
     this.state.ready = true;
+    // mpv 启动前渲染层可能已经设置过静音/音量（set_property 在未启动时不会生效），启动后立刻补一次
+    await this.command('set_property', 'volume', Math.round(Math.min(1, Math.max(0, Number(this.state.volume) || 0)) * 100));
+    await this.command('set_property', 'mute', !!this.state.muted);
     for (let i = 0; i < PROPS.length; i++) await this.command('observe_property', i + 1, PROPS[i]);
     this.emit('state', this.snapshot());
     return true;
@@ -450,9 +453,10 @@ class MpvEngine extends EventEmitter {
       });
       const payload = JSON.stringify({ command: args, request_id: id }) + '\n';
       try { this.sock.write(payload); } catch { this.replies.delete(id); resolve({ ok: false, error: 'write-failed' }); }
+      // 首次启动/切换画质时 gpu-next 编译着色器会阻塞 mpv 主循环数秒，4s 会误判超时
       setTimeout(() => {
         if (this.replies.has(id)) { this.replies.delete(id); resolve({ ok: false, error: 'timeout' }); }
-      }, 4000);
+      }, 20000);
     });
   }
 
@@ -540,8 +544,46 @@ class MpvEngine extends EventEmitter {
     return this.command('sub-add', f, 'select', String(title || 'B站弹幕'));
   }
 
-  setSubVisible(on) {
+  async setSubVisible(on) {
+    // 只开关 B 站弹幕轨，避免把同屏的 CC 字幕一起隐藏（B 站弹幕与字幕互相独立）
+    try {
+      const list = await this.tracks();
+      const dm = list.filter((t) => t.type === 'sub' && /B站弹幕/.test(String(t.title || '')));
+      if (dm.length) {
+        if (on) {
+          await this.command('set_property', 'sub-visibility', 'yes');
+          return await this.command('set_property', 'sid', dm[0].id);
+        }
+        return await this.command('set_property', 'sid', 'no');
+      }
+    } catch { }
     return this.command('set_property', 'sub-visibility', on ? 'yes' : 'no');
+  }
+
+  /** 追加 CC 字幕作为副字幕轨（不抢 B 站弹幕主字幕轨），可与弹幕同时显示 */
+  async addSecondarySub(file, title = 'CC字幕') {
+    const f = String(file || '');
+    if (!f || !fs.existsSync(f) || !fs.statSync(f).size) return { ok: false, error: '字幕文件不存在' };
+    if (!this.started) return { ok: false, error: 'mpv 未启动' };
+    const t = String(title || 'CC字幕');
+    let list = await this.tracks();
+    let hit = list.find((x) => x.type === 'sub' && x.external && x.title === t);
+    if (!hit) {
+      const r = await this.command('sub-add', f, 'auto', t);
+      if (!r.ok) return r;
+      list = await this.tracks();
+      hit = list.filter((x) => x.type === 'sub' && x.external && x.title === t).pop()
+        || list.filter((x) => x.type === 'sub' && x.external).pop();
+    }
+    if (!hit) return { ok: false, error: '未找到字幕轨' };
+    const s = await this.command('set_property', 'secondary-sid', hit.id);
+    if (!s.ok) return s;
+    await this.command('set_property', 'sub-visibility', 'yes');
+    return { ok: true, id: hit.id };
+  }
+
+  clearSecondarySub() {
+    return this.command('set_property', 'secondary-sid', 'no');
   }
 
   /** 仅换音质：热替换外置音轨，不重载视频画面，不丢当前进度 */

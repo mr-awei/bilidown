@@ -60,13 +60,16 @@ async function restoreQueue(keepId) {
 
 async function switchWork(dir) {
   if (!playerWork) return;
-  if (feed && feed.items.length) playerQueue = feed.items;
+  // 保留当前队列（含拖拽后的顺序 / 已追加的推荐），只有当前条目不在队列里才回退到信息流
+  if (feed && feed.items.length && !playerQueue.some((x) => x.id === playerWork.id)) playerQueue = feed.items;
   const i = playerQueue.findIndex((x) => x.id === playerWork.id);
   if (i >= 0 && playerQueue[i + dir]) { bumpStage(dir); return openPlayer(playerQueue[i + dir], true); }
   if (dir > 0) {
     if (feed && !feed.done) {
       await feed.loadMore();
-      playerQueue = feed.items;
+      // 合并新加载的条目，别把用户拖拽排序和已追加的推荐整段覆盖掉
+      const seen = new Set(playerQueue.map((x) => x.id));
+      for (const it of feed.items) if (it && !seen.has(it.id)) { playerQueue.push(it); seen.add(it.id); }
       const j = playerQueue.findIndex((x) => x.id === playerWork.id);
       if (playerQueue[j + 1]) { bumpStage(1); return openPlayer(playerQueue[j + 1], true); }
     }
