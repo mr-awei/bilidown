@@ -1394,11 +1394,15 @@ class Library {
     // 缺 MID 也拒绝落盘（fail closed），避免接口结构异常或风控降级时把陌生视频写进UP主目录。
     const expectSec = String(opts.expectedSecUid || '').trim();
     const itemSec = String(item.secUid || '').trim();
+    // 联合投稿：主投稿人/主 UP 可能不是采集目标，只要 staff 参投名单里有目标 MID 就允许下载
+    const staffMids = (Array.isArray(item.staff) ? item.staff : [])
+      .map((s) => String((s && s.mid) || s || '').trim()).filter(Boolean);
+    const inStaff = !!expectSec && staffMids.includes(expectSec);
     if (opts.requireAuthorMatch) {
       if (!expectSec) throw new Error('缺少目标UP主 MID，已拒绝下载');
-      if (!itemSec) throw new Error('接口稿件未返回UP主 MID，已拒绝下载');
-      if (itemSec !== expectSec) throw new Error('稿件UP主与目标 MID 不一致，已拒绝下载');
-    } else if (expectSec && itemSec && itemSec !== expectSec) {
+      if (!itemSec && !inStaff) throw new Error('接口稿件未返回UP主 MID，已拒绝下载');
+      if (itemSec && itemSec !== expectSec && !inStaff) throw new Error('稿件UP主与目标 MID 不一致，已拒绝下载');
+    } else if (expectSec && itemSec && itemSec !== expectSec && !inStaff) {
       throw new Error('UP主身份不一致，已拒绝下载');
     }
     const group = ['我的点赞', '我的收藏'].includes(opts.group) ? opts.group : '';

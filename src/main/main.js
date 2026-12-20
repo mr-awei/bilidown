@@ -3639,16 +3639,17 @@ app.whenReady().then(async () => {
             const itemSec = String(it.secUid || '').trim();
             const targetSec = String(t.secUid || '').trim();
             let ownSec = itemSec || t.secUid;
-            if (targetSec && itemSec && itemSec !== targetSec) {
-              // 联合投稿：主投稿人是别人、本UP主是参投 STAFF，照常下载不做限制。
-              // 「不串频道」只靠详情 staff 核对：详情明确是正常稿且 STAFF 里没有本UP主 → 判无关跳过；
-              // 详情查不到（限流/失败）则放行，因为空间列表本身就是 B 站按参投关系返回的。
+            let detailStaff = null;
+            if (targetSec && itemSec !== targetSec) {
+              // 联合投稿：主投稿人是别人、本UP主是参投 STAFF，只要详情 staff 里有目标 MID 就照常下载。
+              // 空间列表没带 mid 时也靠详情 staff 核对，并把 staff 带给下载门禁。
               foreignItems++;
               let rel = null;
               try {
                 const d = await dy.detail(it.awemeId);
                 if (d) {
-                  const mids = (d.staff || []).map((s) => String(s.mid || '')).filter(Boolean);
+                  detailStaff = Array.isArray(d.staff) ? d.staff : [];
+                  const mids = detailStaff.map((s) => String(s.mid || '')).filter(Boolean);
                   rel = String(d.secUid || '') === targetSec || mids.includes(targetSec);
                 }
               } catch { rel = null; }
@@ -3680,7 +3681,7 @@ app.whenReady().then(async () => {
             } else oldStreak = 0;
             const why = filterReason(it);
             if (why) { skipped++; continue; }
-            const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName };
+            const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName, ...(detailStaff ? { staff: detailStaff } : {}) };
             const dir = dirFor(authorDirName, it);
             // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
             await riskWait();
