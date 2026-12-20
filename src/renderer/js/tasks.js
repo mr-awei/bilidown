@@ -165,7 +165,7 @@ async function renderRoute() {
   ROUTE_EPOCH = token;
   const hash = location.hash || '#/home';
   const route = hash.split('?')[0];
-  if (route === '#/featured') { location.hash = '#/home'; return; }   // 精选并入推荐，旧入口/托盘跳转统一回推荐
+  if (route === '#/featured') { location.hash = '#/home'; return; }   // 精选并入片库，旧入口/托盘跳转统一回片库
   HY = '';
   const si = $('#searchInput');
   if (si) si.placeholder = '搜索你感兴趣的视频';

@@ -921,7 +921,8 @@ async function renderAuthors() {
   const page = $('#page');
   const head = await window.idy.authors({ ...authorFilter, limit: 1 }).catch(() => ({ total: 0, items: [] }));
   if (!routeAlive(epoch)) return;
-  page.innerHTML = pageShell('关注', '本地UP主库 · 可多选UP主批量采集其全部视频', `<span class="muted" id="authorTotal">${fmtCount(head.total || 0)} 位UP主</span>
+  page.innerHTML = pageShell('UP主库', '本地已收录UP主 · 可多选批量采集；B站完整关注列表在「我的 → 关注」', `<span class="muted" id="authorTotal">${fmtCount(head.total || 0)} 位UP主</span>
+    <button class="btn sm ghost" id="authorBiliFollowing">B站完整关注 →</button>
     <button class="btn sm ghost" id="authorRefreshProfiles">刷新B站数据</button>
     <button class="btn sm ghost" id="authorCatchUp">检查更新</button>
     <button class="btn sm ghost" id="authorPickMode">多选采集</button>`) +
@@ -975,6 +976,7 @@ async function renderAuthors() {
       mountList();
     }, 280);
   };
+  $('#authorBiliFollowing').onclick = () => { location.hash = '#/dy/following'; };
   $('#authorSort').onchange = (e) => { authorFilter.sort = e.target.value; mountList(); };
   $('#authorSubOnly').onclick = (e) => {
     authorFilter.subscribedOnly = !authorFilter.subscribedOnly;
