@@ -426,30 +426,27 @@ $('#player').addEventListener('contextmenu', (e) => {
 });
 
 $('#backBtn').onclick = closePlayer;
-/* 滚轮切换：上下滑动看下一条，和B站一致 */
-let wheelAcc = 0, wheelAt = 0, wheelLock = 0;
+/* 滚轮：作品页播放区上滚动应滚动页面，不再切上/下一条；全屏时按 B 站逻辑调音量。
+   画面上覆盖的是 mpv 独立浮层窗口，它的滚轮以非可信 WheelEvent 转回来，需要手动滚动主页面。 */
 $('#player').addEventListener('wheel', (e) => {
   if (!playerWork) return;
-  if (e.target.closest('.p-drawer,.p-controls,.vp-ctrl,.vp-dmbar,.vp-acts,.vp-desc,.vp-extra,.vp-head,.p-more,#queuePanel,.p-queue,.p-back,#playerTop')) return;
-  // 作品页本身可滚动：只有光标在播放画面上时才用滚轮切上/下一条
-  let inStage = !!(e.target.closest && e.target.closest('#stage'));
-  if (!inStage) {
-    const st = $('#stage');
-    const r = st && st.getBoundingClientRect();
-    inStage = !!(r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+  if (document.fullscreenElement) {
+    e.preventDefault();
+    const v = $('#vol');
+    if (v) {
+      const cur = Math.round(Number(v.value) * 100) || 0;
+      const next = Math.min(100, Math.max(0, cur + (e.deltaY < 0 ? 5 : -5)));
+      v.value = String(next / 100);
+      v.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return;
   }
-  if (!inStage) return;
-  e.preventDefault();
-  const now = Date.now();
-  if (now < wheelLock) return;
-  if (now - wheelAt > 420) wheelAcc = 0;
-  wheelAt = now;
-  wheelAcc += e.deltaY;
-  if (Math.abs(wheelAcc) < 70) return;
-  const dir = wheelAcc > 0 ? 1 : -1;
-  wheelAcc = 0;
-  wheelLock = now + 480;
-  switchWork(dir);
+  if (e.isTrusted) return; // 主窗口原生滚轮：交给浏览器正常滚动
+  const player = $('#player');
+  if (player && player.scrollHeight > player.clientHeight + 2) {
+    e.preventDefault();
+    player.scrollTop += e.deltaY || 0;
+  }
 }, { passive: false });
 setVolume(savedVolume());
 // 兜底：万一 click 被别的层吞掉，按下就退出

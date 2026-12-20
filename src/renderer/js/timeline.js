@@ -865,31 +865,49 @@ async function switchOnlineStream(patch) {
   toast('已切换：' + [cur.qualityLabel || '', cur.audioLabel || ''].filter(Boolean).join(' · '));
 }
 
-// 在线首页卡片：先换取流地址（DASH 视频+音频 / progressive 回退），再按普通播放流程打开
+function setPlayerLoading(text, isErr = false) {
+  const el = $('#vpLoading');
+  if (!el) return;
+  const t = $('#vpLoadingText');
+  if (t) t.textContent = text || '';
+  el.classList.toggle('hidden', !text);
+  el.classList.toggle('err', !!text && !!isErr);
+}
+
+// 在线首页卡片：先秒开作品页并显示加载中，同时异步换取流地址
 async function resolveOnlineWork(w, keepPos = false) {
-  const seq = ++playerOpenSeq;
-  toast('正在获取在线播放地址…');
+  // 立刻用列表卡片已有字段把作品页撑起来，不让用户对着列表干等 2~4 秒接口
+  const seq = openPlayer(w, keepPos, false, true);
   let prefQn = 0, prefAudio = '';
   try { prefQn = Number(localStorage.getItem('idy-online-qn') || 0) || 0; } catch { }
   try { prefAudio = localStorage.getItem('idy-online-audio') || ''; } catch { }
   const r = await window.idy.onlineStream(w.bvid, w.cid, { qn: prefQn, audioKey: prefAudio }).catch((e) => ({ ok: false, error: e.message }));
   if (seq !== playerOpenSeq) return;
   if (!r || !r.ok) {
-    toast('在线播放失败：' + ((r && r.error) || '未知错误'));
+    const msg = (r && r.error) || '未知错误';
+    setPlayerLoading('在线播放失败：' + msg, true);
+    toast('在线播放失败：' + msg);
     return;
   }
   const useMpv = typeof mpvOn !== 'undefined' && !!mpvOn;
   const media = useMpv ? (r.videoUrl || r.progressiveUrl) : (r.progressiveUrl || r.videoUrl);
-  if (!media) { toast('没有可用的在线播放地址'); return; }
+  if (!media) {
+    setPlayerLoading('没有可用的在线播放地址', true);
+    toast('没有可用的在线播放地址');
+    return;
+  }
   const resolved = {
     ...w, ...r, remote: true, kind: 'video', online: true, dyId: w.bvid,
     media, audioUrl: useMpv && r.videoUrl ? (r.audioUrl || '') : '',
     durationMs: r.durationMs || w.durationMs || 0,
   };
-  return openPlayer(resolved, keepPos, true);
+  const top = $('#player').scrollTop;
+  const ret = openPlayer(resolved, keepPos, true);
+  $('#player').scrollTop = top; // 加载期间用户已经往下滚了就别拽回顶部
+  return ret;
 }
-function openPlayer(w, keepPos = false, refetched = false) {
-  if (w && w.online && !w.media) return resolveOnlineWork(w, keepPos);
+function openPlayer(w, keepPos = false, refetched = false, shellOnly = false) {
+  if (w && w.online && !w.media && !shellOnly) return resolveOnlineWork(w, keepPos);
   const seq = ++playerOpenSeq;
   if (typeof stopHoverPreview === 'function') stopHoverPreview();
   if (playerWork && playerWork.id !== w.id) saveProgress(true);
@@ -899,7 +917,6 @@ function openPlayer(w, keepPos = false, refetched = false) {
   if (!keepPos) playerQueue = playerQueue.length ? playerQueue : [w];
   $('#player').classList.remove('hidden');
   document.body.classList.add('playing');
-  try { window.idy.playerWindow(true).catch(() => {}); } catch { }
   $('#queuePanel').classList.add('hidden');
   $('#dyJumpBtn').classList.toggle('hidden', !w.dyId);
   // 在线播放（点赞/收藏里还没下载的视频）没有本地文件，截帧/GIF/小窗都用不了
@@ -909,7 +926,8 @@ function openPlayer(w, keepPos = false, refetched = false) {
   $('#vid').playbackRate = 1;
   if ($('#speedBtn')) $('#speedBtn').textContent = '倍速';
   if ($('#playBtn')) $('#playBtn').textContent = '▶';
-  renderQueue();
+  // 队列面板没打开时不重建几百条队列 DOM，避免每次从列表进播放都卡一下
+  if (!$('#queuePanel').classList.contains('hidden')) renderQueue();
   renderPlayerInfo(w);
   $('#player').scrollTop = 0;
   // 旧下载记录没存音轨编码：播放时探测一次本地文件并回显音质（AAC / 杜比 / Hi-Res）
@@ -929,6 +947,23 @@ function openPlayer(w, keepPos = false, refetched = false) {
   $('#miniBtn').classList.toggle('hidden', !!w.remote);
   $('.p-controls').style.display = 'flex';
 
+  if (shellOnly) {
+    // 取流前先把上一个视频停掉并藏掉 mpv 原生窗口，否则加载遮罩会被旧画面盖住
+    try {
+      if (typeof mpvOn !== 'undefined' && mpvOn) {
+        if (typeof mpvOverlayMode === 'function') mpvOverlayMode(false);
+        if (typeof mpvStopLocal === 'function') mpvStopLocal();
+      } else {
+        const v0 = $('#vid');
+        if (v0) { try { v0.pause(); } catch { } try { v0.removeAttribute('src'); v0.load(); } catch { } }
+      }
+    } catch { }
+    setPlayerLoading('正在获取在线播放地址…');
+    return seq;
+  }
+  if (!w.online && !w.remote) setPlayerLoading('');
+  else setPlayerLoading('正在加载视频…');
+
   if (w.online) {
     w._dmLoad = (w._dmLoad || 0) + 1;
     w.dmLoaded = false;
@@ -943,6 +978,26 @@ function openPlayer(w, keepPos = false, refetched = false) {
     };
     $('#vid').addEventListener('loadedmetadata', dmReady, { once: true });
     loadOnlineDanmaku(w);
+    // 首帧真正开始出画面/推进后再撤加载遮罩（mpv 首次编译着色器可能要几秒，别提前露黑屏）
+    const clearLoading = () => {
+      if (playerWork && playerWork.id === w.id && seq === playerOpenSeq) {
+        setPlayerLoading('');
+        // mpv 模式下进度条浮层是独立窗口里的克隆 DOM，清遮罩后立刻推一次
+        if (typeof mpvPushOverlay === 'function' && typeof mpvOverlayOn !== 'undefined' && mpvOverlayOn) {
+          try { mpvOvHash = ''; mpvPushOverlay(); } catch { }
+        }
+      }
+      $('#vid').removeEventListener('timeupdate', onFirstTick);
+      $('#vid').removeEventListener('loadeddata', onFirstTick);
+    };
+    const onFirstTick = () => {
+      const t = Number($('#vid').currentTime) || 0;
+      const nativeReady = (typeof mpvOn === 'undefined' || !mpvOn) && $('#vid').readyState >= 2;
+      if (t > 0.02 || nativeReady) clearLoading();
+    };
+    $('#vid').addEventListener('timeupdate', onFirstTick);
+    $('#vid').addEventListener('loadeddata', onFirstTick);
+    setTimeout(clearLoading, 15000);
   }
   $('#vid').currentTime = 0;
   if ($('#seek')) $('#seek').value = '0';
@@ -1013,7 +1068,6 @@ function closePlayer() {
   $('#player').scrollTop = 0;
   $('#queuePanel').classList.add('hidden');
   document.body.classList.remove('playing', 'mpv-ov');
-  try { window.idy.playerWindow(false).catch(() => {}); } catch { }
   playerWork = null;
   playerQueue = [];
   $('#vid').removeAttribute('src');

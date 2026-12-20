@@ -334,40 +334,10 @@ function applyMpvRect() {
   }, 16);
 }
 
-// 播放时把主窗口放大到屏幕（工作区）80% 并居中，关闭播放器恢复原窗口
-let playerModeOn = false;
-let playerPrevBounds = null;
-let playerPrevMax = false;
+// 播放页不再强制缩放主窗口：来回进播放/返回列表时窗口反复 unmaximize/setBounds 会造成明显卡顿和跳动
 function setPlayerWindow(on) {
   if (!win || win.isDestroyed()) return { ok: false };
-  on = !!on;
-  if (on === playerModeOn) return { ok: true, on };
-  try {
-    if (on) {
-      playerPrevMax = win.isMaximized();
-      playerPrevBounds = playerPrevMax || win.isFullScreen() ? win.getNormalBounds() : win.getBounds();
-      if (win.isFullScreen()) win.setFullScreen(false);
-      if (playerPrevMax) win.unmaximize();
-      const { screen } = require('electron');
-      const d = screen.getDisplayMatching(win.getBounds());
-      const wa = d.workArea;
-      const width = Math.round(wa.width * 0.8);
-      const height = Math.round(wa.height * 0.8);
-      const x = Math.round(wa.x + (wa.width - width) / 2);
-      const y = Math.round(wa.y + (wa.height - height) / 2);
-      playerModeOn = true;
-      win.setBounds({ x, y, width, height });
-      setTimeout(applyMpvRect, 80);
-    } else {
-      playerModeOn = false;
-      if (playerPrevMax) win.maximize();
-      else if (playerPrevBounds) win.setBounds(playerPrevBounds);
-      playerPrevBounds = null;
-      playerPrevMax = false;
-      setTimeout(applyMpvRect, 80);
-    }
-  } catch (e) { logError('playerWindow', e); return { ok: false, error: e.message }; }
-  return { ok: true, on };
+  return { ok: true, on: !!on };
 }
 
 // 托盘常驻：关闭/最小化可隐藏到托盘，后台采集与下载不中断
@@ -898,8 +868,25 @@ app.whenReady().then(async () => {
         c = Number(d.cid) || 0;
       }
       if (!c) return { ok: false, error: '缺少分P信息' };
-      let play = null;
-      try { play = await dy.playUrl(bv, c, 127, {}); } catch { }
+      const pk = bv + '|' + c;
+      const loadProg = async () => {
+        let pe = onlineProgCache.get(pk);
+        if (pe && !o.fresh && Date.now() - pe.at <= 5 * 60 * 1000) return pe;
+        try {
+          const pd = await dy.http('/x/player/playurl', { bvid: bv, cid: c, qn: 80, fnval: 1, fnver: 0, fourk: 1 });
+          pe = { at: Date.now(), url: (pd && pd.durl && pd.durl[0] && pd.durl[0].url) || '', q: (pd && pd.quality) || 0 };
+        } catch {
+          pe = { at: Date.now() - 4 * 60 * 1000, url: (pe && pe.url) || '', q: (pe && pe.q) || 0 };
+        }
+        onlineProgCache.set(pk, pe);
+        if (onlineProgCache.size > 60) onlineProgCache.delete(onlineProgCache.keys().next().value);
+        return pe;
+      };
+      // DASH 与 progressive 回退并行取，直播开始不再串行等两次 playurl 接口
+      const [play, pe] = await Promise.all([
+        dy.playUrl(bv, c, 127, {}).catch(() => null),
+        loadProg(),
+      ]);
       const vAll = ((play && play.videos) || []).filter((x) => x && x.url);
       // 同一画质可能有 AVC/HEVC/AV1 多路，选一路兼容性最好的做代表
       const qMap = new Map();
@@ -928,22 +915,6 @@ app.whenReady().then(async () => {
       let pickedA = prefAudioKey ? [...aMap.values()].find((a) => a.key === prefAudioKey) : null;
       if (!pickedA) pickedA = [...aMap.values()].sort((a, b) => b.bandwidth - a.bandwidth)[0] || null;
       const a = pickedA ? pickedA.stream : null;
-      // progressive 回退地址单独缓存，切画质/音质时不用重复请求
-      const pk = bv + '|' + c;
-      let pe = onlineProgCache.get(pk);
-      if (!pe || o.fresh || Date.now() - pe.at > 5 * 60 * 1000) {
-        let prog = '', pq = 0;
-        try {
-          const pd = await dy.http('/x/player/playurl', { bvid: bv, cid: c, qn: 80, fnval: 1, fnver: 0, fourk: 1 });
-          prog = (pd && pd.durl && pd.durl[0] && pd.durl[0].url) || '';
-          pq = (pd && pd.quality) || 0;
-          pe = { at: Date.now(), url: prog, q: pq };
-        } catch {
-          pe = { at: Date.now() - 4 * 60 * 1000, url: (pe && pe.url) || '', q: (pe && pe.q) || 0 };
-        }
-        onlineProgCache.set(pk, pe);
-        if (onlineProgCache.size > 60) onlineProgCache.delete(onlineProgCache.keys().next().value);
-      }
       const prog = (pe && pe.url) || '';
       const progQ = (pe && pe.q) || 0;
       if ((!v || !v.url) && !prog) return { ok: false, error: '没有拿到在线播放地址（可能需要登录或视频受限）' };
