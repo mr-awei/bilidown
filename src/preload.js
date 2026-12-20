@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('idy', {
   onlineHome: (freshIdx) => ipcRenderer.invoke('online:home', freshIdx || 1),
   onlineStream: (bvid, cid, opt) => ipcRenderer.invoke('online:stream', bvid, cid, opt || {}),
   onlineDanmaku: (cid, bvid) => ipcRenderer.invoke('online:danmaku', cid, bvid),
+  videoInfo: (bvid) => ipcRenderer.invoke('online:videoInfo', bvid),
   dyLogout: () => ipcRenderer.invoke('dy:logout'),
   dyCookieExport: () => ipcRenderer.invoke('dy:cookieExport'),
   dyCookieImport: (text) => ipcRenderer.invoke('dy:cookieImport', text),

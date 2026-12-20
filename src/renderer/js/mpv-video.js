@@ -391,6 +391,7 @@ function mpvPushState() {
   const speed = $('#speedBtn'), vol = $('#vol'), mute = $('#muteBtn');
   window.idy.mpv.state({
     seek: seek ? seek.value : undefined,
+    seekPct: seek ? Number(seek.value) / 10 : undefined,
     cur: cur ? cur.textContent : undefined,
     dur: dur ? dur.textContent : undefined,
     play: play ? play.textContent : undefined,

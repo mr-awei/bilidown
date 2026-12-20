@@ -412,8 +412,8 @@ $('#player').addEventListener('contextmenu', (e) => {
           if (!playerWork || playerWork.id !== w.id) return;   // 抓取期间已切条，旧结果不能覆盖新条
           const r = res.work;
           playerWork = { ...playerWork, ...r };
-          $('#pInfoDesc').textContent = r.desc || r.title || $('#pInfoDesc').textContent;
-          $('#likeCount').textContent = r.likes ? fmtCount(r.likes) : $('#likeCount').textContent;
+          if (typeof renderPlayerInfo === 'function') renderPlayerInfo(playerWork);
+          else if ($('#vpTitle')) $('#vpTitle').textContent = r.title || r.desc || '';
           toast('已更新：' + fmtCount(r.likes || 0) + ' 赞');
         } else {
           toast('刷新失败：' + ((res && res.reason) || '该视频无B站数据（私密或已删）'));
@@ -430,7 +430,15 @@ $('#backBtn').onclick = closePlayer;
 let wheelAcc = 0, wheelAt = 0, wheelLock = 0;
 $('#player').addEventListener('wheel', (e) => {
   if (!playerWork) return;
-  if (e.target.closest('.p-drawer,.p-controls,#pInfo,.p-info,.p-rail,.p-more,#queuePanel,.p-queue,.p-back,#playerTop')) return;
+  if (e.target.closest('.p-drawer,.p-controls,.vp-ctrl,.vp-dmbar,.vp-acts,.vp-desc,.vp-extra,.vp-head,.p-more,#queuePanel,.p-queue,.p-back,#playerTop')) return;
+  // 作品页本身可滚动：只有光标在播放画面上时才用滚轮切上/下一条
+  let inStage = !!(e.target.closest && e.target.closest('#stage'));
+  if (!inStage) {
+    const st = $('#stage');
+    const r = st && st.getBoundingClientRect();
+    inStage = !!(r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+  }
+  if (!inStage) return;
   e.preventDefault();
   const now = Date.now();
   if (now < wheelLock) return;
@@ -450,10 +458,19 @@ $('#playBtn').onclick = () => { const v = $('#vid'); v.paused ? v.play() : v.pau
 $('#vid').onclick = () => { const v = $('#vid'); v.paused ? v.play() : v.pause(); };
 $('#vid').onplay = () => { $('#playBtn').textContent = '❚❚'; };
 $('#vid').onpause = () => { $('#playBtn').textContent = '▶'; };
+function vpUpdateProgress(pct) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const cur = $('#vpProgCur');
+  if (cur) cur.style.width = p + '%';
+  const rect = $('#vpPeakRect');
+  if (rect) { rect.setAttribute('width', String(p)); rect.setAttribute('height', '20'); }
+}
 $('#vid').ontimeupdate = () => {
   const v = $('#vid');
   if (!Number.isFinite(v.duration)) return;
-  $('#seek').value = String(Math.round(v.currentTime / v.duration * 1000));
+  const val = Math.round(v.currentTime / v.duration * 1000);
+  $('#seek').value = String(val);
+  vpUpdateProgress(val / 10);
   $('#curTime').textContent = fmtTime(v.currentTime);
   $('#durTime').textContent = fmtTime(v.duration);
   saveProgress();
@@ -461,6 +478,7 @@ $('#vid').ontimeupdate = () => {
 $('#vid').onended = () => { saveProgress(true); };
 $('#seek').oninput = () => {
   const v = $('#vid');
+  vpUpdateProgress(Number($('#seek').value) / 10);
   if (Number.isFinite(v.duration)) v.currentTime = Number($('#seek').value) / 1000 * v.duration;
 };
 $('#muteBtn').onclick = () => {
@@ -473,7 +491,7 @@ $('#vol').oninput = () => setVolume($('#vol').value);
 function setPlaybackRate(rate) {
   const v = Math.min(4, Math.max(0.1, Math.round(Number(rate || 1) * 10) / 10));
   $('#vid').playbackRate = v;
-  $('#speedBtn').textContent = Number(v.toFixed(2)) + 'x';
+  $('#speedBtn').textContent = v === 1 ? '倍速' : (Number(v.toFixed(2)) + 'x');
   toast('倍速 ' + v.toFixed(1) + 'x');
   return v;
 }
@@ -507,20 +525,30 @@ $('#fullBtn').onclick = () => { if (document.fullscreenElement) document.exitFul
 $('#favBtn').onclick = async () => {
   if (!playerWork) return;
   const w = playerWork;
+  if (w.remote) return toast('在线播放暂不支持收藏，下载后可在本地收藏');
   const r = await window.idy.toggleFav(w.id).catch((e) => ({ error: e.message }));
   if (r && r.error) return toast('收藏失败：' + r.error);
   if (!playerWork || playerWork.id !== w.id) return;
-  $('#favBtn').classList.toggle('on', r.liked);
-  toast(r.liked ? '已收藏' : '已取消收藏');
+  const on = !!r.liked;
+  $('#favBtn').classList.toggle('on', on);
+  const b = w._bili || {};
+  const base = Number((b.stat && b.stat.favorite !== undefined) ? b.stat.favorite : (w.collects || 0));
+  vpSetStat('#favCount', base + (on ? 1 : 0));
+  toast(on ? '已收藏' : '已取消收藏');
 };
 $('#likeBtn').onclick = async () => {
   if (!playerWork) return;
   const w = playerWork;
+  if (w.remote) return toast('在线播放暂不支持点赞');
   const r = await window.idy.toggleLike(w.id).catch((e) => ({ error: e.message }));
   if (r && r.error) return toast('操作失败：' + r.error);
   if (!playerWork || playerWork.id !== w.id) return;
-  $('#likeBtn').classList.toggle('on', r.liked);
-  toast(r.liked ? '已点赞（本地）' : '已取消点赞');
+  const on = !!r.liked;
+  $('#likeBtn').classList.toggle('on', on);
+  const b = w._bili || {};
+  const base = Number((b.stat && b.stat.like !== undefined) ? b.stat.like : (w.likes || 0));
+  vpSetStat('#likeCount', base + (on ? 1 : 0));
+  toast(on ? '已点赞（本地）' : '已取消点赞');
 };
 $('#shareBtn').onclick = () => {
   if (!playerWork) return;

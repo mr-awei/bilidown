@@ -215,6 +215,57 @@ $('#tlOk').onclick = async () => {
   else if (!saved) { $('#tlNote').textContent = $('#tlNote').textContent || '已取消'; }
 };
 
+const videoInfoCache = new Map();
+
+function biliBvOf(w) {
+  const raw = String((w && (w.bvid || w.dyId || w.douyinId || '')) || '').trim();
+  const m = /BV[0-9A-Za-z]{10}/.exec(raw);
+  return m ? m[0] : '';
+}
+
+function fmtBiliTime(ts) {
+  const d = new Date(Number(ts) || 0);
+  if (!ts || Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function linkifyBili(text) {
+  const s = String(text || '');
+  const re = /(https?:\/\/[^\s<>"']+|\b(?:BV[0-9A-Za-z]{10}|av\d+)\b)/g;
+  let out = '', last = 0, m;
+  while ((m = re.exec(s))) {
+    out += esc(s.slice(last, m.index));
+    const tok = m[0];
+    const href = /^https?:\/\//i.test(tok) ? tok : ('https://www.bilibili.com/video/' + tok);
+    out += '<a data-href="' + esc(href) + '" title="在浏览器打开：' + esc(href) + '">' + esc(tok) + '</a>';
+    last = m.index + tok.length;
+  }
+  return out + esc(s.slice(last));
+}
+
+function loadVideoInfo(w) {
+  const bv = biliBvOf(w);
+  if (!bv || !window.idy.videoInfo) return;
+  if (w._bili) return;
+  const hit = videoInfoCache.get(bv);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) {
+    w._bili = hit.data;
+    renderPlayerInfo(w);
+    return;
+  }
+  if (w._biliLoading) return;
+  w._biliLoading = true;
+  window.idy.videoInfo(bv).then((r) => {
+    if (!r || !r.ok) return;
+    videoInfoCache.set(bv, { at: Date.now(), data: r });
+    if (!playerWork || playerWork.id !== w.id) return;
+    playerWork._bili = r;
+    if (!playerWork.biliMid && r.owner && r.owner.mid) playerWork.biliMid = r.owner.mid;
+    renderPlayerInfo(playerWork);
+  }).catch(() => { }).finally(() => { w._biliLoading = false; });
+}
+
 function updatePlayerQuality(w) {
   if (!w) return;
   const bits = [];
@@ -225,17 +276,22 @@ function updatePlayerQuality(w) {
   const qMap = { 127: '8K', 126: '杜比视界', 125: 'HDR', 120: '4K', 116: '1080P60', 112: '1080P+', 80: '1080P', 74: '720P60', 64: '720P', 32: '480P', 16: '360P' };
   let q = w.qualityLabel || qMap[Number(w.qualityId) || 0] || '';
   if (!q && vh > 0) q = vh >= 4320 ? '8K' : vh >= 2160 ? '4K' : vh >= 1080 ? '1080P' : vh >= 720 ? '720P' : vh >= 480 ? '480P' : vh + 'P';
-  const res = (vw && vh) ? `${vw}×${vh}` : '';
+  const res = (vw && vh) ? vw + '×' + vh : '';
   if (q) bits.push(q);
   if (res && res !== q) bits.push(res);
   const audio = w.audioLabel || (w.audioCodec ? audioLabelFromCodecText(w.audioCodec) : '');
-  // 只在底部控制条保留一处精简的音画质标识，左下信息区不再重复显示
   const tag = $('#pQualityTag');
   if (tag) {
-    const line = [q ? '画质 ' + q : (res ? '画质 ' + res : ''), (res && q && res !== q) ? res : '', audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
+    const line = [q || res, audio ? '音质 ' + audio : ''].filter(Boolean).join(' · ');
     tag.textContent = line;
     tag.title = bits.concat(audio ? ['音质 ' + audio] : []).join(' · ');
     tag.classList.toggle('hidden', !!w.online || !line);
+  }
+  const qb = $('#qualityBtn');
+  if (qb && w.online) {
+    const label = w.qualityLabel || (w.height ? w.height + 'P' : '') || q || '自动';
+    qb.textContent = label;
+    qb.title = '当前画质：' + label + '，点击切换';
   }
 }
 function audioLabelFromCodecText(c) {
@@ -246,37 +302,182 @@ function audioLabelFromCodecText(c) {
   return s ? s.toUpperCase() : '';
 }
 
-function renderPlayerInfo(w) {
-  $('#pInfoName').textContent = w.author || '';
-  $('#pInfoDate').textContent = w.createdAt ? '发布于 ' + fmtDate(w.createdAt) : '';
-  $('#pInfoName').classList.toggle('clickable', !!(w.authorId || w.biliMid));
-  updatePlayerQuality(w);
-  updateOnlineControls(w);
-  const cleanDesc = (w.desc || w.title || '').replace(/#[\u4e00-\u9fa5A-Za-z0-9_]+/g, ' ').replace(/\s+/g, ' ').trim();
-  $('#pInfoDesc').textContent = cleanDesc || (w.desc || w.title || '');
-  const text = (w.desc || w.title || '') + ' ' + (w.title || '');
-  const tags = [...new Set((text.match(/#[\u4e00-\u9fa5A-Za-z0-9_]+/g) || []).map((t) => t.slice(1)))];
-  $('#pInfoTags').innerHTML = tags.slice(0, 6).map((t) => `<span class="pi-tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join('');
-  $$('#pInfoTags .pi-tag').forEach((el) => el.onclick = () => {
-    const q = el.dataset.tag;
-    closePlayer();
-    location.hash = '#/search?q=' + encodeURIComponent(q);
-  });
-  // 头像和「进主页」都去掉了，名字本身就是入口
-  $('#pInfoName').onclick = () => {
-    const aid = (playerWork && playerWork.authorId) || w.authorId;
-    if (aid) {
-      closePlayer();
-      location.hash = '#/author/' + aid;
-      return;
+function vpSetStat(sel, n) {
+  const el = $(sel);
+  if (!el) return;
+  el.textContent = (n === undefined || n === null || n === '' || Number.isNaN(Number(n))) ? '--' : fmtCount(Number(n));
+}
+
+function renderVpHeader(w) {
+  const b = w._bili || {};
+  const st = b.stat || {};
+  const title = b.title || w.title || w.desc || '';
+  const titleEl = $('#vpTitle');
+  if (titleEl) { titleEl.textContent = title; titleEl.title = title; }
+  vpSetStat('#vpViews', st.view !== undefined ? st.view : w.plays);
+  vpSetStat('#vpDanmaku', st.danmaku !== undefined ? st.danmaku : (w.danmaku || w.dmCount));
+  const pub = Number(b.pubdate || w.createdAt || w.dyCreatedAt || 0);
+  const dateEl = $('#vpPubdate');
+  if (dateEl) { dateEl.textContent = pub ? fmtBiliTime(pub) : ''; dateEl.classList.toggle('hidden', !pub); }
+  const honors = Array.isArray(b.honor) ? b.honor : [];
+  const honor = honors.find((h) => /排行/.test(h)) || honors[0] || '';
+  const hb = $('#vpHonor');
+  if (hb) {
+    hb.textContent = honor;
+    hb.dataset.honor = honors.join(' · ');
+    hb.title = honors.length ? ('B站荣誉：' + honors.join(' / ')) : '';
+    hb.classList.toggle('hidden', !honor);
+  }
+  const ai = String(b.aiText || '');
+  const aiEl = $('#vpAi');
+  if (aiEl) { aiEl.classList.toggle('hidden', !ai); $('#vpAiText').textContent = ai; }
+  const cat = String(b.tname || '');
+  const catEl = $('#vpCat');
+  if (catEl) { catEl.classList.toggle('hidden', !cat); catEl.textContent = cat; }
+}
+
+function renderVpActions(w) {
+  const b = w._bili || {};
+  const st = b.stat || {};
+  vpSetStat('#likeCount', st.like !== undefined ? st.like : w.likes);
+  vpSetStat('#coinCount', st.coin !== undefined ? st.coin : w.coins);
+  vpSetStat('#favCount', st.favorite !== undefined ? st.favorite : w.collects);
+  vpSetStat('#shareCount', st.share !== undefined ? st.share : w.shares);
+}
+
+function renderVpDesc(w) {
+  const b = w._bili || {};
+  let raw = String(b.desc !== undefined ? b.desc : (w.desc || w.title || '')).trim();
+  if (raw === '-' || raw === '无') raw = '';
+  const descEl = $('#vpDescText');
+  if (!descEl) return;
+  descEl.innerHTML = raw ? linkifyBili(raw) : '';
+  descEl.classList.remove('open');
+  const toggle = $('#vpDescToggle');
+  if (toggle) {
+    const refresh = () => {
+      const open = descEl.classList.contains('open');
+      toggle.classList.toggle('hidden', !open && descEl.scrollHeight <= descEl.clientHeight + 3);
+      toggle.textContent = open ? '收起' : '展开';
+    };
+    toggle.onclick = () => { descEl.classList.toggle('open'); refresh(); };
+    requestAnimationFrame(refresh);
+  }
+  const tags = [];
+  for (const t of (Array.isArray(b.tags) ? b.tags : [])) if (t && !tags.includes(t)) tags.push(String(t));
+  if (!tags.length) {
+    for (const t of ((b.dynamic || raw || '') + ' ' + (w.title || '')).match(/#[\u4e00-\u9fa5A-Za-z0-9_]+/g) || []) {
+      const k = t.slice(1);
+      if (k && !tags.includes(k)) tags.push(k);
     }
-    const mid = (playerWork && playerWork.biliMid) || w.biliMid;
+  }
+  const tagBox = $('#vpTags');
+  if (tagBox) {
+    tagBox.innerHTML = tags.slice(0, 16).map((t) => '<button class="vp-tag" data-tag="' + esc(t) + '">' + esc(t) + '</button>').join('');
+    $$('#vpTags .vp-tag').forEach((el) => el.onclick = () => {
+      closePlayer();
+      location.hash = '#/search?q=' + encodeURIComponent(el.dataset.tag || '');
+    });
+  }
+  const cp = $('#vpCopyright');
+  if (cp) {
+    const note = b.noReprint ? '未经作者授权，禁止转载' : (b.copyright === 1 ? '自制稿件' : '');
+    cp.textContent = note;
+    cp.classList.toggle('hidden', !note);
+  }
+}
+
+function renderVpOwner(w) {
+  const box = $('#vpOwner');
+  if (!box) return;
+  const b = w._bili || {};
+  const owner = b.owner || {};
+  const name = owner.name || w.author || '';
+  const mid = String(owner.mid || w.biliMid || '');
+  const face = owner.face || '';
+  const fans = Number(owner.fans) || 0;
+  const dyn = String(b.dynamic || '').trim();
+  if (!name && !mid) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const canLocal = !!(w.authorId && !w.remote);
+  box.innerHTML = '<div class="vp-owner-av">' + (face ? '<img src="' + esc(face) + '" referrerpolicy="no-referrer" onerror="this.remove()">' : esc((name || 'U')[0])) + '</div>'
+    + '<div class="vp-owner-main"><span class="vp-owner-name" id="vpOwnerName">' + esc(name) + '</span>'
+    + '<div class="vp-owner-sub">' + [fans ? fmtCount(fans) + '粉丝' : '', mid ? 'UID ' + esc(mid) : ''].filter(Boolean).join(' · ') + '</div>'
+    + (dyn ? '<div class="vp-owner-dyn">' + linkifyBili(dyn) + '</div>' : '') + '</div>'
+    + '<div class="vp-owner-btns">' + (canLocal ? '<button class="vp-owner-main-btn" id="vpOwnerLocalBtn">进入UP主主页</button>' : '')
+    + (mid ? '<button class="vp-owner-bili-btn" id="vpOwnerBiliBtn">B站空间</button>' : '') + '</div>';
+  const goOwner = () => {
+    if (canLocal) { closePlayer(); location.hash = '#/author/' + w.authorId; return; }
     if (mid) return window.idy.openExternal('https://space.bilibili.com/' + mid);
     toast('这条没有UP主信息');
   };
-  // 互动数据行已去掉：评论入口收进「更多」，链接走右键菜单
-  $('#commentBtn').classList.toggle('hidden', !w.id || w.remote);
+  const nm = $('#vpOwnerName'); if (nm) nm.onclick = goOwner;
+  const lb = $('#vpOwnerLocalBtn'); if (lb) lb.onclick = goOwner;
+  const bb = $('#vpOwnerBiliBtn'); if (bb) bb.onclick = () => { if (mid) window.idy.openExternal('https://space.bilibili.com/' + mid); };
 }
+
+function renderVpPages(w) {
+  const box = $('#vpPages');
+  if (!box) return;
+  const b = w._bili || {};
+  const pages = Array.isArray(b.pages) ? b.pages : [];
+  if (pages.length <= 1) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  const cur = Number(w.cid || b.cid || 0);
+  box.innerHTML = '<div class="vp-sec-title">视频选集 <span>' + pages.length + 'P</span></div><div class="vp-pages-list">'
+    + pages.map((p) => '<button class="vp-page-item' + ((Number(p.cid) === cur) ? ' on' : '') + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + Number(p.page) + '"><b>P' + Number(p.page) + '</b><span>' + esc(p.part || '') + '</span><em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>').join('')
+    + '</div>';
+  $$('#vpPages .vp-page-item').forEach((el) => el.onclick = () => {
+    const cid = Number(el.dataset.pcid) || 0;
+    if (w.online) {
+      if (!cid || cid === cur) return toast('正在播放这一P');
+      w.cid = cid;
+      w._resumeMs = 0;
+      w._dmLoad = (w._dmLoad || 0) + 1;
+      w._dmAttached = 0;
+      w.dmFile = '';
+      resolveOnlineWork(w);
+    } else {
+      toast('本地文件为当前分P' + (pages.length > 1 ? '，其他分P请在B站下载' : ''));
+    }
+  });
+}
+
+function renderVpStaff(w) {
+  const box = $('#vpStaff');
+  if (!box) return;
+  const b = w._bili || {};
+  const staff = Array.isArray(b.staff) ? b.staff.filter((s) => s && s.name) : [];
+  if (!staff.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="vp-sec-title">联合投稿 <span>' + staff.length + '人</span></div><div class="vp-staff-list">'
+    + staff.map((s) => '<span class="vp-staff-item"><span class="avatar">' + (s.face ? '<img src="' + esc(s.face) + '" referrerpolicy="no-referrer" onerror="this.remove()">' : esc((s.name || 'U')[0])) + '</span><b>' + esc(s.name) + '</b>' + (s.role ? '<em>' + esc(s.role) + '</em>' : '') + '</span>').join('')
+    + '</div>';
+}
+
+function renderPlayerInfo(w) {
+  if (!w) return;
+  renderVpHeader(w);
+  updatePlayerQuality(w);
+  updateOnlineControls(w);
+  renderVpDesc(w);
+  renderVpActions(w);
+  renderVpOwner(w);
+  renderVpPages(w);
+  renderVpStaff(w);
+  const dmBar = document.querySelector('.vp-dmbar');
+  if (dmBar) dmBar.classList.remove('hidden');
+  const watch = $('#vpWatching');
+  if (watch) {
+    const b = w._bili || {};
+    const n = b.watching || '';
+    watch.textContent = (w.online || b.ok) ? ((n || '--') + '人正在看') : '本地播放';
+  }
+  const commentBtn = $('#commentBtn');
+  if (commentBtn) commentBtn.classList.add('hidden'); // 评论按需求不展示
+  loadVideoInfo(w);
+}
+
 // 播放器不再自带搜索框（顶栏搜索栏已经是全局搜索），老 DOM 还在时仍可用
 if ($('#pSearchInput')) {
   $('#pSearchInput').addEventListener('keydown', (e) => {
@@ -300,13 +501,7 @@ function updateOnlineControls(w) {
   if (!w) return;
   const isOnline = !!w.online;
   const qb = $('#qualityBtn'), ab = $('#onlineAudioBtn'), dm = $('#dmBtn'), lb = $('#audioBtn');
-  if (qb) {
-    qb.classList.toggle('hidden', !isOnline);
-    if (isOnline) {
-      qb.textContent = '画质 ' + (w.qualityLabel || (w.height ? w.height + 'P' : '自动'));
-      qb.title = '当前画质：' + (w.qualityLabel || '自动') + '，点击切换';
-    }
-  }
+  if (qb) qb.classList.toggle('hidden', !isOnline);
   if (ab) {
     const has = isOnline && Array.isArray(w.audios) && w.audios.length > 0;
     ab.classList.toggle('hidden', !has);
@@ -317,9 +512,10 @@ function updateOnlineControls(w) {
   }
   if (lb) lb.classList.toggle('hidden', isOnline);
   if (dm) {
-    dm.classList.toggle('hidden', !isOnline);
+    dm.classList.remove('hidden');
     dm.classList.toggle('on', dmOn);
-    dm.textContent = dmOn ? '弹幕 开' : '弹幕 关';
+    const ds = $('#dmBtnState');
+    if (ds) ds.textContent = dmOn ? '✓' : '✕';
     dm.title = dmOn ? '关闭B站弹幕' : '开启B站弹幕';
   }
 }
@@ -493,11 +689,12 @@ function openPlayer(w, keepPos = false, refetched = false) {
   // 在线播放（点赞/收藏里还没下载的视频）没有本地文件，截帧/GIF/小窗都用不了
   $('#gifBtn').classList.toggle('hidden', !!w.remote);
   $('#shotBtn').classList.toggle('hidden', !!w.remote);
-  for (const sel of ['#favBtn', '#likeBtn', '#shareBtn', '#colBtn']) $(sel).classList.toggle('hidden', !!w.remote);
+  for (const sel of ['#colBtn']) $(sel).classList.toggle('hidden', !!w.remote);
   $('#vid').playbackRate = 1;
-  if ($('#speedBtn')) $('#speedBtn').textContent = '1x';
+  if ($('#speedBtn')) $('#speedBtn').textContent = '倍速';
   renderQueue();
   renderPlayerInfo(w);
+  $('#player').scrollTop = 0;
   // 旧下载记录没存音轨编码：播放时探测一次本地文件并回显音质（AAC / 杜比 / Hi-Res）
   if (!w.remote && !w.audioCodec && w.id && window.idy.probeAudio) {
     window.idy.probeAudio(w.id).then((r) => {
@@ -507,17 +704,13 @@ function openPlayer(w, keepPos = false, refetched = false) {
       updatePlayerQuality(playerWork);
     }).catch(() => { });
   }
-  $('#pAuthorName').textContent = w.author;
-  $('#pAvatar').innerHTML = w.author ? `<img src="idy://avatar/${w.authorId}" data-fallback="${esc(w.author[0] || 'A')}" onerror="this.style.display='none';this.parentElement.textContent=this.dataset.fallback">` : 'A';
-  $('#pAvatar').onclick = () => { if (!w.authorId) return toast('这条没有UP主信息'); closePlayer(); location.hash = '#/author/' + w.authorId; };
-  $('#likeCount').textContent = '--';
   $('#likeBtn').classList.remove('on');
   if (!w.remote) window.idy.isLiked(w.id).then((v) => { if (playerWork && playerWork.id === w.id) $('#likeBtn').classList.toggle('on', v); }).catch(() => {});
   $('#favBtn').classList.toggle('on', false);
+  $('#coinBtn').classList.remove('on');
   $('#vid').classList.remove('hidden');
   $('#miniBtn').classList.toggle('hidden', !!w.remote);
   $('.p-controls').style.display = 'flex';
-  $('#likeCount').textContent = w.likes ? fmtCount(w.likes) : '--';
 
   if (w.online) {
     w._dmLoad = (w._dmLoad || 0) + 1;
@@ -535,6 +728,7 @@ function openPlayer(w, keepPos = false, refetched = false) {
   }
   $('#vid').currentTime = 0;
   if ($('#seek')) $('#seek').value = '0';
+  if (typeof vpUpdateProgress === 'function') vpUpdateProgress(0);
   if ($('#curTime')) $('#curTime').textContent = '00:00';
   if ($('#durTime')) $('#durTime').textContent = '00:00';
   const startMuted = savedMuted();
@@ -560,12 +754,6 @@ function openPlayer(w, keepPos = false, refetched = false) {
     saveProgress(true);
     if (AUTOPLAY) switchWork(1);
   };
-  const descEl = $('#pInfoDesc');
-  if (descEl) {
-    descEl.style.cursor = 'pointer';
-    descEl.title = '点击复制标题';
-    descEl.onclick = () => copyText(playerWork.desc || playerWork.title || '', '已复制标题');
-  }
   $('#vid').onerror = async () => {
     if (!playerWork || playerWork.kind !== 'video' || transcoding) return;
     // 在线播放（B站直链）失败：链接过期或防盗链，直接丢给浏览器
@@ -603,6 +791,7 @@ function closePlayer() {
   v.pause();
   if (playerWork && playerWork.kind === 'video') saveProgress(true);
   $('#player').classList.add('hidden');
+  $('#player').scrollTop = 0;
   $('#queuePanel').classList.add('hidden');
   document.body.classList.remove('playing', 'mpv-ov');
   try { window.idy.playerWindow(false).catch(() => {}); } catch { }
@@ -617,13 +806,81 @@ if ($('#onlineAudioBtn')) $('#onlineAudioBtn').onclick = () => pickOnlineAudio()
 if ($('#dmBtn')) $('#dmBtn').onclick = () => {
   dmOn = !dmOn;
   try { localStorage.setItem('idy-dm-on', dmOn ? '1' : '0'); } catch { }
-  if (playerWork && playerWork.online) updateOnlineControls(playerWork);
+  if (playerWork) updateOnlineControls(playerWork);
   if (typeof mpvOn !== 'undefined' && mpvOn) {
     window.idy.mpv.subVisible(dmOn).catch(() => { });
     toast(dmOn ? '已开启弹幕' : '已关闭弹幕');
   } else {
     toast('当前播放模式不支持弹幕');
   }
+};
+if ($('#dmRule')) $('#dmRule').onclick = () => window.idy.openExternal('https://www.bilibili.com/blackboard/danmaku-rule.html');
+if ($('#dmInput')) $('#dmInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#dmSend')?.click(); } });
+if ($('#dmSend')) $('#dmSend').onclick = () => {
+  const inp = $('#dmInput');
+  const txt = String((inp && inp.value) || '').trim();
+  if (!txt) { toast('先写点弹幕内容吧'); if (inp) inp.focus(); return; }
+  if (inp) inp.value = '';
+  toast('当前仅支持展示B站弹幕，发送请前往B站');
+};
+if ($('#dmSetBtn')) $('#dmSetBtn').onclick = async () => {
+  const i = await pickModal('弹幕设置', [
+    { title: '关闭弹幕' + (dmOn ? '（当前开）' : ''), sub: '切换弹幕显示开关' },
+    { title: '开启弹幕' + (!dmOn ? '（当前关）' : ''), sub: '切换弹幕显示开关' },
+    { title: 'B站弹幕礼仪', sub: '在浏览器打开弹幕礼仪说明' },
+  ]);
+  if (i === 0) { if (dmOn && $('#dmBtn')) $('#dmBtn').click(); }
+  else if (i === 1) { if (!dmOn && $('#dmBtn')) $('#dmBtn').click(); }
+  else if (i === 2) window.idy.openExternal('https://www.bilibili.com/blackboard/danmaku-rule.html');
+};
+if ($('#vpHonor')) $('#vpHonor').onclick = () => {
+  const h = ($('#vpHonor').dataset.honor || '').trim();
+  if (!h) return;
+  if (/排行/.test(h)) window.idy.openExternal('https://www.bilibili.com/v/popular/rank/all');
+  else toast(h);
+};
+const vpLinkOpen = (e) => {
+  const a = e.target && e.target.closest ? e.target.closest('a[data-href]') : null;
+  if (!a) return;
+  e.preventDefault();
+  window.idy.openExternal(a.dataset.href);
+};
+if ($('#vpDescText')) $('#vpDescText').onclick = vpLinkOpen;
+if ($('#vpExtra')) $('#vpExtra').onclick = vpLinkOpen;
+if ($('#nextBtn')) $('#nextBtn').onclick = () => switchWork(1);
+if ($('#settingsBtn')) $('#settingsBtn').onclick = () => $('#moreBtn')?.click();
+if ($('#wideBtn')) $('#wideBtn').onclick = () => {
+  const p = $('#player');
+  if (!p) return;
+  const on = p.classList.toggle('vp-wide');
+  toast(on ? '已切换宽屏模式' : '已退出宽屏模式');
+};
+if ($('#reportBtn')) $('#reportBtn').onclick = () => {
+  if (!playerWork) return;
+  const bv = biliBvOf(playerWork);
+  if (!bv) return toast('仅B站稿件支持举报');
+  window.idy.openExternal('https://www.bilibili.com/video/' + bv);
+  toast('已打开B站原视频，请使用页面内举报入口');
+};
+if ($('#noteBtn')) $('#noteBtn').onclick = async () => {
+  if (!playerWork) return;
+  const key = 'idy-note-' + (biliBvOf(playerWork) || playerWork.id);
+  let old = '';
+  try { old = localStorage.getItem(key) || ''; } catch { }
+  const val = await askText('记笔记', { multiline: true, value: old, placeholder: '记录这一条的重点、时间点或灵感…', hint: '保存在本机 · Ctrl+Enter 保存' });
+  if (val === null) return;
+  try { if (val) localStorage.setItem(key, val); else localStorage.removeItem(key); } catch { }
+  $('#noteBtn')?.classList.toggle('on', !!val);
+  toast(val ? '笔记已保存' : '笔记已清空');
+};
+if ($('#coinBtn')) $('#coinBtn').onclick = () => {
+  const btn = $('#coinBtn');
+  if (!btn || !playerWork) return;
+  const on = btn.classList.toggle('on');
+  const b = playerWork._bili || {};
+  const base = Number((b.stat && b.stat.coin !== undefined) ? b.stat.coin : (playerWork.coins || 0));
+  vpSetStat('#coinCount', base + (on ? 1 : 0));
+  toast(on ? '已投币（本机标记）' : '已取消投币');
 };
 
 // 进度不再每秒写库：内存里攒着，5 秒或切条/暂停/退出时落一次

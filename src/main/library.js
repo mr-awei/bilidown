@@ -1126,14 +1126,25 @@ class Library {
     this._mergeErr = '';
     const run = (args) => new Promise((resolve) => {
       if (shouldStop && shouldStop()) { this._mergeErr = '下载已停止'; return resolve(false); }
-      execFile(ffmpegBinPath(), args, { timeout: 1800000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, so, se) => {
+      let done = false;
+      const finish = (ok) => { if (done) return; done = true; if (stopIv) clearInterval(stopIv); resolve(ok); };
+      let stopIv = null;
+      const child = execFile(ffmpegBinPath(), args, { timeout: 1800000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, so, se) => {
         const ok = !err && fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
         if (!ok) {
           const tail = String(se || err && err.message || '').trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' | ');
           this._mergeErr = tail || (err && err.killed ? 'ffmpeg 超时' : 'ffmpeg 无输出');
         }
-        resolve(ok);
+        finish(ok);
       });
+      // 点「停止」时立即结束 ffmpeg，别让 30 分钟超时的合并把停止按钮卡死
+      if (shouldStop) {
+        stopIv = setInterval(() => {
+          if (!shouldStop()) return;
+          this._mergeErr = '下载已停止';
+          try { child.kill(); } catch { }
+        }, 250);
+      }
     });
     const base = ['-y', '-v', 'error', '-i', vFile];
     if (hasA) base.push('-i', aFile);
@@ -1349,12 +1360,16 @@ class Library {
     const threads = Math.max(1, Math.min(8, Number(opts.threads) || 1));
     const dl = async (urls, dest, o = {}) => {
       if (aborted()) throw abortErr();
-      // 风控冷却期内先等（上限每段 60s，反复检查），别在限流期硬下把 CDN 也惹毛
+      // 风控冷却期内先等（每 250ms 检查暂停/停止，别让用户点了停止还干睡 60 秒）
       for (let guard = 0; guard < 30; guard++) {
         if (aborted()) throw abortErr();
         const left = (bili.riskLeft && bili.riskLeft()) || 0;
         if (left <= 0) break;
-        await sleep(Math.min(left, 60000) + 200);
+        const end = Date.now() + Math.min(left, 60000) + 200;
+        while (Date.now() < end) {
+          if (aborted()) throw abortErr();
+          await sleep(Math.min(250, Math.max(1, end - Date.now())));
+        }
       }
       if (aborted()) throw abortErr();
       // beginFile 必须在算线程数之前，effThreads 才能把正在下的这条也算进同时文件数
@@ -1363,8 +1378,12 @@ class Library {
         // 线程数按当前同时下载文件数动态分配（分片布局与线程数无关，暂停续传不受影响），总连接数由 acquireConn 封顶
         const dls = (bili.effThreads && bili.effThreads(threads)) || threads;
         if (opts.aria2c && typeof bili.downloadAria2 === 'function') {
-          try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c }); if (aborted()) throw abortErr(); return n; }
-          catch (e) { try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { } if (e && e.aborted) throw e; }
+          try { const n = await bili.downloadAria2(urls, dest, { ...o, threads: dls, bin: opts.aria2c, shouldStop }); if (aborted()) throw abortErr(); return n; }
+          catch (e) {
+            // 暂停/停止：保留 .aria2 控制文件和已下部分，继续时 aria2c --continue 能续传，别一停就全删
+            if (e && e.aborted) throw e;
+            try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.aria2', { force: true }); } catch { }
+          }
         }
         if (aborted()) throw abortErr();
         const opt = { ...o, shouldStop };
@@ -1673,7 +1692,9 @@ class Library {
             const cand = aList[ai];
             const candUrls = this._streamUrls([cand.url, ...(cand.backupUrls || []), cand.backupUrl]);
             if (!candUrls.length) continue;
-            const candFile = path.join(tmpDir, `a-${ai}.m4s`);
+            // 临时文件按音轨自身 id+编码命名：换了音质偏好/接口返回顺序变化后不会把旧音轨的 .part 错续到新音轨上
+            const aTag = String((Number(cand.id) || 0) + '-' + String(cand.codecs || '').replace(/[^\w.-]/g, '_')).slice(0, 56);
+            const candFile = path.join(tmpDir, 'a-' + aTag + '.m4s');
             onProgress({ phase: 'audio', percent: mediaMode === 'audio' ? 0 : 70 });
             try {
               const n = await dl(candUrls, candFile, { attempts: 3, timeoutMs: 180000, onProgress: timed('audio', mediaMode === 'audio' ? 0 : 70, mediaMode === 'audio' ? 92 : 20) });
@@ -1781,6 +1802,9 @@ class Library {
         }
       }
     } catch { }
+    // 内嵌封面/章节会重写 mp4：文件大小会变、mtime 也会被 ffmpeg 改成当前时间，入库前重新校准
+    try { const fin = fs.statSync(file).size; if (fin > 0) size = fin; } catch { }
+    await fixTime(file);
     const workId = relSub ? idOf('video:' + path.join(relSub, fileName)) : idOf('video:' + relPrefix + authorName + '/' + fileName);
     const relPath = relSub ? path.join(relSub, fileName) : relPrefix + fileName;
     this.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,size,mtime,cover_path,created_at,status,video_url,duration_ms,dy_create_time,year,quarter)

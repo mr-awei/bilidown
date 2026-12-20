@@ -10,6 +10,14 @@ const { pipeline } = require('node:stream/promises');
 const zlib = require('node:zlib');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const abortableSleep = async (ms, shouldStop) => {
+  const end = Date.now() + Math.max(0, Number(ms) || 0);
+  while (Date.now() < end) {
+    if (shouldStop && shouldStop()) throw abortError();
+    await sleep(Math.min(250, Math.max(1, end - Date.now())));
+  }
+  if (shouldStop && shouldStop()) throw abortError();
+};
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const REFERER = 'https://www.bilibili.com/';
@@ -384,9 +392,10 @@ class Bilibili {
             res.destroy(e);
             return;
           }
-          // 单流顺序下载也有「涓流」看门狗：连续 3 个 5 秒窗口都 < 12KB 视为节点被限速/挂死，换线路
+          // 单流顺序下载也有「涓流」看门狗：连续 3 个 5 秒窗口都 < 12KB（或低于用户限速预期）视为节点被限速/挂死，换线路
           if (now - startedAt > 15000) {
-            if (size - slowBytesAt < 12 * 1024) {
+            const minWin = limit > 0 ? Math.min(12 * 1024, Math.max(1024, limit * 1024 * 5 * 0.6)) : 12 * 1024;
+            if (size - slowBytesAt < minWin) {
               slowTicks++;
               if (slowTicks >= 3) {
                 clearInterval(stall);
@@ -503,7 +512,9 @@ class Bilibili {
       let lastDataAt = Date.now();
       const startedAt = Date.now();
       let tickGot = 0, slowTicks = 0;
-      // 分片看门狗：12 秒无数据断开换线路；连续 3 个 4 秒窗口都 < 24KB/s 视为被限速节点，也换线路
+      const limit = Number(this.speedLimitKB) || 0;
+      let chunkBytes = 0, windowAt = Date.now();
+      // 分片看门狗：12 秒无数据断开换线路；连续 3 个 4 秒窗口都低于 24KB/s（或用户限速预期）视为被限速节点，换线路
       let lastTickAt = Date.now();
       const stall = setInterval(() => {
         const now = Date.now();
@@ -517,7 +528,8 @@ class Bilibili {
           res.destroy(e);
           return;
         }
-        if (now - startedAt > 8000 && got - tickGot < 96 * 1024) {
+        const minWin = limit > 0 ? Math.min(96 * 1024, Math.max(2048, limit * 1024 * 4 * 0.6)) : 96 * 1024;
+        if (now - startedAt > 8000 && got - tickGot < minWin) {
           slowTicks++;
           if (slowTicks >= 3) {
             clearInterval(stall);
@@ -533,6 +545,15 @@ class Bilibili {
         if (shouldStop && shouldStop()) { res.destroy(abortError()); return; }
         lastDataAt = Date.now();
         got += c.length; if (onBytes) onBytes(c.length); this.netMark(c.length);
+        if (limit > 0) {
+          chunkBytes += c.length;
+          const expectMs = (chunkBytes / (limit * 1024)) * 1000;
+          const realMs = Date.now() - windowAt;
+          if (expectMs > realMs + 40) {
+            res.pause();
+            setTimeout(() => { chunkBytes = 0; windowAt = Date.now(); try { res.resume(); } catch { } }, Math.min(1500, expectMs - realMs));
+          } else if (realMs > 1000) { chunkBytes = 0; windowAt = Date.now(); }
+        }
       });
       try { await pipeline(res, ws); } finally { clearInterval(stall); }
       if (shouldStop && shouldStop()) throw abortError();
@@ -603,9 +624,9 @@ class Bilibili {
     let chunkErr = null;
     for (let pass = 0; pass < 3; pass++) {
       if (pass > 0) {
-        // 分片失败多半是 CDN 限流：等全局冷却结束再续传，别继续硬撞
+        // 分片失败多半是 CDN 限流：等全局冷却结束再续传，别继续硬撞；等待期间响应暂停/停止
         const wait = Math.min(180000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
-        if (wait > 0) await sleep(wait + 300 + Math.round(Math.random() * 500));
+        if (wait > 0) await abortableSleep(wait + 300 + Math.round(Math.random() * 500), shouldStop);
       }
       try {
         // 待下载分片队列 + 固定数量 worker 并发拉取：分片数 > 连接数，慢分片/失败分片可被换线路快速接管
@@ -649,10 +670,16 @@ class Bilibili {
               } catch (e) {
                 lastErr = e;
                 if ((e && e.aborted) || aborted()) throw abortError();
-                try { have = fs.existsSync(pf) ? Math.min(len, fs.statSync(pf).size) : 0; } catch { have = 0; }
+                try {
+                  const rawHave = fs.existsSync(pf) ? fs.statSync(pf).size : 0;
+                  // 严格校验分片实际字节数：超过目标长度说明节点返回了多余数据或串写，必须丢弃重下；
+                  // 不能把 min(len, size) 当作已完成（旧逻辑会把超长/损坏分片误判成功）
+                  if (rawHave > len) { try { fs.rmSync(pf, { force: true }); } catch { } have = 0; }
+                  else have = rawHave;
+                } catch { have = 0; }
                 sizes[i] = have;
-                if (have >= len) return;
-                await sleep(400 + a * 700);
+                if (have === len) return;
+                await abortableSleep(400 + a * 700, shouldStop);
               }
             }
             throw lastErr || new Error('分片下载失败');
@@ -675,8 +702,8 @@ class Bilibili {
       } catch (e) {
         if ((e && e.aborted) || aborted()) throw abortError();
         chunkErr = e;
-        // 分片原样保留，下一轮从断点续传；短暂等待给 CDN 限流恢复
-        if (pass < 2) await sleep(1200 * (pass + 1));
+        // 分片原样保留，下一轮从断点续传；短暂等待给 CDN 限流恢复（可被暂停/停止打断）
+        if (pass < 2) await abortableSleep(1200 * (pass + 1), shouldStop);
       }
     }
     if (chunkErr) {
@@ -716,11 +743,12 @@ class Bilibili {
   }
 
   // 外置 aria2c 下载：多连接分片 + 断点续传；调用方负责在失败时回退内置多线程
-  async downloadAria2(urls, dest, { threads = 4, timeoutMs = 1800000, bin = '', onProgress = null } = {}) {
+  async downloadAria2(urls, dest, { threads = 4, timeoutMs = 1800000, bin = '', onProgress = null, shouldStop = null } = {}) {
     const { spawn } = require('node:child_process');
     const pathMod = require('node:path');
     const list = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean).map((x) => String(x)))];
     if (!list.length) throw new Error('没有可用的下载地址');
+    if (shouldStop && shouldStop()) throw abortError();
     const exe = String(bin || '').trim() || 'aria2c';
     try { fs.mkdirSync(pathMod.dirname(dest), { recursive: true }); } catch { }
     const n = Math.max(1, Math.min(16, Math.round(Number(threads) || 4)));
@@ -740,23 +768,37 @@ class Bilibili {
     return await new Promise((resolve, reject) => {
       let done = false;
       let child;
-      let timer = null, killTimer = null;
+      let timer = null, killTimer = null, stopIv = null;
+      const cleanup = () => {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+        if (stopIv) { clearInterval(stopIv); stopIv = null; }
+      };
       try { child = spawn(exe, args, { windowsHide: true }); }
       catch (e) { return reject(new Error('aria2c 启动失败：' + e.message)); }
       let errText = '';
       child.stderr.on('data', (d) => { errText = (errText + d.toString()).slice(-800); });
       child.on('error', (e) => {
         if (done) return; done = true;
-        if (timer) clearInterval(timer); if (killTimer) clearTimeout(killTimer);
+        cleanup();
         reject(new Error('aria2c 不可用：' + e.message));
       });
       timer = setInterval(() => {
         try { const s = fs.statSync(dest).size; if (s > 0 && onProgress) onProgress(Math.min(s, total || s), total || 0); } catch { }
       }, 400);
       killTimer = setTimeout(() => { try { child.kill(); } catch { } }, timeoutMs);
+      // 暂停/停止时立即杀掉 aria2c（旧逻辑不传 shouldStop，用户停止后子进程还在后台继续吃满带宽）
+      if (shouldStop) {
+        stopIv = setInterval(() => {
+          if (!shouldStop()) return;
+          cleanup();
+          try { child.kill(); } catch { }
+        }, 250);
+      }
       child.on('close', (code) => {
         if (done) return; done = true;
-        clearInterval(timer); clearTimeout(killTimer);
+        cleanup();
+        if (shouldStop && shouldStop()) return reject(abortError());
         let size = 0;
         try { size = fs.statSync(dest).size; } catch { }
         if (code === 0 && size > 0) {
@@ -782,6 +824,9 @@ class Bilibili {
         try {
           const size = await this._downloadOnce(url, dest, timeoutMs, undefined, 0, onProgress, shouldStop);
           if (size >= minSize) return size;
+          // 体积不达标：_downloadOnce 已经把 .part 改名成 dest，必须清掉这个残缺文件，
+          // 否则全部线路失败后磁盘上会留下看似完整的坏文件，后续扫描还会把它当成本地视频
+          try { fs.rmSync(dest, { force: true }); fs.rmSync(dest + '.part', { force: true }); } catch { }
           lastErr = new Error('下载内容不完整');
         } catch (e) {
           if (e && e.aborted) throw e;
@@ -792,7 +837,7 @@ class Bilibili {
         if (shouldStop && shouldStop()) throw abortError();
         if (a < attempts - 1 || url !== list[list.length - 1]) {
           const cool = Math.min(8000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
-          await sleep(Math.max(700 + a * 1200, cool) + Math.round(Math.random() * 500));
+          await abortableSleep(Math.max(700 + a * 1200, cool) + Math.round(Math.random() * 500), shouldStop);
         }
       }
     }

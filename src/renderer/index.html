@@ -98,86 +98,106 @@
 </div>
 
 <div id="player" class="player hidden">
-  <!-- B站式布局：搜索栏在顶栏（播放器之上），其余全部是画面，中间浮层压在画面之上 -->
-  <div class="stage" id="stage">
-    <!-- crossorigin 必须开，否则 idy:// 画面会被判跨域，canvas 导出直接抛 SecurityError -->
-    <video id="vid" playsinline crossorigin="anonymous"></video>
-    <div class="p-ov" id="pOv">
-    <button class="p-back" id="backBtn" title="返回上一页（Esc）">← 返回</button>
-    <div class="p-info" id="pInfo">
-      <div class="pi-head">
-        <div class="pi-who"><div class="pi-name" id="pInfoName" title="进入UP主主页"></div><div class="pi-date" id="pInfoDate"></div></div>
+  <div class="vp-page" id="vpPage">
+    <div class="vp-head">
+      <div class="vp-titleline">
+        <button id="backBtn" class="vp-back" title="返回上一页（Esc）">‹ 返回</button>
+        <h1 id="vpTitle"></h1>
       </div>
-      <div class="pi-desc" id="pInfoDesc"></div>
-      <div class="pi-tags" id="pInfoTags"></div>
-    </div>
-    <div class="p-rail">
-      <div class="p-author" id="pAuthor"><div class="avatar" id="pAvatar">A</div><span id="pAuthorName"></span></div>
-      <button class="rail-act" id="favBtn" title="收藏">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M12 2.8l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.2-5.9 3.2 1.2-6.5L2.5 9.7l6.6-.9 2.9-6Z"/></svg>
-        <span>收藏</span>
-      </button>
-      <button class="rail-act" id="shotBtn" title="保存当前画面">
-        <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6.5" width="18" height="13" rx="2.4"/><circle cx="12" cy="13" r="3.6"/><path d="M8 6.5l1.2-2h5.6l1.2 2"/></svg>
-        <span>截帧</span>
-      </button>
-      <button class="rail-act" id="gifBtn" title="截取片段导出 GIF（默认 2 秒，最长 30 秒）">
-        <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="2.4"/><path d="M3 9h18M3 15h18M8 5v14M16 5v14"/></svg>
-        <span>GIF</span>
-      </button>
-      <button class="rail-act" id="moreBtn" title="更多操作">
-        <svg viewBox="0 0 24 24" width="27" height="27" fill="currentColor"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></svg>
-        <span>更多</span>
-      </button>
-      <div class="p-more hidden" id="pMore">
-        <button class="rail-act" id="likeBtn" title="点赞">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 21.2s-7.7-4.9-7.7-10.3C4.3 7.9 6.6 6 9.1 6c1.3 0 2.3.6 2.9 1.5.6-.9 1.6-1.5 2.9-1.5 2.5 0 4.8 1.9 4.8 4.9 0 5.4-7.7 10.3-7.7 10.3Z"/></svg>
-          <span id="likeCount">--</span>
-        </button>
-        <button class="rail-act" id="shareBtn" title="复制 B 站视频链接（本地视频另可复制路径）">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M13.6 5.2v3.1c-5.6.4-9.1 3.5-10.4 8.8-.3 1.2.7 1.9 1.6 1.1 2.2-2 4.9-3.3 8.8-3.4v3.2c0 .8.9 1.2 1.4.6l7.4-6.5c.4-.3.4-.9 0-1.2l-7.4-6.2c-.5-.5-1.4 0-1.4.8Z"/></svg>
-          <span>分享</span>
-        </button>
-        <button class="rail-act" id="miniBtn" title="小窗播放">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor"/></svg>
-          <span>小窗</span>
-        </button>
-        <button class="rail-act" id="colBtn" title="加入合集或标签">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="1.4"/><rect x="13" y="4" width="7" height="7" rx="1.4"/><rect x="4" y="13" width="7" height="7" rx="1.4"/><path d="M16.5 13.5v6M13.5 16.5h6"/></svg>
-          <span>合集</span>
-        </button>
-        <button class="rail-act" id="queueBtn" title="播放队列">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h13M4 12h13M4 17h9"/><path d="M19.5 14.5v4.6l3-2.3-3-2.3Z" fill="currentColor" stroke="none"/></svg>
-          <span>队列</span>
-        </button>
-        <button class="rail-act" id="commentBtn" title="评论">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5h16v11H9.5L4 20V5.5Z"/><path d="M8 10h8M8 13h5"/></svg>
-          <span>评论</span>
-        </button>
-        <button class="rail-act hidden" id="dyJumpBtn" title="去 B 站看原片">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 14.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V7.5A1.5 1.5 0 0 1 5 6h4.5"/></svg>
-          <span>B站</span>
-        </button>
+      <div class="vp-meta" id="vpMeta">
+        <button id="vpHonor" class="vp-honor hidden" title="B站荣誉"></button>
+        <span class="vp-meta-item" title="播放量"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5-4.5-2.5Z" fill="currentColor" stroke="none"/></svg><span id="vpViews">--</span></span>
+        <span class="vp-meta-item" title="弹幕数"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="13" rx="2.5"/><path d="M7 10h10M7 13.5h6"/></svg><span id="vpDanmaku">--</span></span>
+        <span class="vp-meta-item vp-date" id="vpPubdate"></span>
+        <span class="vp-meta-item vp-ai hidden" id="vpAi"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.2v.4"/></svg><span id="vpAiText"></span></span>
+        <span class="vp-meta-item vp-cat hidden" id="vpCat"></span>
       </div>
     </div>
-    <div class="p-controls">
-      <button id="playBtn">▶</button>
-      <span id="curTime">00:00</span>
-      <input type="range" id="seek" min="0" max="1000" value="0">
-      <span id="durTime">00:00</span>
-      <button id="muteBtn">🔊</button>
-      <input type="range" id="vol" min="0" max="1" step="0.01" value="1" style="width:70px">
-      <span id="pQualityTag" class="p-qtag hidden" title="当前播放画质 / 音质"></span>
-      <button id="qualityBtn" class="p-opt hidden" title="切换在线播放画质">画质</button>
-      <button id="onlineAudioBtn" class="p-opt hidden" title="切换在线播放音质">音质</button>
-      <button id="dmBtn" class="p-opt hidden" title="开关B站弹幕">弹幕</button>
-      <button id="subBtn" title="字幕 / 弹幕轨">字幕</button>
-      <button id="audioBtn" title="音轨">音轨</button>
-      <button id="speedBtn" title="播放倍速">1.0x</button>
-      <button id="fullBtn">⛶</button>
+
+    <div class="stage" id="stage">
+      <video id="vid" playsinline crossorigin="anonymous"></video>
+      <div class="p-ov" id="pOv">
+        <div class="p-controls vp-ctrl">
+          <div class="vp-progress">
+            <svg class="vp-peak" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
+              <defs><clipPath id="vpPeakClip"><rect id="vpPeakRect" x="0" y="0" width="0" height="20"/></clipPath></defs>
+              <path class="vp-peak-shape" clip-path="url(#vpPeakClip)" d="M0 20 L0 15 C3 14 5 5 9 6 C13 7 15 13 19 14 C25 16 29 9 35 11 C41 13 45 15 51 16 C59 17 65 12 71 13 C79 14 85 16 91 17 C95 18 98 19 100 20 Z"/>
+            </svg>
+            <div class="vp-prog-track"></div>
+            <div class="vp-prog-cur" id="vpProgCur"></div>
+            <input type="range" id="seek" min="0" max="1000" value="0" aria-label="播放进度">
+          </div>
+          <div class="vp-ctrl-row">
+            <button id="playBtn" class="vp-ic" title="播放 / 暂停（空格）">▶</button>
+            <button id="nextBtn" class="vp-ic" title="下一个">▶|</button>
+            <span class="vp-time"><span id="curTime">00:00</span><span class="vp-slash"> / </span><span id="durTime">00:00</span></span>
+            <span class="vp-sp"></span>
+            <button id="qualityBtn" class="vp-txt hidden" title="切换在线播放画质">画质</button>
+            <span id="pQualityTag" class="p-qtag hidden" title="当前播放画质 / 音质"></span>
+            <button id="onlineAudioBtn" class="vp-txt hidden" title="切换在线播放音质">音质</button>
+            <button id="audioBtn" class="vp-txt" title="音轨">音轨</button>
+            <button id="speedBtn" class="vp-txt" title="播放倍速">倍速</button>
+            <button id="subBtn" class="vp-txt" title="字幕 / 弹幕轨">字幕</button>
+            <span class="vp-volwrap"><button id="muteBtn" class="vp-ic" title="静音">🔊</button><input type="range" id="vol" min="0" max="1" step="0.01" value="1"></span>
+            <button id="settingsBtn" class="vp-ic" title="更多设置">⚙</button>
+            <button id="miniBtn" class="vp-ic" title="小窗播放">⧉</button>
+            <button id="wideBtn" class="vp-ic" title="宽屏模式">▭</button>
+            <button id="fullBtn" class="vp-ic" title="全屏">⛶</button>
+          </div>
+        </div>
+      </div>
+      <div class="p-queue hidden" id="queuePanel"><div class="pq-head"><b>播放队列</b><span class="muted" id="pqCount"></span></div><div class="pq-list" id="pqList"></div></div>
     </div>
+
+    <div class="vp-dmbar">
+      <span class="vp-watch" id="vpWatching">--人正在看</span>
+      <button id="dmBtn" class="vp-dm-toggle on" title="关闭B站弹幕"><b>弹</b><i id="dmBtnState">✓</i></button>
+      <button id="dmSetBtn" class="vp-dm-toggle" title="弹幕设置"><b>弹</b><i>⚙</i></button>
+      <div class="vp-dm-box">
+        <span class="vp-dm-a">A</span>
+        <input id="dmInput" maxlength="100" placeholder="发个友善的弹幕见证当下">
+        <span class="vp-dm-rule" id="dmRule">弹幕礼仪 ›</span>
+        <button class="vp-dm-send" id="dmSend">发送</button>
+      </div>
     </div>
-    <div class="p-queue hidden" id="queuePanel"><div class="pq-head"><b>播放队列</b><span class="muted" id="pqCount"></span></div><div class="pq-list" id="pqList"></div></div>
+
+    <div class="vp-acts">
+      <div class="vp-acts-left">
+        <button class="vp-act" id="likeBtn" title="点赞"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M7 10v10H4V10h3Zm0 0 4.2-7.3c.5-.8 1.7-.6 1.9.3l.7 4.2H19c1.2 0 2 .9 1.8 2l-1.4 8.2c-.2.9-.9 1.6-1.8 1.6H7"/></svg><span id="likeCount">--</span></button>
+        <button class="vp-act" id="coinBtn" title="投币"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.6"/><path d="M8.6 9h6.8M8.6 12.2h6.8M12 9v7.2"/></svg><span id="coinCount">--</span></button>
+        <button class="vp-act" id="favBtn" title="收藏"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m12 3.2 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3.2Z"/></svg><span id="favCount">--</span></button>
+        <button class="vp-act" id="shareBtn" title="分享"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13.5 5v3.2c-5.5.4-8.9 3.4-10.1 8.6-.3 1.1.6 1.8 1.5 1.1 2.1-1.9 4.8-3.2 8.6-3.3V19c0 .7.8 1.1 1.3.6l7-6.2c.4-.4.4-.9 0-1.2l-7-6c-.5-.5-1.3 0-1.3.8Z"/></svg><span id="shareCount">--</span></button>
+      </div>
+      <div class="vp-acts-right">
+        <button class="vp-act vp-act-sm" id="reportBtn" title="稿件举报"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5 21.5 20h-19L12 3.5Z"/><path d="M12 9.5v4.5M12 16.6v.4"/></svg><span>稿件举报</span></button>
+        <button class="vp-act vp-act-sm" id="noteBtn" title="记笔记"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>记笔记</span></button>
+        <div class="vp-more-wrap">
+          <button class="vp-act vp-more-btn" id="moreBtn" title="更多操作"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><circle cx="12" cy="5.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="18.5" r="1.8"/></svg></button>
+          <div class="p-more vp-more-menu hidden" id="pMore">
+            <button class="rail-act" id="shotBtn" title="保存当前画面"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6.5" width="18" height="13" rx="2.4"/><circle cx="12" cy="13" r="3.6"/><path d="M8 6.5l1.2-2h5.6l1.2 2"/></svg><span>保存当前画面</span></button>
+            <button class="rail-act" id="gifBtn" title="截取片段导出 GIF"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="2.4"/><path d="M3 9h18M3 15h18M8 5v14M16 5v14"/></svg><span>截取 GIF（默认 2 秒）</span></button>
+            <button class="rail-act" id="colBtn" title="加入合集或标签"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="1.4"/><rect x="13" y="4" width="7" height="7" rx="1.4"/><rect x="4" y="13" width="7" height="7" rx="1.4"/><path d="M16.5 13.5v6M13.5 16.5h6"/></svg><span>加入合集 / 标签</span></button>
+            <button class="rail-act" id="queueBtn" title="播放队列"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h13M4 12h13M4 17h9"/><path d="M19.5 14.5v4.6l3-2.3-3-2.3Z" fill="currentColor" stroke="none"/></svg><span>播放队列</span></button>
+            <button class="rail-act hidden" id="commentBtn" title="评论"><span>评论</span></button>
+            <button class="rail-act hidden" id="dyJumpBtn" title="去 B 站看原片"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 14.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V7.5A1.5 1.5 0 0 1 5 6h4.5"/></svg><span>去 B 站看原片</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="vp-desc">
+      <div class="vp-desc-text" id="vpDescText"></div>
+      <button class="vp-desc-toggle hidden" id="vpDescToggle">展开</button>
+      <div class="vp-tags" id="vpTags"></div>
+      <div class="vp-copy-note hidden" id="vpCopyright"></div>
+    </div>
+
+    <div class="vp-extra" id="vpExtra">
+      <div class="vp-owner hidden" id="vpOwner"></div>
+      <div class="vp-pages hidden" id="vpPages"></div>
+      <div class="vp-staff hidden" id="vpStaff"></div>
+      <div class="vp-dynamic hidden" id="vpDynamic"></div>
+    </div>
   </div>
 </div>
 
