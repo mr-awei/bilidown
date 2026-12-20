@@ -173,13 +173,14 @@ async function renderRoute() {
     : (route.startsWith('#/col/') || route.startsWith('#/mix/')) ? '#/collections' : route;
   $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route === railRoute));
   // 左侧导航直达的一级页不需要返回；只有详情/子页才显示
-  const TOP_ROUTES = ['#/', '#/home', '#/hot', '#/fav', '#/collections', '#/history', '#/authors', '#/me', '#/collect', '#/trash', '#/settings'];
+  const TOP_ROUTES = ['#/', '#/bhome', '#/home', '#/hot', '#/fav', '#/collections', '#/history', '#/authors', '#/me', '#/collect', '#/trash', '#/settings'];
   const rb = $('#railBack');
   if (rb) rb.classList.toggle('hidden', TOP_ROUTES.includes(route));
   $$('.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
 
   let fn;
-  if (route === '#/hot') fn = () => renderHome('hot');
+  if (route === '#/bhome') fn = renderOnlineHome;
+  else if (route === '#/hot') fn = () => renderHome('hot');
   else if (route === '#/home' || route === '#/') fn = () => renderHome('new');
   else if (route === '#/authors') fn = renderAuthors;
   else if (route === '#/collect') fn = renderCollect;

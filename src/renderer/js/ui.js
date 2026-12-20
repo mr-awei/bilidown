@@ -147,10 +147,12 @@ function toggleTheme() {
 
 document.addEventListener('click', (e) => {
   const author = e.target.closest('[data-author]');
+  const biliAuthor = e.target.closest('[data-bili-mid]');
   const work = e.target.closest('[data-work]');
   const mix = e.target.closest('[data-mix]');
   if (mix) { e.preventDefault(); location.hash = '#/mix/' + mix.dataset.mix; return; }
   if (author) { e.preventDefault(); location.hash = '#/author/' + (author.dataset.author || author.closest('[data-author]').dataset.author); return; }
+  if (biliAuthor) { e.preventDefault(); const mid = biliAuthor.dataset.biliMid; if (mid) window.idy.openExternal('https://space.bilibili.com/' + mid); return; }
   if (work) {
     if (e.shiftKey && lastSelId) { e.preventDefault(); selRangeTo(work.dataset.work); return; }
     if (e.ctrlKey || e.metaKey || SEL.on) { e.preventDefault(); toggleSel(work.dataset.work); return; }

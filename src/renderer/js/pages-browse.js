@@ -1332,8 +1332,9 @@ async function renderAuthor(id) {
   const showWorks = () => {
     if (curFeed) { curFeed.destroy(); curFeed = null; feed = null; }
     $('#aTimeline').classList.remove('hidden');
-    body.innerHTML = `<div class="vwrap" style="padding-right:${tl.length ? 34 : 0}px"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`;
-    feed = new VirtualFeed(page, { authorId: a.id, sort: 'new' });
+    body.innerHTML = `<div class="vwrap" style="padding-right:${tl.length ? 34 : 0}px">${listFilterBarHTML('authorFilters')}<div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`;
+    bindListFilterBar($('#authorFilters'), () => showWorks());
+    feed = new VirtualFeed(page, { authorId: a.id, sort: 'new', ...readListFilters() });
     curFeed = feed;
     markTl(0);
   };

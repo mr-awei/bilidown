@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, shell, session, Tray, Menu, nativeImage, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, shell, session, Tray, Menu, nativeImage, powerSaveBlocker, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const { Library } = require('./library');
 const { Config } = require('./config');
-const { init: initLog, logError, readRecent, stats: logStats, clear: logClear } = require('./log');
+const { init: initLog, logError, logActivity, readRecent, stats: logStats, clear: logClear } = require('./log');
 const dy = require('./bilibili').default;
 const { MpvEngine } = require('./mpv');
 const { ComponentManager } = require('./components');
@@ -780,6 +780,7 @@ app.whenReady().then(async () => {
   rpc('mpv:info', () => mpvEngine().info);
   rpc('mpv:load', (_e, id, startMs) => mpvEngine().load(String(id), Math.max(0, Math.round(startMs || 0))));
   rpc('mpv:loadUrl', (_e, url, startMs) => mpvEngine().loadUrl(String(url || ''), Math.max(0, Math.round(startMs || 0))));
+  rpc('mpv:loadDash', (_e, videoUrl, audioUrl, startMs) => mpvEngine().loadDash(String(videoUrl || ''), String(audioUrl || ''), Math.max(0, Math.round(startMs || 0))));
   rpc('mpv:play', () => { mpvEngine().play(); return true; });
   rpc('mpv:pause', () => { mpvEngine().pause(); return true; });
   rpc('mpv:seek', (_e, ms) => { mpvEngine().seek(Math.max(0, Math.round(ms || 0))); return true; });
@@ -838,6 +839,57 @@ app.whenReady().then(async () => {
   rpc('works:search', (_e, text, opt) => lib.search(text, opt || {}));
   rpc('feed:start', (_e, opt) => lib.startFeed(opt || {}));
   rpc('feed:page', (_e, feedId, offset, limit) => lib.feedPage(feedId, offset, limit));
+
+  // ---------- 在线首页（B站推荐流，直接在线播放，不下载） ----------
+  rpc('online:home', async (_e, freshIdx = 1) => {
+    const list = await dy.recommendHome(freshIdx, 12).catch(() => []);
+    return list.map((it) => {
+      const owner = it.owner || {};
+      return {
+        id: 'online:' + it.bvid, online: true, bvid: it.bvid, cid: Number(it.cid) || 0, kind: 'online',
+        title: it.title || '', desc: it.desc || '',
+        author: owner.name || '', authorId: '', biliMid: owner.mid || 0,
+        cover: String(it.pic || '').replace(/^http:\/\//, 'https://'),
+        durationMs: (Number(it.duration) || 0) * 1000,
+        plays: (it.stat && it.stat.view) || 0, likes: (it.stat && it.stat.like) || 0,
+        createdAt: (Number(it.pubdate) || 0) * 1000, media: '',
+      };
+    });
+  });
+  rpc('online:stream', async (_e, bvid, cid) => {
+    try {
+      if (!/^BV[0-9A-Za-z]+$/.test(String(bvid || ''))) return { ok: false, error: '无效的视频编号' };
+      const d = await dy.detail(bvid).catch(() => null);
+      if (!d) return { ok: false, error: '获取视频信息失败' };
+      const c = Number(cid) || Number(d.cid) || 0;
+      if (!c) return { ok: false, error: '缺少分P信息' };
+      let play = null;
+      try { play = await dy.playUrl(bvid, c, 127, {}); } catch { }
+      const vids = (play && play.videos) || [];
+      const v = vids.find((x) => x && x.url && !/av01/i.test(String(x.codecs || ''))) || vids[0] || null;
+      const a = (play && play.audios && play.audios[0]) || null;
+      let prog = '', progQ = 0;
+      try {
+        const pd = await dy.http('/x/player/playurl', { bvid, cid: c, qn: 80, fnval: 1, fnver: 0, fourk: 1 });
+        prog = (pd && pd.durl && pd.durl[0] && pd.durl[0].url) || '';
+        progQ = (pd && pd.quality) || 0;
+      } catch { }
+      if ((!v || !v.url) && !prog) return { ok: false, error: '没有拿到在线播放地址（可能需要登录或视频受限）' };
+      const qid = Number((play && play.quality) || progQ || 0);
+      const ac = String((a && a.codecs) || '');
+      const audioLabel = /flac|alac|lpcm/i.test(ac) ? 'Hi-Res' : /ec-3|eac3|ac-3/i.test(ac) ? '杜比全景声' : /mp4a|aac/i.test(ac) ? 'AAC' : '';
+      return {
+        ok: true, bvid, cid: c,
+        videoUrl: v ? v.url : '', videoBackup: v ? v.backupUrl : '',
+        audioUrl: a ? a.url : '', audioBackup: a ? a.backupUrl : '',
+        progressiveUrl: prog, qualityId: qid,
+        qualityLabel: Library.qualityLabel(qid, v ? v.width : 0, v ? v.height : 0),
+        width: v ? v.width : 0, height: v ? v.height : 0,
+        audioCodec: ac ? ac.split('.')[0] : '', audioLabel,
+        durationMs: (Number(d.duration) || 0) * 1000,
+      };
+    } catch (e) { return { ok: false, error: e.message || '获取播放地址失败' }; }
+  });
   rpc('fav:toggle', (_e, id) => ({ liked: lib.toggleFav(id) }));
   rpc('fav:list', (_e, offset, limit) => lib.listFavs(offset || 0, limit || 60));
   rpc('fav:is', (_e, id) => lib.isFav(id));
@@ -2923,6 +2975,7 @@ app.whenReady().then(async () => {
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
     collectState.running = true;
     collectState.skip.clear();
+    logActivity('collect', `start targets=${targets.length} full=${fullScan} conc=${st.concurrency || 3} gap=${st.gap}`);
     // 整个采集/下载周期内阻止系统休眠待机（屏幕仍可正常息屏），保证后台/息屏时满速
     let collectBlocker = 0;
     try { collectBlocker = powerSaveBlocker.start('prevent-app-suspension'); } catch { }
@@ -2981,6 +3034,7 @@ app.whenReady().then(async () => {
       summary.downloadFailed = downloadFailed;
       summary.finishedAt = Date.now();
       summary.qualityNotice = qualityNotice;
+      logActivity('collect', `end ok=${summary.authors.ok} fail=${summary.authors.fail} stopped=${summary.authors.stopped} downloaded=${downloaded} failed=${downloadFailed}${errMsg ? ' err=' + errMsg : ''}`);
       try { broadcast('collect:done', summary); } catch { }
       return summary;
     };
@@ -3220,6 +3274,7 @@ app.whenReady().then(async () => {
         // 下载单个条目（含多 P 的单个分 P）；由文件级并发池调度，多个条目可同时下载
         const runUnitJob = async ({ it, full, unit, dir, ownSec }) => {
           const entry = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', durationMs: unit.durationMs || 0, status: 'downloading', progress: 0, phase: 'video', reason: '', kind: 'video', dir: dir.dirRel });
+          logActivity('dl', `start ${authorName} ${it.awemeId} p${unit.page || 1} ${String(unit.desc || it.title || '').slice(0, 60)}`);
           let lastPct = -1, lastAt = 0;
           const onProg = (p) => {
             if (!p) return;
@@ -3242,14 +3297,17 @@ app.whenReady().then(async () => {
             downloaded++; fresh++; pageFresh++; syncAuthorState();
             if (diskIds) diskIds.add(String(it.awemeId));
             recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
+            logActivity('dl', `done ${authorName} ${it.awemeId}`);
           } catch (err) {
             if (err && err.aborted) {
+              logActivity('dl', `abort ${authorName} ${it.awemeId}`);
               recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: '已手动停止（可在下载列表点重试继续）' });
               push({ target: it.awemeId, ok: false, author: full.authorName, reason: '已手动停止' });
               recentSave();
               return;
             }
             failed++; downloadFailed++; authorFailed++; pageFailed++; lastErrMsg = err.message; syncAuthorState();
+            logActivity('dl', `fail ${authorName} ${it.awemeId} ${err.message}`);
             recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: err.message });
             push({ target: it.awemeId, ok: false, author: full.authorName, reason: err.message });
           }
@@ -3897,6 +3955,42 @@ app.whenReady().then(async () => {
   armAutoBackup();
   armWatcher();
   setupDevReload();
+  // 后台下载保活：窗口被遮挡/息屏/睡眠唤醒后，若传输连接长时间零字节就主动踢掉重连
+  const kickIfIdle = (reason, threshold = 15000) => {
+    try {
+      if (!collectState.running || collectState.paused || collectState.stop) return;
+      const idle = dy.lastNetAt ? (Date.now() - dy.lastNetAt) : Infinity;
+      if (idle < threshold) return;
+      if ((dy.riskLeft && dy.riskLeft()) > 0) return;
+      const active = (dy.activeReqs && dy.activeReqs.size) || 0;
+      if (!active) return;
+      const n = dy.kickActive(reason);
+      if (n) logActivity('net', `${reason} idle=${Number.isFinite(idle) ? Math.round(idle / 1000) + 's' : 'n/a'} kicked=${n}`);
+    } catch { }
+  };
+  setInterval(() => kickIfIdle('watchdog', 45000), 15000);
+  try {
+    powerMonitor.on('suspend', () => logActivity('power', 'suspend'));
+    powerMonitor.on('resume', () => { logActivity('power', 'resume'); setTimeout(() => kickIfIdle('resume', 3000), 1200); });
+    powerMonitor.on('unlock-screen', () => { logActivity('power', 'unlock'); setTimeout(() => kickIfIdle('unlock', 3000), 800); });
+  } catch { }
+  if (win && !win.isDestroyed()) {
+    win.on('restore', () => setTimeout(() => kickIfIdle('restore', 5000), 600));
+    win.on('show', () => setTimeout(() => kickIfIdle('show', 5000), 600));
+  }
+  app.on('browser-window-focus', () => setTimeout(() => kickIfIdle('focus', 8000), 800));
+  // 启动后回填旧扫描记录缺失的时长/分辨率，列表卡片才能显示时长并支持筛选
+  let backfillMetaRunning = false;
+  const startBackfillMeta = () => {
+    if (backfillMetaRunning) return;
+    if (scanning) { setTimeout(startBackfillMeta, 4000); return; }
+    backfillMetaRunning = true;
+    lib.backfillWorkMeta()
+      .then((r) => { if (r && r.updated) logActivity('workmeta', `done ${r.done}/${r.total} updated=${r.updated}`); })
+      .catch((e) => logError('backfillWorkMeta', e))
+      .finally(() => { backfillMetaRunning = false; });
+  };
+  setTimeout(startBackfillMeta, 7000);
   // 启动后静默校验 mpv 等运行组件；缺失/损坏时走国内镜像修复，不阻塞窗口。
   setTimeout(() => {
     components.checkAll({ autoFix: true }).catch((e) => logError('componentCheck', e));

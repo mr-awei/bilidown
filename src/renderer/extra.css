@@ -523,3 +523,15 @@ html[data-theme="dark"] .fab{background:#232529;border-color:rgba(255,255,255,.1
 #clRows{counter-reset:clrow}
 #clRows>.cl-row{counter-increment:clrow}
 #clRows>.cl-row>.idx:empty::before{content:counter(clrow)}
+
+/* ---------- 卡片时长角标 / UP主名可点击反馈 / 列表筛选栏 ---------- */
+.cov-bot .dur{margin-left:auto;background:rgba(10,12,16,.72);border-radius:3px;padding:1px 5px;font-size:12px;font-weight:600;line-height:1.45;text-shadow:none;color:#fff}
+.card-author .up-author{display:inline-block;max-width:55%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transform-origin:left center;transition:transform .15s ease,color .15s ease}
+.card-author .up-author:hover{transform:scale(1.08);color:#fb7299}
+.filter-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px;max-width:1280px}
+.filter-bar .fb-label{font-size:12px;color:#9499a0}
+.filter-bar select{height:30px;border-radius:6px;border:1px solid #e3e5e7;background:#fff;color:#18191c;padding:0 8px;font-size:12px;cursor:pointer;outline:none}
+.filter-bar select:hover,.filter-bar select:focus{border-color:#fb7299}
+.filter-bar [data-filter-reset]{height:30px;padding:0 10px}
+html[data-theme="dark"] .filter-bar select{background:#232529;color:#f1f2f3;border-color:rgba(255,255,255,.12)}
+html[data-theme="dark"] .filter-bar select:hover,html[data-theme="dark"] .filter-bar select:focus{border-color:#fb7299}

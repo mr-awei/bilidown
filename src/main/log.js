@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 let logFile = null;
+let actFile = null;
 const MAX_SIZE = 2 * 1024 * 1024;
 const ROTATED = 1;   // error.log.1 .. error.log.N
 
@@ -13,9 +14,25 @@ function init(dataDir) {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
     logFile = path.join(dataDir, 'error.log');
+    actFile = path.join(dataDir, 'activity.log');
   } catch {
     logFile = null;
+    actFile = null;
   }
+}
+
+// 采集/下载活动日志：排查“后台一夜没动/早上点几下才变快”这类没有报错的问题
+function logActivity(scope, detail) {
+  if (!actFile) return;
+  const line = `[${new Date().toISOString()}] [${scope}] ${typeof detail === 'string' ? detail : JSON.stringify(detail)}\n`;
+  try {
+    if (fs.existsSync(actFile) && fs.statSync(actFile).size > MAX_SIZE) {
+      const old = actFile + '.1';
+      try { fs.rmSync(old, { force: true }); } catch { }
+      try { fs.renameSync(actFile, old); } catch { }
+    }
+    fs.appendFileSync(actFile, line);
+  } catch { }
 }
 
 function logError(scope, err) {
@@ -68,4 +85,4 @@ function clear() {
   return true;
 }
 
-module.exports = { init, logError, readRecent, logFiles, stats, clear, path: () => logFile };
+module.exports = { init, logError, logActivity, readRecent, logFiles, stats, clear, path: () => logFile };

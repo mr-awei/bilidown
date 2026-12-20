@@ -194,6 +194,26 @@ class Bilibili {
   noteCdnOk() { this.cdnFail = 0; }
 
   // 实时网络吞吐采样（最近 N 秒实际收到的字节），用于动态调整同时下载的文件数
+  trackReq(req) {
+    if (!this.activeReqs) this.activeReqs = new Set();
+    this.activeReqs.add(req);
+    const del = () => { try { this.activeReqs.delete(req); } catch { } };
+    req.once('close', del); req.once('error', del);
+  }
+  // 强制踢掉当前所有传输连接（休眠唤醒/窗口恢复/长时间零字节看门狗用），让各层重试逻辑立刻换线续传
+  kickActive(reason = 'stall') {
+    let n = 0;
+    for (const req of (this.activeReqs || [])) {
+      try {
+        const e = new Error('连接长时间无数据，已自动重连（' + reason + '）');
+        e.stalled = true;
+        req.destroy(e);
+        n++;
+      } catch { }
+    }
+    if (n) { this.lastKickAt = Date.now(); this.lastKickReason = reason; }
+    return n;
+  }
   netMark(bytes) {
     const n = Number(bytes) || 0;
     if (n <= 0) return;
@@ -317,8 +337,9 @@ class Bilibili {
         const stall = setInterval(() => {
           const now = Date.now();
           const dt = now - lastTickAt; lastTickAt = now;
-          // 系统休眠/进程被冻结恢复后定时器会一下跳很久：不能误判为 CDN 卡死并重连
-          if (dt > 9000) { lastDataAt = now; return; }
+          // 只有真正休眠/长时间冻住（>25s 跳变）才重置基线；普通后台计时器被拖慢到 8~20s 时仍要能判出卡死，
+          // 否则每次 tick 都被当成“刚休眠过”重置，连接挂一整夜也不会重连
+          if (dt > 25000) { lastDataAt = now; return; }
           if (now - lastDataAt > 12000) {
             clearInterval(stall);
             const e = new Error('连接长时间无数据（已自动换线路重试）');
@@ -353,6 +374,7 @@ class Bilibili {
         });
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
+      this.trackReq(req);
       req.on('error', reject);
       respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（10 秒无响应，已换线路）')); } catch { } }, 10000);
       req.end();
@@ -388,6 +410,7 @@ class Bilibili {
         resolve({ res, u });
       });
       req.setTimeout(timeoutMs, () => req.destroy(new Error('CDN 下载超时')));
+      this.trackReq(req);
       req.on('error', (e) => { clearStopIv(); reject(e); });
       respTimer = setTimeout(() => { try { req.destroy(new Error('连接超时（10 秒无响应，已换线路）')); } catch { } }, 10000);
       if (shouldStop) stopIv = setInterval(() => { if (shouldStop()) { clearStopIv(); try { req.destroy(abortError()); } catch { } } }, 250);
@@ -420,8 +443,8 @@ class Bilibili {
       const stall = setInterval(() => {
         const now = Date.now();
         const dt = now - lastTickAt; lastTickAt = now;
-        // 系统休眠/进程被冻结/后台节流恢复后时间会跳变：重置基线，不能把健康连接误杀成“慢节点”
-        if (dt > 7000) { tickGot = got; slowTicks = 0; lastDataAt = now; return; }
+        // 只有真正休眠/长时间冻住（>25s 跳变）才重置基线；后台计时器被拖慢时仍要能判出卡死并自动换线
+        if (dt > 25000) { tickGot = got; slowTicks = 0; lastDataAt = now; return; }
         if (now - lastDataAt > 12000) {
           clearInterval(stall);
           const e = new Error('CDN 长时间无数据（已自动换线路）');
@@ -931,6 +954,25 @@ class Bilibili {
       const list = (data && data.list) || [];
       return list.slice(0, 30).map((v) => ({ word: v.title || '', hot: (v.stat && v.stat.view) || 0, bvid: v.bvid }));
     });
+  }
+
+  // 首页推荐流（只取视频稿件，过滤广告/直播/番剧/课程）
+  recommendHome(freshIdx = 1, ps = 12) {
+    const idx = Math.max(1, Math.floor(Number(freshIdx) || 1));
+    return this.http('/x/web-interface/wbi/index/top/feed/rcmd', {
+      web_location: 1430650, y_num: 4, fresh_type: 4, feed_version: 'V8',
+      fresh_idx: idx, fresh_idx_1h: idx, fetch_row: 1, ps,
+    }, { signed: true }).then((data) => {
+      const list = (data && data.item) || [];
+      const out = [];
+      for (const it of list) {
+        if (!it || !it.bvid || it.ad_info || it.is_ad || it.business_info) continue;
+        if (it.goto && it.goto !== 'av' && it.goto !== 'video') continue;
+        if (!/^BV[0-9A-Za-z]+$/.test(String(it.bvid))) continue;
+        out.push(it);
+      }
+      return out;
+    }).catch(() => []);
   }
 
   // 稿件搜索（WBI）

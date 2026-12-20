@@ -100,7 +100,7 @@ function renderQueue() {
   $('#pqCount').textContent = q.length ? `第 ${q.findIndex((x) => x.id === playerWork?.id) + 1} / ${q.length}` : '空';
   // 不再截断 120 条；支持拖拽排序与单条移除
   list.innerHTML = q.map((x, i) => `<div class="pq-item ${playerWork && x.id === playerWork.id ? 'on' : ''}" data-qi="${x.id}" data-idx="${i}" draggable="true">
-    <img src="idy://thumb/${x.id}" loading="lazy" onerror="this.style.visibility='hidden'">
+    <img src="${/^https?:\/\//i.test(String(x.cover || '')) ? esc(x.cover) : 'idy://thumb/' + x.id}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
     <span>${esc(x.desc || x.title || x.filename || '无标题')}</span>
     <button class="pq-del" data-qdel="${i}" title="从队列移除">✕</button></div>`).join('')
     || '<div class="muted" style="padding:14px">队列是空的</div>';

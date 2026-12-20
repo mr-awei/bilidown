@@ -1,5 +1,46 @@
 'use strict';
 
+/* ---------- 列表筛选（分辨率 / 时长 / 年份），跨页面记住 ---------- */
+const LIST_FILTER_KEY = 'idy-list-filters';
+function readListFilters() {
+  try {
+    const o = JSON.parse(localStorage.getItem(LIST_FILTER_KEY) || '{}') || {};
+    return { res: o.res || null, dur: o.dur || null, year: o.year || null };
+  } catch { return { res: null, dur: null, year: null }; }
+}
+function saveListFilters(el) {
+  const root = el && el.closest ? el.closest('.filter-bar') : $('#listFilters');
+  if (!root) return;
+  const val = (name) => root.querySelector(`select[data-filter="${name}"]`)?.value || '';
+  try {
+    localStorage.setItem(LIST_FILTER_KEY, JSON.stringify({ res: val('res') || null, dur: val('dur') || null, year: val('year') || null }));
+  } catch { }
+}
+function listFilterBarHTML(id = 'listFilters') {
+  const f = readListFilters();
+  const yNow = new Date().getFullYear();
+  let years = '';
+  for (let y = Math.max(yNow, 2026); y >= 2012; y--) years += `<option value="${y}"${Number(f.year) === y ? ' selected' : ''}>${y} 年</option>`;
+  const opt = (v, label, cur) => `<option value="${v}"${(cur || '') === v ? ' selected' : ''}>${label}</option>`;
+  return `<div class="filter-bar" id="${id}">
+    <span class="fb-label">筛选</span>
+    <select data-filter="res" title="按分辨率筛选">${opt('', '分辨率：全部', f.res)}${opt('4k', '4K 及以上', f.res)}${opt('2k', '2K', f.res)}${opt('1080', '1080P', f.res)}${opt('720', '720P', f.res)}${opt('sd', '低于 720P', f.res)}</select>
+    <select data-filter="dur" title="按视频时长筛选">${opt('', '时长：全部', f.dur)}${opt('lt1', '1 分钟以内', f.dur)}${opt('1to5', '1 - 5 分钟', f.dur)}${opt('5to15', '5 - 15 分钟', f.dur)}${opt('15to30', '15 - 30 分钟', f.dur)}${opt('30to60', '30 - 60 分钟', f.dur)}${opt('gt60', '60 分钟以上', f.dur)}</select>
+    <select data-filter="year" title="按发布年份筛选">${opt('', '年份：全部', f.year)}${years}</select>
+    <button class="btn sm ghost" data-filter-reset="1" title="清空筛选">重置</button>
+  </div>`;
+}
+function bindListFilterBar(root, onChange) {
+  if (!root) return;
+  $$('select[data-filter]', root).forEach((s) => { s.onchange = () => { saveListFilters(s); onChange(); }; });
+  const rst = $('[data-filter-reset]', root);
+  if (rst) rst.onclick = () => {
+    $$('select[data-filter]', root).forEach((s) => { s.value = ''; });
+    saveListFilters(root);
+    onChange();
+  };
+}
+
 // VirtualFeed 虚拟信息流：首页 / 精选 / 收藏页
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
 class VirtualFeed {
@@ -46,7 +87,10 @@ class VirtualFeed {
         rows = await this.fetcher(this.items.length, 60);
       } else if (this.opt.mode === 'featured' || this.opt.mode === 'home' || this.opt.mode === 'new') {
         if (!this.feedId) {
-          const r = await window.idy.feedStart({ mode: this.opt.mode === 'new' ? 'home' : this.opt.mode, kind: this.opt.kind || null, limit: 60 });
+          const r = await window.idy.feedStart({
+            mode: this.opt.mode === 'new' ? 'home' : this.opt.mode, kind: this.opt.kind || null, limit: 60,
+            res: this.opt.res || null, dur: this.opt.dur || null, year: this.opt.year || null,
+          });
           this.feedId = r.feedId;
           rows = r.items;
         } else {
@@ -58,7 +102,8 @@ class VirtualFeed {
       if (this.destroyed) return;   // 请求期间已换页，不能再把旧数据画到新页面的 #vspace
       if (!Array.isArray(rows)) rows = [];
       this.items.push(...rows);
-      if (rows.length < 60) this.done = true;
+      if (this.fetcher && this.opt.infinite) { if (!rows.length) this.done = true; }
+      else if (rows.length < 60) this.done = true;
     } catch (e) {
       // 关键：不能把 loading 永远卡在 true，否则信息流会彻底停住且没有任何提示
       this.error = (e && e.message) ? e.message : '加载失败，请重试';
@@ -138,7 +183,7 @@ class VirtualFeed {
       vgrid.style.gridTemplateColumns = '1fr';
       vgrid.style.rowGap = '0';
       vgrid.style.columnGap = '0';
-      vgrid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="big">▤</div>${this.opt.kind ? '当前分类下还没有本地视频' : '还没有本地视频，先去采集或选择素材目录'}</div>`;
+      vgrid.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="big">▤</div>${this.opt.online ? '暂时没有拿到首页推荐，点右下角刷新重试' : (this.opt.kind ? '当前分类下还没有本地视频' : (this.opt.authorId ? '当前筛选条件下没有视频' : '还没有本地视频，先去采集或选择素材目录'))}</div>`;
       return;
     }
     let cols = width >= 1120 ? 4 : width >= 820 ? 3 : 2;
@@ -223,7 +268,7 @@ function pageShell(title, sub, extra = '', back = false) {
 function feedPage(mode) {
   // B 站 PC 首页：顶栏频道 + 左侧栏负责导航，内容区直接铺卡片，只有右下角刷新按钮
   return `<div class="feed-head home-head hidden"></div>
-    <div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>
+    <div class="vwrap">${listFilterBarHTML()}<div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>
     <button class="fab" id="feedRefresh" title="换一批">↻</button>`;
 }
 
@@ -233,8 +278,9 @@ function startFeed(mode) {
     if (typeof clearSelState === 'function') clearSelState();
     if (feed) feed.destroy();
     $('#page').scrollTop = 0;
-    feed = new VirtualFeed($('#page'), { mode, sort: mode === 'hot' ? 'hot' : 'new', kind: kind || null });
+    feed = new VirtualFeed($('#page'), { mode, sort: mode === 'hot' ? 'hot' : 'new', kind: kind || null, ...readListFilters() });
   };
+  bindListFilterBar($('#listFilters'), () => { if (mode === 'featured' || mode === 'home' || mode === 'hot' || mode === 'new') build(); });
   $$('.chip').forEach((c) => c.onclick = () => {
     $$('.chip').forEach((x) => x.classList.toggle('active', x === c));
     build();
@@ -328,5 +374,49 @@ async function renderHome(mode) {
       $('#rbMore').onclick = () => { location.hash = '#/history'; };
     }
   }
+}
+
+/* ---------- 新首页：B站官方首页推荐流（在线播放，不下载，只留视频过滤广告） ---------- */
+let onlineFreshIdx = 1;
+let onlineSeen = new Set();
+let onlineFeed = null;
+let onlineGen = 0;
+function renderOnlineHome() {
+  const page = $('#page');
+  page.innerHTML = `<div class="feed-head"><div class="feed-title"><h2>首页</h2><div class="desc">B 站官方首页推荐 · 点击直接在线播放 · 已过滤广告，仅展示视频</div></div></div>
+    <div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>
+    <button class="fab" id="feedRefresh" title="换一批">↻</button>`;
+  const fetcher = async () => {
+    const myGen = onlineGen;
+    const out = [];
+    let emptyRounds = 0;
+    for (let round = 0; round < 4 && out.length < 48; round++) {
+      if (myGen !== onlineGen) break;
+      const idx = onlineFreshIdx++;
+      const list = await window.idy.onlineHome(idx).catch(() => []);
+      if (myGen !== onlineGen) return out;
+      if (!Array.isArray(list) || !list.length) { emptyRounds++; if (emptyRounds >= 2) break; continue; }
+      for (const it of list) {
+        if (!it || !it.id || !it.bvid || onlineSeen.has(it.id)) continue;
+        onlineSeen.add(it.id);
+        out.push(it);
+        if (out.length >= 48) break;
+      }
+      if (list.length < 8) break;
+    }
+    return out;
+  };
+  const build = () => {
+    onlineGen++;
+    if (onlineFeed) { onlineFeed.destroy(); onlineFeed = null; }
+    onlineFreshIdx = 1;
+    onlineSeen = new Set();
+    page.scrollTop = 0;
+    onlineFeed = new VirtualFeed(page, { mode: 'online', online: true, infinite: true, fetcher });
+    feed = onlineFeed;
+  };
+  const rf = $('#feedRefresh');
+  if (rf) rf.onclick = () => { build(); toast('已换一批'); };
+  build();
 }
 

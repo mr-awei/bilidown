@@ -467,6 +467,23 @@ class MpvEngine extends EventEmitter {
     return this._loadFile(u, u, startMs);
   }
 
+  /** 在线 DASH 双流：视频轨 + 独立音轨（mpv 运行时 audio-add 挂载音轨） */
+  async loadDash(videoUrl, audioUrl, startMs = 0) {
+    const v = String(videoUrl || '');
+    const a = String(audioUrl || '');
+    if (!/^https?:\/\//i.test(v)) return this.loadUrl(v || a, startMs);
+    const r = await this._loadFile(v, v, startMs);
+    if (r && r.ok && /^https?:\/\//i.test(a)) {
+      let ar = await this.command('audio-add', a, 'select', '在线音轨');
+      if (!ar || !ar.ok) {
+        await new Promise((res) => setTimeout(res, 800));
+        ar = await this.command('audio-add', a, 'select', '在线音轨');
+      }
+      if (!ar || !ar.ok) r.audioFailed = ar && ar.error ? ar.error : 'audio-add failed';
+    }
+    return r;
+  }
+
   async _loadFile(file, id, startMs) {
     if (!this.started && !(await this.start())) return { error: this.startError || 'mpv 不可用' };
     this._currentId = id;

@@ -156,7 +156,11 @@ function mpvSetSrc(url) {
   if (!online && !id) { mpvStopLocal(); mpvNativeSrc.set.call($('#vid'), mpvSrcUrl); return; }
   mpvStopLocal();
   mpvFire('loadstart');
-  const task = online ? window.idy.mpv.loadUrl(mpvSrcUrl, 0) : window.idy.mpv.load(id, 0);
+  const cur = (typeof playerWork !== 'undefined' && playerWork) ? playerWork : null;
+  const dashAudio = (online && cur && cur.remote && cur.online && cur.audioUrl) ? cur.audioUrl : '';
+  const task = online
+    ? (dashAudio && window.idy.mpv.loadDash ? window.idy.mpv.loadDash(mpvSrcUrl, dashAudio, 0) : window.idy.mpv.loadUrl(mpvSrcUrl, 0))
+    : window.idy.mpv.load(id, 0);
   task.then((r) => {
     if (r && r.error && mpvSrcUrl === url) mpvFallback(r.error);
   }).catch(() => { });

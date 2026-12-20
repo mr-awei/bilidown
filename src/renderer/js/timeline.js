@@ -249,7 +249,7 @@ function audioLabelFromCodecText(c) {
 function renderPlayerInfo(w) {
   $('#pInfoName').textContent = w.author || '';
   $('#pInfoDate').textContent = w.createdAt ? '发布于 ' + fmtDate(w.createdAt) : '';
-  $('#pInfoName').classList.toggle('clickable', !!w.authorId);
+  $('#pInfoName').classList.toggle('clickable', !!(w.authorId || w.biliMid));
   updatePlayerQuality(w);
   const cleanDesc = (w.desc || w.title || '').replace(/#[\u4e00-\u9fa5A-Za-z0-9_]+/g, ' ').replace(/\s+/g, ' ').trim();
   $('#pInfoDesc').textContent = cleanDesc || (w.desc || w.title || '');
@@ -264,9 +264,14 @@ function renderPlayerInfo(w) {
   // 头像和「进主页」都去掉了，名字本身就是入口
   $('#pInfoName').onclick = () => {
     const aid = (playerWork && playerWork.authorId) || w.authorId;
-    if (!aid) return toast('这条没有UP主信息');
-    closePlayer();
-    location.hash = '#/author/' + aid;
+    if (aid) {
+      closePlayer();
+      location.hash = '#/author/' + aid;
+      return;
+    }
+    const mid = (playerWork && playerWork.biliMid) || w.biliMid;
+    if (mid) return window.idy.openExternal('https://space.bilibili.com/' + mid);
+    toast('这条没有UP主信息');
   };
   // 互动数据行已去掉：评论入口收进「更多」，链接走右键菜单
   $('#commentBtn').classList.toggle('hidden', !w.id || w.remote);
@@ -285,7 +290,28 @@ if ($('#pSearchInput')) {
 if ($('#pSearchBox')) $('#pSearchBox').onclick = () => { if ($('#pSearchInput')) $('#pSearchInput').focus(); };
 
 let playerOpenSeq = 0;
+// 在线首页卡片：先换取流地址（DASH 视频+音频 / progressive 回退），再按普通播放流程打开
+async function resolveOnlineWork(w, keepPos = false) {
+  const seq = ++playerOpenSeq;
+  toast('正在获取在线播放地址…');
+  const r = await window.idy.onlineStream(w.bvid, w.cid).catch((e) => ({ ok: false, error: e.message }));
+  if (seq !== playerOpenSeq) return;
+  if (!r || !r.ok) {
+    toast('在线播放失败：' + ((r && r.error) || '未知错误'));
+    return;
+  }
+  const useMpv = typeof mpvOn !== 'undefined' && !!mpvOn;
+  const media = useMpv ? (r.videoUrl || r.progressiveUrl) : (r.progressiveUrl || r.videoUrl);
+  if (!media) { toast('没有可用的在线播放地址'); return; }
+  const resolved = {
+    ...w, ...r, remote: true, kind: 'video', online: true, dyId: w.bvid,
+    media, audioUrl: useMpv && r.videoUrl ? (r.audioUrl || '') : '',
+    durationMs: r.durationMs || w.durationMs || 0,
+  };
+  return openPlayer(resolved, keepPos, true);
+}
 function openPlayer(w, keepPos = false, refetched = false) {
+  if (w && w.online && !w.media) return resolveOnlineWork(w, keepPos);
   const seq = ++playerOpenSeq;
   if (typeof stopHoverPreview === 'function') stopHoverPreview();
   if (playerWork && playerWork.id !== w.id) saveProgress(true);

@@ -661,7 +661,9 @@ class Library {
         ON CONFLICT(id) DO UPDATE SET author_id=excluded.author_id, author_name=excluded.author_name,
           douyin_id=excluded.douyin_id, kind=excluded.kind, title=excluded.title, filename=excluded.filename,
           rel_path=excluded.rel_path, abs_path=excluded.abs_path, size=excluded.size, mtime=excluded.mtime,
-          duration_ms=excluded.duration_ms, width=excluded.width, height=excluded.height,
+          duration_ms=CASE WHEN excluded.duration_ms>0 THEN excluded.duration_ms ELSE work.duration_ms END,
+          width=CASE WHEN excluded.width>0 THEN excluded.width ELSE work.width END,
+          height=CASE WHEN excluded.height>0 THEN excluded.height ELSE work.height END,
           cover_path=COALESCE(work.cover_path, excluded.cover_path), mix_id=excluded.mix_id,
           year=excluded.year, quarter=excluded.quarter, created_at=excluded.created_at, status='ok'`);
       const counts = new Map();
@@ -895,12 +897,13 @@ class Library {
     return null;
   }
 
-  listWorks({ offset = 0, limit = 40, sort = 'new', authorId = null, kind = null, mixId = null } = {}) {
+  listWorks({ offset = 0, limit = 40, sort = 'new', authorId = null, kind = null, mixId = null, res = null, dur = null, year = null } = {}) {
     const where = ["w.status='ok'"];
     const args = [];
     if (authorId) { where.push('w.author_id=?'); args.push(authorId); }
     if (kind) { where.push('w.kind=?'); args.push(kind); }
     if (mixId) { where.push('w.mix_id=?'); args.push(mixId); }
+    addWorkFilters(where, args, { res, dur, year });
     const order = authorId
       ? `(w.pin_at>0 OR w.dy_top=1) DESC, w.pin_at DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ${sort === 'old' ? 'ASC' : 'DESC'}, w.id`
       : sort === 'hot'
@@ -922,26 +925,28 @@ class Library {
   }
 
   // 首页信息流：每次进入重新洗牌。没展示过的优先，24h 内展示过的、看过（尤其看完的）降权
-  startFeed({ mode = 'home', kind = null, limit = 60 } = {}) {
+  startFeed({ mode = 'home', kind = null, limit = 60, res = null, dur = null, year = null } = {}) {
     const wt = `(CASE WHEN h.finished=1 THEN 0.10
                       WHEN h.work_id IS NOT NULL AND h.updated_at > ? THEN 0.45
                       WHEN h.work_id IS NOT NULL THEN 0.9 ELSE 1 END)
                 * (CASE WHEN w.shown_count IS NULL OR w.shown_count=0 THEN 1.0
                         WHEN w.shown_at > ? THEN 0.35 ELSE 0.8 END)`;
     const now = Date.now();
-    const args = [now - 72 * 3600 * 1000, now - 24 * 3600 * 1000];
-    let sql;
+    const wtArgs = [now - 72 * 3600 * 1000, now - 24 * 3600 * 1000];
+    const where = ["w.status='ok'"];
+    const fargs = [];
+    if (kind) { where.push('w.kind=?'); fargs.push(kind); }
+    addWorkFilters(where, fargs, { res, dur, year });
+    let rows;
     if (mode === 'featured') {
-      sql = `WITH ranked AS (SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.author_id ORDER BY COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC) rn
-        FROM work w WHERE w.status='ok'${kind ? ' AND w.kind=?' : ''})
-        SELECT w.id AS id, ${wt} AS wt FROM ranked w LEFT JOIN watch h ON h.work_id=w.id WHERE w.rn<=4`;
-      if (kind) args.push(kind);
+      // 注意占位符先后：CTE 里的 WHERE 在 SQL 文本中先于外层 SELECT 的权重表达式
+      rows = this.db.prepare(`WITH ranked AS (SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.author_id ORDER BY COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC) rn
+        FROM work w WHERE ${where.join(' AND ')})
+        SELECT w.id AS id, ${wt} AS wt FROM ranked w LEFT JOIN watch h ON h.work_id=w.id WHERE w.rn<=4`).all(...fargs, ...wtArgs);
     } else {
-      sql = `SELECT w.id AS id, ${wt} AS wt FROM work w LEFT JOIN watch h ON h.work_id=w.id
-        WHERE w.status='ok'${kind ? ' AND w.kind=?' : ''}`;
-      if (kind) args.push(kind);
+      rows = this.db.prepare(`SELECT w.id AS id, ${wt} AS wt FROM work w LEFT JOIN watch h ON h.work_id=w.id
+        WHERE ${where.join(' AND ')}`).all(...wtArgs, ...fargs);
     }
-    const rows = this.db.prepare(sql).all(...args);
     const keyed = rows.map((r) => [Math.pow(Math.random(), 1 / Math.max(r.wt, 0.001)), r.id]);
     keyed.sort((a, b) => b[0] - a[0]);
     const feedId = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2155,6 +2160,57 @@ class Library {
   }
 
   // 用 ffmpeg 探测本地音轨编码（旧下载记录没存 audio_codec 时调用），并回写数据库
+  // 回填旧扫描记录的时长/分辨率（ffmpeg -i 读容器头，很快）；并发 3 路
+  async backfillWorkMeta(onProgress = () => { }, shouldStop = () => false) {
+    let rows = [];
+    try {
+      rows = this.db.prepare(`SELECT id,abs_path FROM work WHERE status='ok' AND kind='video' AND abs_path<>''
+        AND (COALESCE(duration_ms,0)=0 OR COALESCE(width,0)=0 OR COALESCE(height,0)=0)`).all();
+    } catch { return { done: 0, updated: 0, total: 0, finished: true }; }
+    const total = rows.length;
+    if (!total) return { done: 0, updated: 0, total: 0, finished: true };
+    const upd = this.db.prepare(`UPDATE work SET
+      duration_ms=CASE WHEN ?>0 THEN ? ELSE duration_ms END,
+      width=CASE WHEN ?>0 THEN ? ELSE width END,
+      height=CASE WHEN ?>0 THEN ? ELSE height END WHERE id=?`);
+    let idx = 0, done = 0, updated = 0;
+    const probe = (file) => new Promise((resolve) => {
+      try {
+        execFile(ffmpegBinPath(), ['-hide_banner', '-i', file], { timeout: 12000, windowsHide: true, maxBuffer: 512 * 1024 }, (err, so, se) => {
+          const text = String(se || so || '');
+          const dm = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(text);
+          const dur = dm ? Math.round((Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3])) * 1000) : 0;
+          let w = 0, h = 0, best = 0;
+          for (const line of text.split(/\r?\n/)) {
+            if (!/Stream #\d+:\d+.*Video:/.test(line)) continue;
+            const m = /(\d{2,5})x(\d{2,5})/.exec(line);
+            if (m) { const ww = Number(m[1]), hh = Number(m[2]); if (ww * hh > best) { best = ww * hh; w = ww; h = hh; } }
+          }
+          resolve({ dur, w, h });
+        });
+      } catch { resolve({ dur: 0, w: 0, h: 0 }); }
+    });
+    const worker = async () => {
+      while (idx < rows.length && !shouldStop()) {
+        const r = rows[idx++];
+        try {
+          if (r.abs_path && fs.existsSync(r.abs_path)) {
+            const m = await probe(r.abs_path);
+            if (m.dur > 0 || m.w > 0 || m.h > 0) {
+              upd.run(m.dur, m.dur, m.w, m.w, m.h, m.h, r.id);
+              updated++;
+            }
+          }
+        } catch (e) { logError('backfillWorkMeta', e); }
+        done++;
+        if (done % 10 === 0) onProgress({ done, total, updated });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
+    onProgress({ done, total, updated, finished: true });
+    return { done, updated, total, finished: true };
+  }
+
   probeAudio(workId) {
     let row = null;
     try { row = this.db.prepare('SELECT id,abs_path,audio_codec FROM work WHERE id=?').get(workId); } catch { return { codec: '', label: '' }; }
@@ -3618,6 +3674,32 @@ function mapAuthor(a) {
     subscribed: !!a.subscribed, dyNewCount: a.dy_new_count || 0,
     alias: a.alias || '', blocked: !!a.blocked, hidden: !!a.hidden
   };
+}
+
+// 列表筛选：分辨率（按短边分档，竖屏 1080x1920 仍算 1080P）、时长、发布年份
+function addWorkFilters(where, args, { res = null, dur = null, year = null } = {}) {
+  if (res) {
+    const mh = 'MIN(COALESCE(w.width,0),COALESCE(w.height,0))';
+    if (res === '4k') where.push(`${mh}>=2160`);
+    else if (res === '2k') where.push(`${mh}>=1440 AND ${mh}<2160`);
+    else if (res === '1080') where.push(`${mh}>=1080 AND ${mh}<1440`);
+    else if (res === '720') where.push(`${mh}>=720 AND ${mh}<1080`);
+    else if (res === 'sd') where.push(`${mh}>0 AND ${mh}<720`);
+  }
+  if (dur) {
+    const d = 'COALESCE(NULLIF(w.duration_ms,0),COALESCE(w.dy_duration_ms,0))';
+    if (dur === 'lt1') where.push(`${d}>0 AND ${d}<60000`);
+    else if (dur === '1to5') where.push(`${d}>=60000 AND ${d}<300000`);
+    else if (dur === '5to15') where.push(`${d}>=300000 AND ${d}<900000`);
+    else if (dur === '15to30') where.push(`${d}>=900000 AND ${d}<1800000`);
+    else if (dur === '30to60') where.push(`${d}>=1800000 AND ${d}<3600000`);
+    else if (dur === 'gt60') where.push(`${d}>=3600000`);
+  }
+  const y = Number(year) || 0;
+  if (y > 0) {
+    where.push("CAST(strftime('%Y', COALESCE(NULLIF(w.dy_create_time,0),w.created_at)/1000,'unixepoch','localtime') AS INTEGER)=?");
+    args.push(y);
+  }
 }
 
 function audioLabelFromCodec(codecs) {

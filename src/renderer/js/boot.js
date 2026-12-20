@@ -180,7 +180,7 @@ window.addEventListener('drop', async (e) => {
   if (saved) document.documentElement.dataset.theme = saved;
   await refreshState();
   AUTOPLAY = STATE.autoplay !== false;
-  if (!location.hash) location.hash = '#/home';
+  if (!location.hash) location.hash = '#/bhome';
   else renderRoute();
   // 后台静默预热缩略图，首屏滚动不再现算
   window.idy.onThumbs((p) => {
