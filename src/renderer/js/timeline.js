@@ -918,7 +918,8 @@ function openPlayer(w, keepPos = false, refetched = false, shellOnly = false) {
   $('#player').classList.remove('hidden');
   document.body.classList.add('playing');
   $('#queuePanel').classList.add('hidden');
-  $('#dyJumpBtn').classList.toggle('hidden', !w.dyId);
+  $('#vpSiteBtn').classList.toggle('hidden', !biliWorkUrl(w));
+  $('#dyJumpBtn').classList.toggle('hidden', !biliWorkUrl(w));
   // 在线播放（点赞/收藏里还没下载的视频）没有本地文件，截帧/GIF/小窗都用不了
   $('#gifBtn').classList.toggle('hidden', !!w.remote);
   $('#shotBtn').classList.toggle('hidden', !!w.remote);

@@ -152,11 +152,25 @@ document.addEventListener('pointerdown', (e) => {
 }, true);
 $('#colBtn').onclick = () => { closeMore(); playerWork && openCollectionPicker(playerWork.id); };
 $('#commentBtn').onclick = () => { closeMore(); if (playerWork && !playerWork.remote) showComments(playerWork.id); };
+// 拼 B站官网作品页地址：本地库和在线列表的字段不统一（dyId / bvid），统一在这里兜底
+function biliWorkUrl(w) {
+  const raw = String((w && (w.bvid || w.dyId)) || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return 'https://www.bilibili.com/video/' + (/^\d+$/.test(raw) ? 'av' + raw : raw);
+}
 $('#dyJumpBtn').onclick = () => {
   closeMore();
   if (!playerWork) return;
-  if (!playerWork.dyId) return toast('这条没有视频 ID');
-  window.idy.openExternal('https://www.bilibili.com/' + 'video/' + playerWork.dyId);
+  const url = biliWorkUrl(playerWork);
+  if (!url) return toast('这条没有B站视频 ID');
+  window.idy.openExternal(url);
+};
+$('#vpSiteBtn').onclick = () => {
+  if (!playerWork) return;
+  const url = biliWorkUrl(playerWork);
+  if (!url) return toast('这条没有B站视频 ID');
+  window.idy.openExternal(url);
 };
 // 右侧只留「收藏 / 截帧 / GIF」，其余收进「更多」
 function closeMore() {

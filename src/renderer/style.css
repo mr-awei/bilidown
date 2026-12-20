@@ -626,6 +626,9 @@ html[data-theme='light'] .atl-dot{border-color:rgba(0,0,0,.34)}
 .vp-back{flex:0 0 auto;height:32px;margin-top:3px;padding:0 12px;border-radius:16px;border:1px solid #e3e5e7;background:#f6f7f8;color:#61666d;font-size:13px;font-weight:500;line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
 .vp-back:hover{color:#00aeec;border-color:#b8e8ff;background:#f2fbff}
 #vpTitle{font-size:22px;line-height:1.42;font-weight:600;color:#18191c;word-break:break-word;min-width:0;flex:1;user-select:text}
+.vp-site{flex:0 0 auto;height:32px;margin-top:3px;padding:0 12px;border-radius:16px;border:1px solid #00aeec;background:#f2fbff;color:#00aeec;font-size:13px;font-weight:500;line-height:1;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.vp-site:hover{background:#00aeec;color:#fff}
+.vp-site.hidden{display:none}
 .vp-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin-top:8px;min-height:28px;font-size:13px;color:#9499a0}
 .vp-meta-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;line-height:1.4}
 .vp-meta-item svg{flex:0 0 auto;opacity:.85}
