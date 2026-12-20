@@ -1249,18 +1249,69 @@ class Library {
     const hex = String(style.color || '#ffffff').replace('#', '').padStart(6, 'f').slice(0, 6);
     const bb = hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2);
     const aHex = Math.round((1 - alpha / 100) * 255).toString(16).padStart(2, '0').toUpperCase();
-    const hdr = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,${fontName},${fs},&H${aHex}${bb},&H000000FF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,2,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
+    // ASS 弹幕排版：按 B 站观感分泳道（顶部依次往下排、不按全局序号乱跳），滚动速度一致，从屏幕外完整滑入滑出；
+// 顶部/底部固定弹幕各自占道并避开底部控制条；描边改为不透明黑，彩色弹幕保留 B 站原色。
+    const hdr = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,${fontName},${fs},&H${aHex}${bb},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,7,20,20,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
     const ts = (v) => { v = Math.max(0, Number(v) || 0); const h = Math.floor(v / 3600), m = Math.floor(v % 3600 / 60), sec = Math.floor(v % 60), cs = Math.floor((v - Math.floor(v)) * 100); return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}`; };
-    const maxY = Math.max(120, Math.round(1080 * area / 100) - 60);
-    return hdr + list.map((x, i) => {
+    const rowH = Math.max(24, Math.round(fs * 1.38));
+    const marginTop = Math.round(1080 * 0.03);
+    const usableBottom = Math.max(marginTop + rowH, Math.round(1080 * area / 100) - 80);
+    const scrollLanes = Math.max(1, Math.floor((usableBottom - marginTop) / rowH));
+    const fixedLanes = Math.max(1, Math.min(4, Math.floor(scrollLanes / 4)));
+    const scrollNext = new Array(scrollLanes).fill(0);
+    const topNext = new Array(fixedLanes).fill(0);
+    const botNext = new Array(fixedLanes).fill(0);
+    const pickLane = (arr, t) => {
+      for (let i = 0; i < arr.length; i++) if (arr[i] <= t + 0.001) return i;
+      let k = 0;
+      for (let i = 1; i < arr.length; i++) if (arr[i] < arr[k]) k = i;
+      return k;
+    };
+    const measure = (s) => {
+      let w = 0;
+      for (const ch of String(s)) w += (ch.codePointAt(0) > 0x2e7f ? 1 : 0.56) * fs;
+      return Math.max(fs, Math.ceil(w + 10));
+    };
+    const colorOf = (x) => {
+      const c = Number(x.color);
+      if (x.color !== undefined && x.color !== null && Number.isFinite(c) && c >= 0 && c <= 0xffffff) {
+        return [c & 255, (c >> 8) & 255, (c >> 16) & 255].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+      }
+      return bb;
+    };
+    const rows = list.filter((x) => x && String(x.text || '').trim()).map((x, idx) => ({ ...x, time: Math.max(0, Number(x.time) || 0), idx })).sort((a, b) => (a.time - b.time) || (a.idx - b.idx));
+    const speed = 240; // PlayRes 像素/秒：1920 宽约 8~9 秒滑完，接近 B 站观感
+    const out = rows.map((x) => {
       const mode = Number(x.mode) || 1;
-      const y = 60 + ((i * 53) % Math.max(1, maxY - 60));
-      const anim = (mode === 4) ? '{\\an2}' : ((mode === 5) ? '{\\an8}' : `{\\move(1920,${y},-300,${y})}`);
-      const dur = (mode === 4 || mode === 5) ? 4 : Math.max(4, Math.min(12, 12 - Number(x.time || 0) % 4));
+      const text = String(x.text).replace(/\r?\n/g, ' ').replace(/[{}]/g, '');
+      const w = measure(text);
+      const col = colorOf(x);
+      const colorTag = `\\c&H${col}&`;
+      let tags = '', dur = 4.5;
+      if (mode === 4) {
+        const lane = pickLane(botNext, x.time);
+        const y = Math.max(marginTop + fs, 1080 - 100 - lane * rowH);
+        tags = `{\\an2\\pos(960,${y})${colorTag}}`;
+        botNext[lane] = x.time + dur;
+      } else if (mode === 5) {
+        const lane = pickLane(topNext, x.time);
+        tags = `{\\an8\\pos(960,${marginTop + lane * rowH})${colorTag}}`;
+        topNext[lane] = x.time + dur;
+      } else {
+        const lane = pickLane(scrollNext, x.time);
+        dur = Math.max(4.5, Math.min(14, (1920 + w + 80) / speed));
+        const y = marginTop + lane * rowH;
+        tags = mode === 6
+          ? `{\\an7\\move(${-w - 20},${y},1960,${y})${colorTag}}`
+          : `{\\an7\\move(1960,${y},${-w - 20},${y})${colorTag}}`;
+        // 同一泳道：上一条完全进入屏幕后再留 70px 间距，下一条才出发，避免追尾/重叠
+        scrollNext[lane] = x.time + (w + 70) / speed;
+      }
       // Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
       // 旧代码写成 Default,,{tags}text：少 4 个字段，text 被当成 MarginL，libass 解析不到正文 → 所有 ASS 弹幕/字幕都不显示
-      return `Dialogue: 1,${ts(x.time)},${ts(Number(x.time || 0) + dur)},Default,,0,0,0,,${anim}${String(x.text).replace(/\r?\n/g, ' ').replace(/[{}]/g, '')}`;
-    }).join('\n');
+      return `Dialogue: 1,${ts(x.time)},${ts(x.time + dur)},Default,,0,0,0,,${tags}${text}`;
+    });
+    return hdr + out.join('\n');
   }
 
   // 把章节 / 封面写入 mp4（失败保留外置文件，不影响视频）
