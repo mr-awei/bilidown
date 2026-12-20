@@ -538,23 +538,108 @@ function renderVpOwner(w) {
   const bb = $('#vpOwnerBiliBtn'); if (bb) bb.onclick = () => { if (mid) window.idy.openExternal('https://space.bilibili.com/' + mid); };
 }
 
+function currentPlayerPage(w, pages) {
+  const isLocal = !w.online && !w.remote;
+  const curCid = Number(w.cid || (w._bili && w._bili.cid) || 0);
+  let cur = 0;
+  if (curCid) {
+    const hitPg = (pages || []).find((p) => Number(p.cid) === curCid);
+    if (hitPg) cur = Number(hitPg.page) || 0;
+  }
+  if (!cur) cur = workPartNo(w);
+  if (!cur && isLocal && (pages || []).length > 1) cur = 1;
+  return cur;
+}
+
+function renderPartNav(w, pages, curPage) {
+  const nav = $('#vpPartNav');
+  if (!nav) return;
+  if (!pages || pages.length <= 1) { nav.classList.add('hidden'); return; }
+  nav.classList.remove('hidden');
+  let idx = pages.findIndex((p, i) => (Number(p.page) || i + 1) === Number(curPage));
+  if (idx < 0) idx = 0;
+  const pno = Number(pages[idx].page) || idx + 1;
+  const pos = $('#vpPartPos');
+  if (pos) pos.textContent = 'P' + pno + ' / ' + pages.length;
+  const prev = idx > 0 ? pages[idx - 1] : null;
+  const next = idx < pages.length - 1 ? pages[idx + 1] : null;
+  const pb = $('#vpPrevPart'), nb = $('#vpNextPart');
+  if (pb) {
+    pb.disabled = !prev;
+    pb.onclick = () => { if (prev) switchPlayerPart(Number(prev.page) || idx, true); };
+  }
+  if (nb) {
+    nb.disabled = !next;
+    nb.onclick = () => { if (next) switchPlayerPart(Number(next.page) || idx + 2, true); };
+  }
+}
+
+async function switchPlayerPart(pno) {
+  const w = playerWork;
+  if (!w) return;
+  const pages = Array.isArray((w._bili || {}).pages) ? w._bili.pages : [];
+  const idx = pages.findIndex((p, i) => (Number(p.page) || i + 1) === Number(pno));
+  if (idx < 0) return;
+  const pg = pages[idx];
+  const cid = Number(pg.cid) || 0;
+  const curPage = currentPlayerPage(w, pages);
+  if (Number(pno) === curPage) return toast('正在播放这一P');
+  // 切 P 前先按旧 cid 保存观看进度和弹幕/字幕状态
+  saveProgress(true);
+  try { if (typeof mpvOn !== 'undefined' && mpvOn) window.idy.mpv.clearSecondarySub().catch(() => { }); } catch { }
+  if (w.online) {
+    w._resumeMs = 0;
+    w._dmLoad = (w._dmLoad || 0) + 1;
+    w._dmAttached = 0;
+    w.dmFile = '';
+    w.dmLoaded = false;
+    w.ccFile = '';
+    w.ccLan = '';
+    w._ccAttached = 0;
+    w.cid = cid;
+    w.partNo = Number(pno);
+    resolveOnlineWork(w);
+    return;
+  }
+  // 本地多P作品：优先切到已下载的本地分P文件（不是重新在线流播）
+  const findRow = (rows) => (Array.isArray(rows) ? rows : []).find((r) => (workPartNo(r) || (pages.length > 1 ? 1 : 0)) === Number(pno));
+  let row = findRow(w._parts);
+  if (!row && !Array.isArray(w._parts)) {
+    await loadWorkParts(w);
+    if (!playerWork || playerWork.id !== w.id) return;
+    row = findRow(w._parts);
+  }
+  if (row) {
+    if (row.id === w.id) return toast('正在播放这一P');
+    const next = { ...row, partNo: Number(pno), cid, _bili: w._bili, _parts: w._parts };
+    syncWorkCid(next);
+    openPlayer(next);
+    return;
+  }
+  // 未下载的分P：保留在线播放兜底，和 B 站选集逻辑一致
+  const bv = biliBvOf(w);
+  if (!bv) return toast('本地缺少该分P，且缺少BV号无法在线播放');
+  toast('该分P尚未下载到本地，已切换为在线播放');
+  const next = {
+    ...w, bvid: bv, dyId: bv, cid, partNo: Number(pno), online: true, remote: true, media: '',
+    _resumeMs: 0, _dmLoad: (w._dmLoad || 0) + 1, _dmAttached: 0,
+    dmFile: '', dmLoaded: false, ccFile: '', ccLan: '', _ccAttached: 0,
+  };
+  resolveOnlineWork(next);
+}
+
 function renderVpPages(w) {
   const box = $('#vpPages');
   if (!box) return;
   const b = w._bili || {};
   const pages = Array.isArray(b.pages) ? b.pages : [];
   const season = b.season && b.season.title ? b.season : null;
-  if (pages.length <= 1 && !season) { box.classList.add('hidden'); box.innerHTML = ''; return; }
-  box.classList.remove('hidden');
   const isLocal = !w.online && !w.remote;
   const curCid = Number(w.cid || b.cid || 0);
-  let curPage = 0;
-  if (curCid) {
-    const hitPg = pages.find((p) => Number(p.cid) === curCid);
-    if (hitPg) curPage = Number(hitPg.page) || 0;
-  }
-  if (!curPage) curPage = workPartNo(w);
-  if (!curPage && isLocal && pages.length > 1) curPage = 1;
+  const curPage = currentPlayerPage(w, pages);
+  renderPartNav(w, pages, curPage);
+  if (pages.length <= 1 && !season) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
   const localByPage = new Map();
   const partsKnown = isLocal && Array.isArray(w._parts);
   if (isLocal) {
@@ -584,51 +669,9 @@ function renderVpPages(w) {
       + '</div>');
   }
   box.innerHTML = parts.join('');
-  $$('#vpPages .vp-page-item').forEach((el) => el.onclick = async () => {
-    const cid = Number(el.dataset.pcid) || 0;
+  $$('#vpPages .vp-page-item').forEach((el) => el.onclick = () => {
     const pno = Number(el.dataset.ppage) || 0;
-    if (pno === curPage && (!curCid || cid === curCid)) return toast('正在播放这一P');
-    // 切 P 前先按旧 cid 保存观看进度和弹幕/字幕状态
-    saveProgress(true);
-    try { if (typeof mpvOn !== 'undefined' && mpvOn) window.idy.mpv.clearSecondarySub().catch(() => { }); } catch { }
-    if (w.online) {
-      w._resumeMs = 0;
-      w._dmLoad = (w._dmLoad || 0) + 1;
-      w._dmAttached = 0;
-      w.dmFile = '';
-      w.dmLoaded = false;
-      w.ccFile = '';
-      w.ccLan = '';
-      w._ccAttached = 0;
-      w.cid = cid;
-      w.partNo = pno;
-      resolveOnlineWork(w);
-      return;
-    }
-    // 本地多P作品：优先切到已下载的本地分P文件（不是重新在线流播）
-    let row = localByPage.get(pno);
-    if (!row && !Array.isArray(w._parts)) {
-      await loadWorkParts(w);
-      if (!playerWork || playerWork.id !== w.id) return;
-      row = (w._parts || []).find((r) => (workPartNo(r) || (pages.length > 1 ? 1 : 0)) === pno);
-    }
-    if (row) {
-      if (row.id === w.id) return toast('正在播放这一P');
-      const next = { ...row, partNo: pno, cid, _bili: w._bili, _parts: w._parts };
-      syncWorkCid(next);
-      openPlayer(next);
-      return;
-    }
-    // 未下载的分P：保留在线播放兜底，和 B 站选集逻辑一致
-    const bv = biliBvOf(w);
-    if (!bv) return toast('本地缺少该分P，且缺少BV号无法在线播放');
-    toast('该分P尚未下载到本地，已切换为在线播放');
-    const next = {
-      ...w, bvid: bv, dyId: bv, cid, partNo: pno, online: true, remote: true, media: '',
-      _resumeMs: 0, _dmLoad: (w._dmLoad || 0) + 1, _dmAttached: 0,
-      dmFile: '', dmLoaded: false, ccFile: '', ccLan: '', _ccAttached: 0,
-    };
-    resolveOnlineWork(next);
+    if (pno) switchPlayerPart(pno);
   });
 }
 
@@ -1229,6 +1272,7 @@ const vpLinkOpen = (e) => {
 };
 if ($('#vpDescText')) $('#vpDescText').onclick = vpLinkOpen;
 if ($('#vpExtra')) $('#vpExtra').onclick = vpLinkOpen;
+if ($('#prevBtn')) $('#prevBtn').onclick = () => switchWork(-1);
 if ($('#nextBtn')) $('#nextBtn').onclick = () => switchWork(1);
 if ($('#settingsBtn')) $('#settingsBtn').onclick = () => $('#moreBtn')?.click();
 if ($('#wideBtn')) $('#wideBtn').onclick = () => {

@@ -632,6 +632,12 @@ html[data-theme='light'] .atl-dot{border-color:rgba(0,0,0,.34)}
 .vp-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin-top:8px;min-height:28px;font-size:13px;color:#9499a0}
 .vp-meta-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;line-height:1.4}
 .vp-meta-item svg{flex:0 0 auto;opacity:.85}
+.vp-partnav{display:flex;align-items:center;gap:8px;margin-top:10px}
+.vp-partnav.hidden{display:none}
+.vp-partbtn{height:30px;padding:0 12px;border-radius:15px;border:1px solid #e3e5e7;background:#f6f7f8;color:#61666d;font-size:13px;line-height:1;cursor:pointer;white-space:nowrap}
+.vp-partbtn:hover:not(:disabled){color:#00aeec;border-color:#b8e8ff;background:#f2fbff}
+.vp-partbtn:disabled{opacity:.4;cursor:default}
+.vp-partpos{font-size:13px;color:#61666d;font-weight:500;white-space:nowrap}
 .vp-honor{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:6px;background:#fff0f6;color:#ff6699;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
 .vp-honor::before{content:"▥";font-size:12px}
 .vp-honor::after{content:"›";font-size:15px;margin-left:1px;opacity:.8}

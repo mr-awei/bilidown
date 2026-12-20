@@ -113,6 +113,11 @@
         <span class="vp-meta-item vp-ai hidden" id="vpAi"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.2v.4"/></svg><span id="vpAiText"></span></span>
         <span class="vp-meta-item vp-cat hidden" id="vpCat"></span>
       </div>
+      <div class="vp-partnav hidden" id="vpPartNav">
+        <button class="vp-partbtn" id="vpPrevPart" title="上一P">‹ 上一P</button>
+        <span class="vp-partpos" id="vpPartPos">P1 / 1</span>
+        <button class="vp-partbtn" id="vpNextPart" title="下一P">下一P ›</button>
+      </div>
     </div>
 
     <div class="stage" id="stage">
@@ -130,8 +135,9 @@
             <input type="range" id="seek" min="0" max="1000" value="0" aria-label="播放进度">
           </div>
           <div class="vp-ctrl-row">
+            <button id="prevBtn" class="vp-ic" title="上一个视频">|◀</button>
             <button id="playBtn" class="vp-ic" title="播放 / 暂停（空格）">▶</button>
-            <button id="nextBtn" class="vp-ic" title="下一个">▶|</button>
+            <button id="nextBtn" class="vp-ic" title="下一个视频">▶|</button>
             <span class="vp-time"><span id="curTime">00:00</span><span class="vp-slash"> / </span><span id="durTime">00:00</span></span>
             <span class="vp-sp"></span>
             <button id="qualityBtn" class="vp-txt hidden" title="切换在线播放画质">画质</button>
