@@ -315,13 +315,14 @@ function applyMpvRect() {
     mpvRectTimer = 0;
     if (!mpv || !win || win.isDestroyed()) return;
     const cb = win.getContentBounds();
+    const toScreen = (r) => (r && r.view ? { x: cb.x + r.view.x, y: cb.y + r.view.y, width: r.view.width, height: r.view.height } : null);
     if (mpvCssRect) {
       mpv.setSurfaceRect({
         x: cb.x + mpvCssRect.x,
         y: cb.y + mpvCssRect.y,
         width: mpvCssRect.width,
         height: mpvCssRect.height,
-      });
+      }, toScreen(mpvCssRect));
     }
     if (mpvOverlayRect) {
       mpv.setOverlayRect({
@@ -329,7 +330,7 @@ function applyMpvRect() {
         y: cb.y + mpvOverlayRect.y,
         width: mpvOverlayRect.width,
         height: mpvOverlayRect.height,
-      });
+      }, toScreen(mpvOverlayRect));
     }
   }, 16);
 }
@@ -432,7 +433,7 @@ function createWindow() {
   win.on('restore', () => { if (mpv) { mpv.setHostMinimized(false); applyMpvRect(); } });
   let boundsTimer = 0;
   const saveBounds = () => {
-    if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen() || playerModeOn) return;
+    if (!win || win.isDestroyed() || win.isMaximized() || win.isFullScreen()) return;
     clearTimeout(boundsTimer);
     boundsTimer = setTimeout(() => {
       try { if (config) config.set('windowBounds', win.getBounds()); } catch { }

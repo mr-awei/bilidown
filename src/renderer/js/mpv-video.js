@@ -21,6 +21,8 @@ let mpvBypass = '';      // 这一条改走浏览器原生解码（mpv 打不开
 let mpvMetaFor = '';     // loadedmetadata 已经发过的视频 id
 let mpvBox = null;       // 画面矩形（CSS px，视口坐标）
 let mpvOvBox = null;     // 浮层窗口矩形（整个画面区）
+let mpvViewKey = '';     // 主窗口可见裁剪区指纹（滚动时变化）
+let mpvOvViewKey = '';
 let mpvOverlayOn = false; // 画面窗口是否正在承载中间浮层
 let mpvOvHash = '';      // 浮层 HTML 指纹，变了才推送
 let mpvOvAt = 0;         // 上次推送浮层的时间
@@ -448,6 +450,12 @@ function mpvSyncBox() {
   if (!want) { mpvHide(); mpvBox = null; mpvOverlayMode(false); return; }
   const stage = mpvStageRect();
   if (!stage || stage.width <= 40 || stage.height <= 30) { mpvHide(); mpvBox = null; return; }
+  // 页面滚动时原生画面会跟着 #vid 滚出窗口，必须按 #player 的可见区域裁剪，不能画到主窗口外面
+  const pr = player.getBoundingClientRect();
+  const view = { x: pr.left, y: pr.top, width: pr.width, height: pr.height };
+  const hitL = Math.max(stage.x, pr.left), hitT = Math.max(stage.y, pr.top);
+  const hitR = Math.min(stage.x + stage.width, pr.right), hitB = Math.min(stage.y + stage.height, pr.bottom);
+  if (hitR - hitL < 2 || hitB - hitT < 2) { mpvHide(); mpvBox = null; mpvOvBox = null; mpvOverlayMode(false); return; }
 
   // 两块窗口：
   //   · 画面窗口 = 视频实际显示区域（按比例 contain，竖屏视频占满整列高度）
@@ -458,20 +466,23 @@ function mpvSyncBox() {
     x: Math.round(pic.x), y: Math.round(pic.y),
     width: Math.round(pic.width), height: Math.round(pic.height),
   };
+  const vk = Math.round(view.x) + ',' + Math.round(view.y) + ',' + Math.round(view.width) + ',' + Math.round(view.height);
   const moved = !mpvBox || Math.abs(next.x - mpvBox.x) > 1 || Math.abs(next.y - mpvBox.y) > 1
-    || Math.abs(next.width - mpvBox.width) > 1 || Math.abs(next.height - mpvBox.height) > 1;
+    || Math.abs(next.width - mpvBox.width) > 1 || Math.abs(next.height - mpvBox.height) > 1 || vk !== mpvViewKey;
   if (moved) {
     mpvBox = next;
-    window.idy.mpv.rect(next);
+    mpvViewKey = vk;
+    window.idy.mpv.rect({ ...next, view });
   }
   const ov = {
     x: Math.round(stage.x), y: Math.round(stage.y),
     width: Math.round(stage.width), height: Math.round(stage.height),
   };
   if (!mpvOvBox || ov.x !== mpvOvBox.x || ov.y !== mpvOvBox.y
-    || ov.width !== mpvOvBox.width || ov.height !== mpvOvBox.height) {
+    || ov.width !== mpvOvBox.width || ov.height !== mpvOvBox.height || vk !== mpvOvViewKey) {
     mpvOvBox = ov;
-    window.idy.mpv.overlayRect(ov);
+    mpvOvViewKey = vk;
+    window.idy.mpv.overlayRect({ ...ov, view });
   }
   if (!mpvShown) {
     mpvShown = true;

@@ -790,37 +790,53 @@ class MpvEngine extends EventEmitter {
     return this.overlay;
   }
 
-  setSurfaceRect(rect) {
+  setSurfaceRect(rect, clip) {
     const s = this.ensureSurface();
     if (!s || !rect) return;
-    this.setRectOf(s, rect);
+    this.setRectOf(s, rect, clip);
   }
 
   // 浮层窗口铺满整个画面区（比视频窗口大），这样浮层既能盖住画面又能接收鼠标
-  setOverlayRect(rect) {
+  setOverlayRect(rect, clip) {
     const o = this.ensureOverlay();
     if (!o || !rect) return;
     this.ovRect = rect;
+    this.ovClip = clip || null;
     // 隐藏时只记矩形，等 applySurface(true) 再摆出来
     if (!this.wantShown || this.hostMinimized) { this.ovParked = true; return; }
     const wasParked = this.ovParked || !o.__idyRect;
     this.ovParked = false;
-    if (wasParked) o.__idyRect = null;
+    if (wasParked) { o.__idyRect = null; o.__idyShape = ''; }
     // 平时只改几何不改 z-order（moveTop 每帧调会卡）；刚显示/首次定位时才把浮层抬回画面之上
-    this.setRectOf(o, rect);
+    this.setRectOf(o, rect, clip);
     if (wasParked) this.raiseOverlay();
   }
 
-  setRectOf(win, rect) {
+  setRectOf(win, rect, clip) {
     const w = Math.max(2, Math.round(rect.width));
     const h = Math.max(2, Math.round(rect.height));
     const x = Math.round(rect.x);
     const y = Math.round(rect.y);
     // 用自己缓存的上一帧几何，省掉每次 getBounds 的同步跨进程调用
     const cur = win.__idyRect;
-    if (cur && cur.x === x && cur.y === y && cur.width === w && cur.height === h) return;
-    win.__idyRect = { x, y, width: w, height: h };
-    try { win.setBounds({ x, y, width: w, height: h }); } catch { }
+    if (!cur || cur.x !== x || cur.y !== y || cur.width !== w || cur.height !== h) {
+      win.__idyRect = { x, y, width: w, height: h };
+      try { win.setBounds({ x, y, width: w, height: h }); } catch { }
+    }
+    // 原生画面窗口不会被主窗口的滚动容器裁剪，滚出窗口时会浮到外面；按 #player 可见区域裁窗口形状
+    let shape = [{ x: 0, y: 0, width: w, height: h }];
+    if (clip) {
+      const x0 = Math.max(0, Math.round(clip.x - x));
+      const y0 = Math.max(0, Math.round(clip.y - y));
+      const x1 = Math.min(w, Math.round(clip.x + clip.width - x));
+      const y1 = Math.min(h, Math.round(clip.y + clip.height - y));
+      shape = (x1 > x0 && y1 > y0) ? [{ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }] : [{ x: 0, y: 0, width: 1, height: 1 }];
+    }
+    const key = shape.map((r) => r.x + ',' + r.y + ',' + r.width + ',' + r.height).join(';');
+    if (win.__idyShape !== key) {
+      win.__idyShape = key;
+      try { if (typeof win.setShape === 'function') win.setShape(shape); } catch { }
+    }
   }
 
   setSurfaceVisible(on) {
@@ -852,13 +868,14 @@ class MpvEngine extends EventEmitter {
       if (on) {
         const wasParked = this.ovParked;
         this.ovParked = false;
-        if (wasParked) o.__idyRect = null;
-        if (this.ovRect) this.setRectOf(o, this.ovRect);
+        if (wasParked) { o.__idyRect = null; o.__idyShape = ''; }
+        if (this.ovRect) this.setRectOf(o, this.ovRect, this.ovClip || null);
         try { o.moveTop(); } catch { }
       } else if (!this.ovParked) {
         this.ovParked = true;
         // 直接挪到屏外后缓存作废，恢复显示时 setRectOf 才会真的把位置写回去
         o.__idyRect = null;
+        o.__idyShape = '';
         try { o.setBounds({ x: -32000, y: -32000, width: 320, height: 320 }); } catch { }
       }
     }
