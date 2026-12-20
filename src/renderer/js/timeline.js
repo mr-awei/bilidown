@@ -551,29 +551,6 @@ function currentPlayerPage(w, pages) {
   return cur;
 }
 
-function renderPartNav(w, pages, curPage) {
-  const nav = $('#vpPartNav');
-  if (!nav) return;
-  if (!pages || pages.length <= 1) { nav.classList.add('hidden'); return; }
-  nav.classList.remove('hidden');
-  let idx = pages.findIndex((p, i) => (Number(p.page) || i + 1) === Number(curPage));
-  if (idx < 0) idx = 0;
-  const pno = Number(pages[idx].page) || idx + 1;
-  const pos = $('#vpPartPos');
-  if (pos) pos.textContent = 'P' + pno + ' / ' + pages.length;
-  const prev = idx > 0 ? pages[idx - 1] : null;
-  const next = idx < pages.length - 1 ? pages[idx + 1] : null;
-  const pb = $('#vpPrevPart'), nb = $('#vpNextPart');
-  if (pb) {
-    pb.disabled = !prev;
-    pb.onclick = () => { if (prev) switchPlayerPart(Number(prev.page) || idx, true); };
-  }
-  if (nb) {
-    nb.disabled = !next;
-    nb.onclick = () => { if (next) switchPlayerPart(Number(next.page) || idx + 2, true); };
-  }
-}
-
 async function switchPlayerPart(pno) {
   const w = playerWork;
   if (!w) return;
@@ -637,7 +614,6 @@ function renderVpPages(w) {
   const isLocal = !w.online && !w.remote;
   const curCid = Number(w.cid || b.cid || 0);
   const curPage = currentPlayerPage(w, pages);
-  renderPartNav(w, pages, curPage);
   if (pages.length <= 1 && !season) { box.classList.add('hidden'); box.innerHTML = ''; return; }
   box.classList.remove('hidden');
   const localByPage = new Map();
@@ -655,16 +631,27 @@ function renderVpPages(w) {
     if (ownP && !localByPage.has(ownP)) localByPage.set(ownP, w);
   }
   const parts = [];
-  if (season) parts.push('<div class="vp-sec-title">合集 · ' + esc(season.title) + (season.epCount ? ' <span>' + Number(season.epCount) + '集</span>' : '') + '</div>');
+  if (season) {
+    parts.push('<div class="vp-pages-head"><b>合集 · ' + esc(season.title) + '</b>' + (season.epCount ? '<span>(' + Number(season.epCount) + '集)</span>' : '') + '</div>');
+  }
   if (pages.length > 1) {
-    parts.push('<div class="vp-sec-title">视频选集 <span>' + pages.length + 'P</span></div><div class="vp-pages-list">'
+    const isOn = (p, idx) => {
+      const pno = Number(p.page) || idx + 1;
+      return curPage ? pno === curPage : (!!curCid && Number(p.cid) === curCid);
+    };
+    let curIdx = pages.findIndex(isOn);
+    if (curIdx < 0) curIdx = 0;
+    parts.push('<div class="vp-pages-head"><b>视频选集</b><span>(' + (curIdx + 1) + '/' + pages.length + ')</span>'
+      + '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6.5h2M9 6.5h11M4 12h2M9 12h11M4 17.5h2M9 17.5h11"/></svg></div>'
+      + '<div class="vp-pages-list">'
       + pages.map((p, idx) => {
         const pno = Number(p.page) || idx + 1;
-        const on = curPage ? (pno === curPage) : (curCid && Number(p.cid) === curCid);
+        const on = isOn(p, idx);
         const hasLocal = localByPage.has(pno);
         const cls = 'vp-page-item' + (on ? ' on' : '');
         const badge = isLocal && partsKnown && !hasLocal ? '<i class="vp-page-dl off">未下载</i>' : '';
-        return '<button class="' + cls + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + pno + '" title="' + (isLocal ? (hasLocal ? '本地已下载' : (partsKnown ? '尚未下载到本地' : '')) : '') + '"><b>P' + pno + '</b><span>' + esc(p.part || '') + '</span>' + badge + '<em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>';
+        const title = esc(p.part || ('P' + pno));
+        return '<button class="' + cls + '" data-pcid="' + Number(p.cid) + '" data-ppage="' + pno + '" title="' + (isLocal ? (hasLocal ? '本地已下载' : (partsKnown ? '尚未下载到本地' : '')) : '') + '"><span class="vp-page-title"><i class="vp-playing-bars" aria-hidden="true"><u></u><u></u><u></u></i>' + title + badge + '</span><em>' + fmtTime((Number(p.durationMs) || 0) / 1000) + '</em></button>';
       }).join('')
       + '</div>');
   }
