@@ -2322,7 +2322,7 @@ app.whenReady().then(async () => {
     applyNetSettings(out);
     return out;
   });
-  // 「下载列表」= 最近 400 条采集/下载记录，落盘，重启还能看；每条带 rid，供界面按条实时更新
+  // 「下载列表」= 最近 4000 条采集/下载记录，落盘，重启还能看；每条带 rid，供界面按条实时更新
   const RECENT_FILE = path.join(DATA_DIR, 'collect-recent.json');
   let collectRecent = [];
   try { collectRecent = JSON.parse(fs.readFileSync(RECENT_FILE, 'utf8')) || []; } catch { collectRecent = []; }

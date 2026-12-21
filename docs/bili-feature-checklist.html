@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bilidown 功能核对清单 v0.2.0</title>
+<title>bilidown 功能核对清单 v0.2.1</title>
 <style>
   :root{--ink:#111;--sub:#555;--line:#d9d9d9;--soft:#f6f6f6;--green:#137333;--amber:#9a6700;--red:#b42318}
   *{box-sizing:border-box}
@@ -49,7 +49,7 @@
 <body>
 <header>
   <h1>bilidown 功能核对清单</h1>
-  <div class="sub">对照 v0.2.0 源码整理 · 2026-12-18 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
+  <div class="sub">对照 v0.2.1 源码整理 · 2026-12-21 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
   <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -96,7 +96,7 @@ const FEATURES = [
   { id:'d06', cat:'download', title:'多线程 / aria2c / 断点续传', desc:'内置 Range 分块 1–8 线程，外置 aria2c 可配，分片持久化可续传。', status:'have', note:'aria2c 失败自动回退内置；1 线程为顺序下载。', src:'library.js 下载器' },
   { id:'d07', cat:'download', title:'CDN 重试与限速', desc:'主地址失败切换备用地址，支持单任务 KB/s 限速。', status:'have', note:'0 表示不限速。', src:'bilibili.js / library.js' },
   { id:'d08', cat:'download', title:'取流接口与自定义参数', desc:'web / tv / app / intl 四种取流模式，支持自定义 k=v 播放参数。', status:'part', note:'intl 在大陆区域可能被区域限制并回退 web。', src:'bilibili.js playUrl' },
-  { id:'d09', cat:'download', title:'下载列表与失败重试', desc:'最近 400 条持久化，开始采集前自动清空，可手动清空；失败项可重试。', status:'have', note:'单次重试最多 100 条；采集中不可清空列表。', src:'main.js collect-recent.json' },
+  { id:'d09', cat:'download', title:'下载列表与失败重试', desc:'最近 4000 条持久化，开始采集前自动清空，可手动清空；失败项可重试。', status:'have', note:'单次重试最多排队 1000 条；采集中不可清空列表。', src:'main.js collect-recent.json' },
   { id:'d10', cat:'download', title:'停止 / 暂停 / 恢复采集', desc:'采集任务可停止、暂停、恢复；停止后界面与任务中心有反馈。', status:'part', note:'不支持暂停单个文件传输后再续传。', src:'main.js collectState / pauseGate' },
 
   { id:'e01', cat:'extra', title:'水印烧录与水印排除', desc:'下载后右上角叠加 logo + bilibili 文案；可按 UP 主单独关闭水印。', status:'have', note:'重编码 libx264 CRF18；失败会清理目标避免半成品入库。', src:'library.js _watermarkVideo / watermarkOffAuthors' },
@@ -189,7 +189,7 @@ $('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾
 $('#exportBtn').onclick = async () => {
   const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `[${f.id}] ${f.title}（${STATUS[f.status]}）${f.note ? ' - ' + f.note : ''}`);
   if (!rows.length) return toast('还没有勾选任何功能');
-  const text = `bilidown v0.2.0 勾选清单（${rows.length} 项）\n` + rows.join('\n');
+  const text = `bilidown v0.2.1 勾选清单（${rows.length} 项）\n` + rows.join('\n');
   try { await navigator.clipboard.writeText(text); toast('已复制勾选清单'); }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('已复制勾选清单'); }
 };

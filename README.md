@@ -2,7 +2,7 @@
 
 哔哩哔哩 PC 风格的本地素材采集、下载、管理与播放工具。基于 Electron 45 + `node:sqlite`，下载流由 ffmpeg 合并/转码，播放使用内置 mpv。
 
-当前版本：**v0.2.0**
+当前版本：**v0.2.1**
 
 ## 功能概览
 
@@ -75,7 +75,7 @@ npm start
 - 源码运行数据目录：`E:\bilidown\data`；安装版：`%APPDATA%\bilidown\data`（可用 `BILIDOWN_DATA_DIR` 覆盖）。
   - `library.db`：SQLite 索引库（作者、作品、合集、收藏、观看进度、回收站、审计等）。
   - `config.json`：窗口状态、采集设置、水印关闭作者列表等。
-  - `collect-recent.json`：最近 400 条下载记录（重启保留，开始采集前自动清空，可手动清空；失败项最多重试 100 条）。
+  - `collect-recent.json`：最近 4000 条下载记录（重启保留，开始采集前自动清空，可手动清空；失败项一次最多排队重试 1000 条）。
   - `collect-authors.json`：采集列表与选择状态。
   - `backups/`：手动/自动数据库备份（默认保留 10 份，自动备份默认 24 小时一次，仅空闲时执行）。
   - `cache/thumbs`、`cache/avatars`、`transcode/`、`components/`：缩略图、头像、转码产物、组件状态。
@@ -107,7 +107,7 @@ npm run mpv:check     # 检查 mpv
 npm run smoke         # 播放器冒烟
 ```
 
-当前基线：34 个源码文件、177 个 IPC 通道、12 个渲染脚本，`npm run lint` 与 `npm test`（5 项）通过。
+当前基线：40 个源码文件、202 个 IPC 通道、12 个渲染脚本，`npm run lint` 与 `npm test`（5 项）通过。
 
 ## 构建与打包
 
@@ -115,16 +115,16 @@ npm run smoke         # 播放器冒烟
 npm run dist
 ```
 
-- electron-builder 输出到 `release/`：NSIS 安装包 `bilidown Setup <version>.exe`，以及免安装目录 `release/win-unpacked`。
+- electron-builder 输出到 `release/`：NSIS 安装包 `bilidown-<version>-win-x64-setup.exe`，以及免安装目录 `release/win-unpacked`。
 - 便携版：将 `release/win-unpacked` 整体压缩为 `release/bilidown-<version>-win-x64-portable.zip`。
-- 发布用副本：`bilidown-<version>-win-x64-setup.exe` 与便携 zip，同目录生成 `SHA256SUMS.txt`。
+- 发布目录只保留当前版本安装包、便携 zip 与 `SHA256SUMS.txt`；旧版本安装包在发版时清理。
 - 发布说明与版本号同时维护在 `package.json` 与 `CHANGELOG.md`。
 
 ## 当前限制
 
 - 不提供历史旧音频/歌单/音乐专辑链接的识别与下载；不支持 SOCKS 代理。
 - 在线播放仅用于收藏/点赞列表中尚未落盘的视频，依赖 B 站直链有效性；过期或防盗链时自动改用浏览器打开，且在线视频不支持截帧/GIF/小窗/评论等本地能力。
-- 下载过程中可停止采集/重试失败项，但不支持暂停单个文件传输后再续传；已存在分片支持断点续传。
+- 下载过程中可暂停/停止采集或失败项重试；已下分片支持断点续传。
 - 关注/追番列表解析受登录态与 B 站风控影响；连续失败会自动熔断并提示冷却。
 - 番剧/课程受账号权限与地区限制，拿不到播放流时会回退或报错。
 

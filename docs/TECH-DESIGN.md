@@ -1,6 +1,6 @@
 # bilidown 技术设计
 
-- 版本：v0.2.0（2026-12-18）
+- 版本：v0.2.1（2026-12-21）
 - 对应代码：`E:\bilidown` `main` 分支
 - 目标：说明当前实际架构、模块边界、数据流与已知技术债，作为维护和排查依据。
 
@@ -24,7 +24,7 @@ src/
 │  ├─ components.js / components-config.js  组件检查/修复（mpv 等）
 │  ├─ config.js         data/config.json 读写
 │  └─ log.js            日志落盘/读取
-├─ preload.js           contextBridge 暴露 window.idy API（约 177 个 IPC 通道）
+├─ preload.js           contextBridge 暴露 window.idy API（约 202 个 IPC 通道）
 ├─ mini-preload.js      小窗页面 preload
 ├─ mpv-surface-preload.js  画面/浮层窗口 preload
 └─ renderer/
@@ -51,7 +51,7 @@ build/                  icon.ico / icon.png
 vendor/mpv/             内置 mpv.exe 与 fonts.conf
 ```
 
-当前静态检查基线：**34 个源码文件 / 177 个 IPC 通道 / 12 个渲染层脚本**。
+当前静态检查基线：**40 个源码文件 / 202 个 IPC 通道 / 12 个渲染层脚本**。
 
 ## 3. 主进程启动与进程模型
 
@@ -214,10 +214,10 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ## 13. 构建、发布与质量检查
 
-- `npm run dist`：electron-builder 打包 `release/win-unpacked` 与 `bilidown Setup <version>.exe`（NSIS：非一键、可选安装目录、桌面/开始菜单快捷方式）。
+- `npm run dist`：electron-builder 打包 `release/win-unpacked` 与 `bilidown-<version>-win-x64-setup.exe`（NSIS：非一键、可选安装目录、桌面/开始菜单快捷方式；`artifactName` 固定命名格式）。
 - `package.json` 的 `files` 包含 `src/**/*`、`package.json`、`build/icon.png`、`build/icon.ico`；`extraResources` 将 `vendor/mpv/{mpv.exe,fonts.conf}` 放入 `resources/mpv`。**ffmpeg 不随包内置**，依赖本机环境。
 - 便携包：压缩 `release/win-unpacked` 为 `bilidown-<version>-win-x64-portable.zip`；发布目录同步生成 `SHA256SUMS.txt`。
-- 静态检查 `node tools/lint.js`：扫描 34 个源码文件、177 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
+- 静态检查 `node tools/lint.js`：扫描 40 个源码文件、202 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
 - 单元测试 `npm test`：`node --test`，5 项（含 `isInside` 防越界等）。
 - 端到端辅助：`tools/cdp.js`（通过远程调试端口执行页面表达式）、`tools/e2e-download.js`、`tools/player-smoke.js`、`tools/mpv-check.js`。
 
