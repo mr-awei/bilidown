@@ -68,6 +68,7 @@ async function renderCollect() {
   // —— 左：采集列表（UP主）——
   let caItems = [];
   let caRunning = false, caPaused = false, caStopping = false, caRetrying = false;
+  let caRetryStat = null;
   const picked = new Set();
   const dispName = (a) => a.alias || a.name;
   const selectable = (a) => !!(a.secUid && a.dirRel && !a.blocked && !a.hidden);
@@ -228,6 +229,7 @@ async function renderCollect() {
     caItems = r.items || [];
     caRunning = !!r.running;
     caRetrying = !!r.retrying;
+    caRetryStat = caRetrying ? (r.retry || caRetryStat) : null;
     caPaused = !!r.paused;
     caStopping = caRunning && !!r.stopping;
     if (first) for (const a of caItems) if (selectable(a)) picked.add(a.id);
@@ -245,7 +247,7 @@ async function renderCollect() {
       $('#caPause').textContent = caPaused ? '继续' : '暂停';
     }
     const cs = $('#colState');
-    if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : (caRetrying ? '重试下载中…' : '采集中…'))) : '空闲';
+    if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : (caRetrying ? (caRetryStat && caRetryStat.total ? `重试下载中 ${caRetryStat.done || 0}/${caRetryStat.total}（进行 ${caRetryStat.active || 0}）` : '重试下载中…') : '采集中…'))) : '空闲';
     for (const id of ['colQuality', 'colAudio']) {
       const el = $('#' + id);
       if (el) el.disabled = caRunning;
@@ -470,7 +472,9 @@ async function renderCollect() {
     const failRows = recentRows.filter(dlFailed);
     for (const rid of [...dlPicked]) if (!failRows.some((r) => r.rid === rid)) dlPicked.delete(rid);
     const busyRetry = dlRunning || caRunning;
-    const retryLabel = dlRunning ? '重试中…' : caRunning ? '采集中…' : '';
+    const retryLabel = (dlRunning || caRetrying)
+      ? (caRetryStat && caRetryStat.total ? `重试中 ${caRetryStat.done || 0}/${caRetryStat.total}…` : '重试中…')
+      : caRunning ? '采集中…' : '';
     const pendN = recentRows.filter((r) => r && r.status === 'pending').length;
     const downN = recentRows.filter((r) => r && r.status === 'downloading').length;
     const count = $('#dlCount');
@@ -539,7 +543,7 @@ async function renderCollect() {
       dlPicked.clear();
       toast(res.stopped
         ? `重试已停止：成功 ${res.success} 条${res.failed ? `，失败 ${res.failed} 条` : ''}`
-        : `重试完成：成功 ${res.success} 条${res.failed ? `，仍失败 ${res.failed} 条` : ''}${res.truncated ? '；单次最多 100 条，可再次点击继续' : ''}`);
+        : `重试完成：成功 ${res.success} 条${res.failed ? `，仍失败 ${res.failed} 条` : ''}${res.truncated ? '；单次最多 1000 条，可再次点击继续' : ''}`);
       await refreshRecent();
       await refreshAuthors();
     } finally {
@@ -681,7 +685,15 @@ async function renderCollect() {
     const i = caItems.findIndex((x) => x.id === a.id);
     if (i >= 0) { caItems[i] = { ...caItems[i], ...a }; paintAuthors(); }
   }));
-  onLeave(window.idy.onCollect((p) => { if ($('#caList') && (p && (p.type === 'done' || p.summary || p.type === 'state'))) refreshAuthors(); }));
+  onLeave(window.idy.onCollect((p) => {
+    if (!p) return;
+    if (p.type === 'state') {
+      if (!p.retrying) caRetryStat = null;
+      else if (p.retry) caRetryStat = p.retry;
+      if ($('#collectList')) updateDlTools();
+    }
+    if ($('#caList') && (p.type === 'done' || p.summary || p.type === 'state')) refreshAuthors();
+  }));
 
   let pollTimer = 0;
   onLeave(() => { if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; } });

@@ -148,14 +148,14 @@ class Bilibili {
   effThreads(threads) {
     const want = Math.max(1, Math.min(8, Number(threads) || 1));
     const active = Math.max(1, Number(this.activeFiles) || 1);
-    // 总连接预算 18：单/双文件时可放宽到最多 8 连接（用户设定值的 2 倍封顶）；并发文件多时按预算摊薄
-    const budget = this.maxConns || (this.maxConns = 18);
+    // 总连接预算 24：单/双文件时可放宽到最多 8 连接（用户设定值的 2 倍封顶）；并发文件多时按预算摊薄
+    const budget = this.maxConns || (this.maxConns = 24);
     return Math.max(1, Math.min(Math.min(8, want * 2), Math.floor(budget / active)));
   }
-  // 全局连接上限（18）：按当前同时下载的文件数做「公平配额」（每文件至少能分到 floor(18/活动文件数) 条），
+  // 全局连接上限（24）：按当前同时下载的文件数做「公平配额」（每文件至少能分到 floor(24/活动文件数) 条），
 // 避免先启动的文件占满连接把后来的文件饿死；释放时唤醒全部等待者重新按配额竞争
   async acquireConn(key = '', shouldStop = null) {
-    const max = this.maxConns || (this.maxConns = 18);
+    const max = this.maxConns || (this.maxConns = 24);
     this.connByKey = this.connByKey || new Map();
     this.connWaiters = this.connWaiters || [];
     for (;;) {
@@ -189,22 +189,29 @@ class Bilibili {
     for (const w of waiters) { try { w(); } catch { } }
   }
 
-  // 镜像站主机健康状态：某个镜像返回 403/404/410 就拉黑 10 分钟，后续分片不再反复撞它（避免 403 刷爆全局冷却）
+  // 镜像站主机健康状态：某个镜像返回 403/404/410/412/429 就拉黑 10 分钟，后续分片不再反复撞它
   markBadHost(u) {
     try { const h = new URL(String(u)).host; (this.badHosts || (this.badHosts = new Map())).set(h, Date.now() + 10 * 60 * 1000); } catch { }
   }
   isBadHost(u) {
     try { const h = new URL(String(u)).host; return (((this.badHosts && this.badHosts.get(h)) || 0) > Date.now()); } catch { return false; }
   }
+  // 慢节点/卡死节点临时降权：只跳过几分钟，别因为一次抖动永久拉黑好镜像
+  markSlowHost(u, ttl = 180000) {
+    try { const h = new URL(String(u)).host; (this.slowHosts || (this.slowHosts = new Map())).set(h, Date.now() + ttl); } catch { }
+  }
+  isSlowHost(u) {
+    try { const h = new URL(String(u)).host; return (((this.slowHosts && this.slowHosts.get(h)) || 0) > Date.now()); } catch { return false; }
+  }
 
-  // CDN 连续失败（412/429/5xx）：累计到阈值就全局停一会儿，别继续往限流墙上撞
+  // CDN 连续失败（412/429/5xx）：累计到阈值就全局停一会儿，别继续往限流墙上撞。
+  // 注意：CDN 单节点 412/429 不能触发 B 站接口那套指数风控退避（会涨到 8 分钟把全部下载卡死），
+  // 这里只短暂全局冷却，出问题的节点由 markBadHost 单独拉黑。
   noteCdnFail(status) {
-    const code = Number(status) || 0;
-    if ([412, 429].includes(code)) this.noteRisk(code);
     this.cdnFail = (this.cdnFail || 0) + 1;
     if (this.cdnFail >= 8) {
       this.cdnFail = 0;
-      this.cooldownUntil = Math.max(this.cooldownUntil || 0, Date.now() + 25000);
+      this.cooldownUntil = Math.max(this.cooldownUntil || 0, Date.now() + 15000);
     }
   }
   noteCdnOk() { this.cdnFail = 0; }
@@ -344,7 +351,7 @@ class Bilibili {
         }
         if (st !== 200 && st !== 206) {
           res.resume();
-          if ([403, 404, 410].includes(st)) this.markBadHost(u.href);
+          if ([403, 404, 410, 412, 429].includes(st)) this.markBadHost(u.href);
           if ([412, 429].includes(st) || st >= 500) this.noteCdnFail(st);
           const e = new Error(`CDN HTTP ${st}`);
           e.biliCode = st; e.biliBlocked = [403, 412, 429].includes(st);
@@ -473,7 +480,7 @@ class Bilibili {
           this._rangeOpen(next, start, end, timeoutMs, redirects + 1, shouldStop).then(resolve, reject);
           return;
         }
-        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); if ([403, 404, 410].includes(st)) this.markBadHost(u.href); if ([412, 429].includes(st) || st >= 500) this.noteCdnFail(st); return reject(Object.assign(new Error('CDN Range HTTP ' + st), { biliCode: st, biliBlocked: [403, 412, 429].includes(st) })); }
+        if (st !== 206 && !(st === 200 && start === 0 && end === 0)) { res.resume(); if ([403, 404, 410, 412, 429].includes(st)) this.markBadHost(u.href); if ([412, 429].includes(st) || st >= 500) this.noteCdnFail(st); return reject(Object.assign(new Error('CDN Range HTTP ' + st), { biliCode: st, biliBlocked: [403, 412, 429].includes(st) })); }
         // 分片响应必须从请求的 start 开始；起点不对的话续传会写错位
         if (st === 206 && end > start) {
           const cr = String(res.headers['content-range'] || '').match(/bytes\s+(\d+)-/i);
@@ -522,7 +529,7 @@ class Bilibili {
         const dt = now - lastTickAt; lastTickAt = now;
         // 只有真正休眠/长时间冻住（>25s 跳变）才重置基线；后台计时器被拖慢时仍要能判出卡死并自动换线
         if (dt > 25000) { tickGot = got; slowTicks = 0; lastDataAt = now; return; }
-        if (now - lastDataAt > 12000) {
+        if (now - lastDataAt > 8000) {
           clearInterval(stall);
           const e = new Error('CDN 长时间无数据（已自动换线路）');
           e.stalled = true;
@@ -577,6 +584,14 @@ class Bilibili {
     // 优先用健康镜像（403/404 的镜像已被拉黑 10 分钟），全部拉黑才退回完整列表
     const mirrors = list.filter((u) => !this.isBadHost(u));
     const pool = mirrors.length ? mirrors : list;
+    // 已有单流/回退留下的 .part 断点：优先顺序续传，别再开一套 .chunks 从 0 下
+    try {
+      const prePart = dest + '.part';
+      if (fs.existsSync(prePart) && fs.statSync(prePart).size > 0) {
+        const ordered = [...pool, ...list.filter((u) => !pool.includes(u))];
+        return this.download(ordered, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
+      }
+    } catch { }
     // 选支持 Range 的线路探测总大小：前 4 条并行探测，谁先返回用谁（省掉串行等慢线路的时间）
     let url = '', total = 0;
     const probeOne = async (u) => {
@@ -585,11 +600,10 @@ class Bilibili {
       throw new Error('不支持 Range');
     };
     try {
-      const r = await Promise.any(pool.slice(0, 6).map((u) => probeOne(u)));
+      const r = await Promise.any(pool.map((u) => probeOne(u)));
       url = r.u; total = r.t;
     } catch { }
     if (!url || !total) {
-      try { fs.rmSync(dest + '.part', { force: true }); } catch { }
       return this.download(list, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     }
     const partDir = dest + '.chunks';
@@ -625,8 +639,8 @@ class Bilibili {
     let chunkErr = null;
     for (let pass = 0; pass < 3; pass++) {
       if (pass > 0) {
-        // 分片失败多半是 CDN 限流：等全局冷却结束再续传，别继续硬撞；等待期间响应暂停/停止
-        const wait = Math.min(180000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
+        // 分片失败多半是 CDN 限流：短暂等一下，期间响应暂停/停止；坏节点已单独拉黑，不再全局长睡
+        const wait = Math.min(30000, Math.max(0, (this.cooldownUntil || 0) - Date.now()));
         if (wait > 0) await abortableSleep(wait + 300 + Math.round(Math.random() * 500), shouldStop);
       }
       try {
@@ -652,16 +666,19 @@ class Bilibili {
             const { i, start, end, pf, len } = job;
             let have = job.have;
             let lastErr = null;
+            let lastUrl = '';
             for (let a = 0; a < 3; a++) {
               try {
                 if (aborted()) throw abortError();
                 if (have < len) {
                   // 分片分散到不同线路：第 i 个分片首选 list[i]，重试/下一轮依次轮换
                   // （主地址、backupUrl、镜像站、http 协议都在 list 里，单节点限流不影响整条下载）
-                  // 运行中被拉黑的镜像及时剔除，别继续把后续分片往坏节点上送
-                  const healthy = pool.filter((u) => !this.isBadHost(u));
-                  const usePool = healthy.length ? healthy : pool;
+                  // 运行中被拉黑/判定过慢的镜像及时剔除，别继续把后续分片往坏节点上送
+                  const alive = pool.filter((u) => !this.isBadHost(u));
+                  const fast = alive.filter((u) => !this.isSlowHost(u));
+                  const usePool = fast.length ? fast : (alive.length ? alive : pool);
                   const alt = usePool[(i + a + pass) % usePool.length] || url;
+                  lastUrl = alt;
                   await this._downloadChunk(alt, start + have, end, pf, timeoutMs, (bytes) => { sizes[i] += bytes; emit(); }, have > 0, shouldStop, connKey);
                 }
                 let now = 0; try { now = fs.statSync(pf).size; } catch { now = 0; }
@@ -671,6 +688,7 @@ class Bilibili {
               } catch (e) {
                 lastErr = e;
                 if ((e && e.aborted) || aborted()) throw abortError();
+                if (e && e.stalled && lastUrl) this.markSlowHost(lastUrl, 120000);
                 try {
                   const rawHave = fs.existsSync(pf) ? fs.statSync(pf).size : 0;
                   // 严格校验分片实际字节数：超过目标长度说明节点返回了多余数据或串写，必须丢弃重下；
@@ -708,9 +726,42 @@ class Bilibili {
       }
     }
     if (chunkErr) {
-      try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
-      try { fs.rmSync(dest + '.part', { force: true }); } catch { }
+      // 回退单流前，把已完整下载的连续分片拼成 dest.part，让单流 Range 续传接着下；
+      // 旧逻辑直接删掉整个 .chunks 从 0 重下，几百 MB 白下，看起来就像“一直没进展”
       const ordered = [...pool, ...list.filter((u) => !pool.includes(u))];
+      let prefix = 0;
+      try {
+        const lenOf = (i) => Math.min(chunk, total - i * chunk);
+        let full = 0;
+        while (full < chunkCount) {
+          const pf = pathMod.join(partDir, 'p' + full);
+          let sz = 0; try { sz = fs.statSync(pf).size; } catch { sz = 0; }
+          if (sz !== lenOf(full)) break;
+          full++;
+        }
+        if (full > 0) {
+          const tmp = dest + '.part';
+          try { fs.rmSync(tmp, { force: true }); } catch { }
+          const ws = fs.createWriteStream(tmp);
+          for (let i = 0; i < full; i++) {
+            const pf = pathMod.join(partDir, 'p' + i);
+            await new Promise((resolve, reject) => {
+              const rs = fs.createReadStream(pf);
+              rs.on('error', reject);
+              rs.on('end', resolve);
+              rs.pipe(ws, { end: false });
+            });
+          }
+          await new Promise((resolve, reject) => ws.end((err) => err ? reject(err) : resolve()));
+          prefix = fs.existsSync(tmp) ? (fs.statSync(tmp).size || 0) : 0;
+        }
+      } catch { prefix = 0; }
+      try { fs.rmSync(partDir, { recursive: true, force: true }); } catch { }
+      if (prefix >= total) {
+        try { fs.rmSync(dest, { force: true }); fs.renameSync(dest + '.part', dest); } catch { }
+        return total;
+      }
+      if (!prefix) { try { fs.rmSync(dest + '.part', { force: true }); } catch { } }
       return this.download(ordered, dest, { timeoutMs, attempts, minSize, onProgress, shouldStop });
     }
     try {
@@ -845,8 +896,14 @@ class Bilibili {
     throw lastErr || new Error('下载失败');
   }
 
-  async cookieHeader(url) {
-    const ck = await this.ses.cookies.get({ url }).catch(() => []);
+  async cookieHeader(url, timeoutMs = 4000) {
+    // Electron 分区 Cookie 偶发不回调：超时按空 Cookie 继续，别把整个分片下载永远挂死
+    let timer = null;
+    const ck = await Promise.race([
+      this.ses.cookies.get({ url }).catch(() => []),
+      new Promise((resolve) => { timer = setTimeout(() => resolve([]), timeoutMs); }),
+    ]);
+    if (timer) clearTimeout(timer);
     return ck.map((c) => `${c.name}=${c.value}`).join('; ');
   }
 

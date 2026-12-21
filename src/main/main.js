@@ -2418,9 +2418,9 @@ app.whenReady().then(async () => {
     return true;
   });
 
-  // 失败下载记录重试：按视频 ID 重新拉详情并落回原目录；最多一次 100 条，避免误点后长时间占满请求
+  // 失败下载记录重试：按视频 ID 重新拉详情并落回原目录；按失败快照排队消化（单次上限 1000 条，避免极端列表一次全展开）
   // 失败项重试状态：与正式采集分开，但共用顶部的暂停 / 停止按钮
-  const retryState = { running: false, paused: false, stop: false };
+  const retryState = { running: false, paused: false, stop: false, stats: null };
   const retryGate = async () => {
     while (retryState.running && retryState.paused && !retryState.stop) await new Promise((r) => setTimeout(r, 250));
   };
@@ -2432,20 +2432,36 @@ app.whenReady().then(async () => {
       && (ridSet.size ? ridSet.has(String(r.rid)) : r.status === 'fail'));
     if (ridSet.size) rows = rows.filter((r) => r.status === 'fail' || r.status === 'wait' || opt.includeDone);
     const failedAvailable = collectRecent.filter((r) => r && r.awemeId && r.status === 'fail').length;
-    rows = rows.slice(0, 100);
+    rows = rows.slice(0, 1000);
     if (!rows.length) return { ok: false, error: '没有可重试的失败下载记录' };
 
     const st = collectSettings();
     let success = 0, failed = 0, stopped = false;
     retryState.running = true; retryState.paused = false; retryState.stop = false;
-    broadcast('collect:progress', { type: 'state', retrying: true });
+    retryState.stats = { total: rows.length, done: 0, ok: 0, fail: 0, active: 0 };
+    const pushRetryStat = () => {
+      if (!retryState.stats) return;
+      try { broadcast('collect:progress', { type: 'state', retrying: true, retry: { ...retryState.stats } }); } catch { }
+    };
+    pushRetryStat();
+    const bumpRetry = (ok, started) => {
+      const s = retryState.stats;
+      if (!s) return;
+      if (started) s.active = Math.max(0, s.active - 1);
+      s.done++;
+      if (ok) s.ok++; else s.fail++;
+      pushRetryStat();
+    };
     try {
       // 重试多条失败记录时并发下载（受文件级槽位限制）
       await Promise.all(rows.map(async (entry) => {
         await acquireFileSlot();
+        let rowDone = false, rowOk = false, rowStarted = false;
         try {
           await retryGate();
           if (retryState.stop) { stopped = true; return; }
+          rowStarted = true;
+          if (retryState.stats) { retryState.stats.active++; pushRetryStat(); }
           recentUpdate(entry, { status: 'downloading', progress: 0, phase: 'video', reason: '', retryAt: Date.now() });
           try {
             const item = await dy.detail(entry.awemeId);
@@ -2508,14 +2524,14 @@ app.whenReady().then(async () => {
             let res = null;
             for (;;) {
               await retryGate();
-              if (retryState.stop) { stopped = true; recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' }); recentSave(); return; }
+              if (retryState.stop) { stopped = true; rowDone = true; recentUpdate(entry, { status: 'fail', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' }); recentSave(); return; }
               try {
                 res = await lib.downloadAweme(item, onProg, dlOpts);
                 break;
               } catch (e) {
                 if (retryState.stop) {
-                  stopped = true;
-                  recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' });
+                  stopped = true; rowDone = true;
+                  recentUpdate(entry, { status: 'fail', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' });
                   recentSave();
                   return;
                 }
@@ -2528,22 +2544,26 @@ app.whenReady().then(async () => {
               }
             }
             recentUpdate(entry, { status: 'done', progress: 100, phase: '', file: (res && res.file) || entry.file || '', reason: '', qualityLabel: (res && res.qualityLabel) || '', audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
-            success++;
+            success++; rowDone = true; rowOk = true;
           } catch (err) {
             if (retryState.stop) {
-              stopped = true;
-              recentUpdate(entry, { status: 'wait', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' });
+              stopped = true; rowDone = true;
+              recentUpdate(entry, { status: 'fail', progress: 0, phase: '', speed: 0, eta: 0, reason: '已手动停止（可重试）' });
             } else {
               const msg = (err && err.message) || '重试失败';
               recentUpdate(entry, { status: 'fail', progress: 0, phase: '', reason: msg });
-              failed++;
+              failed++; rowDone = true;
             }
           }
           recentSave();
-        } finally { releaseFileSlot(); }
+        } finally {
+          if (rowDone) bumpRetry(rowOk, rowStarted);
+          releaseFileSlot();
+        }
       }));
     } finally {
       retryState.running = false; retryState.paused = false; retryState.stop = false;
+      retryState.stats = null;
       broadcast('collect:progress', { type: 'state', retrying: false });
     }
     if (success) broadcast('library:reloaded', { at: Date.now(), reason: 'collect-retry' });
@@ -2585,6 +2605,7 @@ app.whenReady().then(async () => {
     paused: collectState.running ? collectState.paused : retryState.paused,
     stopping: !!((collectState.running && collectState.stop) || (retryState.running && retryState.stop)),
     retrying: retryState.running,
+    retry: retryState.stats ? { ...retryState.stats } : null,
     items: collectAuthorsList()
   }));
   rpc('collect:stateReset', (_e, id) => {
