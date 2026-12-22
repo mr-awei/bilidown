@@ -1,6 +1,6 @@
 # bilidown 技术设计
 
-- 版本：v0.2.3（2026-12-22）
+- 版本：v0.2.4（2026-12-23）
 - 对应代码：`E:\bilidown` `main` 分支
 - 目标：说明当前实际架构、模块边界、数据流与已知技术债，作为维护和排查依据。
 
@@ -24,7 +24,7 @@ src/
 │  ├─ components.js / components-config.js  组件检查/修复（mpv 等）
 │  ├─ config.js         data/config.json 读写
 │  └─ log.js            日志落盘/读取
-├─ preload.js           contextBridge 暴露 window.idy API（211 个 IPC 通道）
+├─ preload.js           contextBridge 暴露 window.idy API（212 个 IPC 通道）
 ├─ mini-preload.js      小窗页面 preload
 ├─ mpv-surface-preload.js  画面/浮层窗口 preload（overlay/state/preview/ctx/input）
 └─ renderer/
@@ -51,7 +51,7 @@ build/                  icon.ico / icon.png
 vendor/mpv/             内置 mpv.exe 与 fonts.conf
 ```
 
-当前静态检查基线：**40 个源码文件 / 211 个 IPC 通道 / 12 个渲染层脚本**。
+当前静态检查基线：**40 个源码文件 / 212 个 IPC 通道 / 12 个渲染层脚本**。
 
 ## 3. 主进程启动与进程模型
 
@@ -69,6 +69,8 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - preload 通过 `contextBridge.exposeInMainWorld('idy', {...})` 逐项转发到 `ipcRenderer.invoke` / `on`。
 - 主进程用 `broadcast(channel, payload)` 向所有窗口广播：任务更新、扫描进度、库重载、下载记录、采集/重试状态、`collect:author` 实时本地数、登录/同步进度、mpv 状态等。
 - 渲染层禁止直接 `require`/Node 访问；媒体读取统一走自定义协议 `idy://`。
+- IPC 入参必须是可结构化克隆的纯数据：渲染层 `VirtualFeed` 的 `opt.isSelected` 回调不能透传，`loadWorksPage` 在调 `window.idy.works` 前剔除 `isSelected`，避免 Electron 抛 `An object could not be cloned` 导致作者/合集页信息流整体加载失败。
+- 合集下载新增 RPC `mix:download`（preload `mixDownload(id)`）：校验合集存在、`source='bili'`、作者 MID 与 `bili_kind/bili_id`，经 `dy.resource('collection', '<kind>:<mid>:<sid>')` 拉全量 BV 后构造 `type:'video'` 目标送入 `runCollect`。
 - mpv 浮层链路：`mpv:overlay`（HTML 指纹相同不重建）、`mpv:state`（每 250ms 轻量状态：seek/seekPct/cur/dur/play/speed/vol/muted）、`mpv:preview`（悬停预览增量：show/left/time/bg/pos/size）、`mpv:ctx`、`mpv:input`（浮层回传 click/range/ov-move/ov-click/ov-wheel/ov-context）。
 - 历史兼容命名保留：`window.idy`、`idy://`、`douyin_id`、`dy_*` 等是内部稳定标识；新功能按 B 站语义实现。
 
@@ -98,7 +100,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 - 账号：扫码登录二维码生成/轮询、密码登录、Cookie 保存/导入导出/多账号快照、用户信息、退出清理。
 - 在线内容：`online:home`（B 站官方首页推荐流，过滤广告条目）、`online:videoInfo`、`online:stream`（普通/PGC playurl，返回 video/audio/progressive 地址）、`online:danmaku`（XML 转 ASS 临时文件）、`online:subtitleFile`（CC 字幕临时文件）、`online:videoshot`（进度条预览雪碧图与时间表；主进程带 `Referer: https://www.bilibili.com/`、UA 和 12s 超时下载雪碧图并转 dataURL，保留 images 槽位、失败为空串，至少一张成功才返回；内存缓存 30 分钟、最多 12 条）、`bili:*` 互动（查询状态/点赞/投币/收藏/关注/发弹幕）。
-- 列表：UP 主投稿、合集/系列（`collections(mid)` 拉空间合集/系列全部分页：`/x/polymer/web-space/home/seasons_series` 每页 20 最多 30 页；season 用 `/x/polymer/web-space/seasons_archives_list` 每页 30、分页上限 `min(80, ceil(total/30)+2)`；series 用 `/x/series/archives` 每页 30；请求间 700–1300ms 抖动间隔）、收藏夹/全部收藏夹、稍后再看、历史、热门、每周必看、关注、追番、动态/opus、番剧/课程、视频相关推荐、搜索（视频/UP 主）、评论。
+- 列表：UP 主投稿、合集/系列（`collections(mid)` 拉空间合集/系列全部分页：`/x/polymer/web-space/home/seasons_series` 每页 20 最多 30 页；season 用 `/x/polymer/web-space/seasons_archives_list` 每页 30、分页上限 `min(80, ceil(total/30)+2)`；series 用 `/x/series/archives` 每页 30；请求间 700–1300ms 抖动间隔）、收藏夹/全部收藏夹、稍后再看、历史、热门、每周必看、关注、追番、动态/opus、番剧/课程、视频相关推荐、搜索（视频/UP 主）、评论；同步合集一键下载通过 `resource('collection', '<kind>:<mid>:<sid>')` 复用同一套合集分页接口按当前合集重新取全量 BV。
 - 稿件：`detail`（含分 P、互动数据、章节、字幕、弹幕元数据、`staff` 联合投稿名单）、`pages`、`playUrl`、字幕/弹幕解析、互动状态查询与提交。
 - `playUrl(bvid, cid, qn=127, extra)`：
   - DASH 请求 `fnval=4048&fnver=0&fourk=1`，返回 `videos`（含 `id/url/backupUrls/bandwidth/width/height/codecs`）与 `audios`（含 `id/codecs` 等），按带宽降序。
@@ -172,6 +174,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - 采集模式：`collectSettings.collectMode` 默认 `'download'`，可选 `'collect'`；`runAuthorPool` 在两种模式下都会调用 `lib.stageWork` 沉淀列表元数据，仅采集模式跳过下载；只采集一个作者时渲染层自动进入 `#/collect-author/:id`。
 - 采集列表下载：`staged:download` 在已有采集运行时拒绝（「已有采集任务在进行中，请先等当前任务结束」），选中 ID 上限 2000，逐个构造 `{type:'video', awemeId:r.bvid, allParts:true}` 调 `runCollect(..., {collectMode:'download', skipExisting:true})`，分 P 下载全部、已下载跳过。
 - 启动合集回填：`main.js` 启动 12 秒后执行 `tryCollectionBackfill`；若 `collectState.running || retryState.running` 则 30 秒后重试让路；否则调用 `lib.syncAllAuthorCollections(dy)`，有更新时广播 `library:reloaded`。RPC `col:syncAuthor` 与 `col:syncAll`（`force:true`）供手动刷新。
+- B站合集一键下载：`mix:download` 在 `collectState.running || retryState.running` 时返回「已有采集/重试任务在进行中」；从 `mix` 读取 `author_id/bili_kind/bili_id`，用作者 `sec_uid` 调 `dy.resource('collection', kind + ':' + mid + ':' + sid)` 取全量条目，按 `awemeId` 去重并筛选 `^BV[0-9A-Za-z]+$`；构造带作者目录 `alias` 的 `{type:'video', awemeId, raw, alias, allParts:true}` 目标，调用 `runCollect(targets, {collectMode:'download', fullScan:false, incremental:false, skipExisting:true})` 后台执行（不阻塞 RPC），返回 `{ok:true,total,started}`；下载走统一多P并发与跳过已下载逻辑。
 - 失败重试：`collect:retryRecent` 按失败快照整批排队（单次上限 1000 条），`retryGate` 在暂停/停止时中断当前下载并保留分片、标记 `wait`，继续后断点续传；`collect:list` 返回 `running` 合并 retry 状态并带 `retrying`；`dy:collectStop` / `dy:collectPause` 同时作用于 `collectState` 与 `retryState`。
 - 下载使用统一的 `downloadOptionsFromSettings(st, extra)`，保证采集、追更、重试路径不会漏画质/字幕/弹幕等设置（当前版本无下载水印功能）。
 - 进度写入统一任务系统（`taskStart/taskUpdate/taskFinish`，保留最近 30 条结束任务）并通过 `broadcast('task:update')` 推给任务抽屉；下载记录通过 `collect:item` 广播并通过 `collect-recent.json` 持久化（最多 4000 条）。
@@ -209,6 +212,8 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - **加载模型**：12 个普通脚本共享全局词法作用域，加载顺序固定在 `index.html`：`core → feed → pages-browse → pages-lib → admin → tasks → player → timeline → ui → keys → mpv-video → boot`，不可随意调序。
 - **路由**：hash 路由（`#/bhome` 默认首页、`#/home` 片库、`#/hot` 排行、`#/fav`、`#/collections`、`#/history`、`#/authors`、`#/me`、`#/collect`、`#/collect-author/:id` 单作者采集列表、`#/trash`、`#/settings` 等），`ROUTE_PARENT` 为二级页提供返回锚点（`#/collect-author → #/collect`），`ROUTE_EPOCH` 在切页时递增，`routeAlive(epoch)` 用于异步逻辑防串页；`NAV_TRAIL` 保存内部返回栈，不依赖 `history.length`。
 - **列表与菜单**：`VirtualFeed` 卡片支持 `data-staged/data-bvid/data-cid/data-local-id`，仅采集列表悬停时通过 `onlineStream(bvid,cid,{qn:32})` 取 progressive 地址做静音循环预览；`pages-browse.js` 的 `showAuthorContextMenu` 被 UP 主库卡片与作者主页头部复用；作者主页多选批量菜单中的彻底删除必须通过输入「确认删除」二次确认后才调用 `work:deleteDisk`。
+- **多选卡片**：`cardHTML` 在所有卡片封面内渲染 `.card-check` 圆形选择框，默认隐藏，卡片悬停或容器 `.multi-mode` 时显示；作者主页与 `#csWrap` 采集列表的点击处理识别 `.card-check`，点击直接切换选中并自动进入多选。多选模式只在 `.card.sel` 上加 outline，不修改 `.card` 的 `position`，避免破坏 `.vgrid>.card{position:absolute}` 虚拟列表定位导致错位。
+- **合集一键下载交互**：`pages-browse.js` 提供 `downloadBiliMix(id)`（确认后调 `window.idy.mixDownload(id)` 并 toast，不自动跳页）；详情页头部按钮与作者/合集页 B站同步合集卡片统一带 `data-mixdl`，`ui.js` 全局点击代理优先拦截 `[data-mixdl]` 并阻止冒泡，避免触发卡片 `[data-mix]` 跳转。
 - **合集分区**：`admin.js` 合集总页分本地创建/B站同步/本地目录三段；`pages-browse.js` 作者主页合集 tab 同样三段并显示各自数量/徽标；详情页副标题按 `collection` / `mix.source==='bili'` / `dir` 标注来源。
 - **状态刷新**：`refreshState()` 统一拉取主进程状态；`runLeaveCleanups()` 在离开路由时执行页面注册的取消订阅/清理函数。
 - **信息流与分页**：`VirtualFeed`（首页在线推荐与本地大数据量虚拟滚动 + 空态提示）与 `PagedList`（搜索/收藏/历史/UP 主分页加载与失败重试）；作者主页多选使用卡片点击/Ctrl/Shift 连选，批量动作通过所选 work ID 列表调用既有 RPC（`toggleFav`、`saveWatch`、`transcode`、`archiveWorks`、`workTrash`、`workDeleteDisk` 等），彻底删除仅通过精确输入「确认删除」后才调用 `workDeleteDisk`。
@@ -243,7 +248,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - `npm run dist`：electron-builder 打包 `release/win-unpacked` 与 `bilidown-<version>-win-x64-setup.exe`（NSIS：非一键、可选安装目录、桌面/开始菜单快捷方式；`artifactName` 固定命名格式）。
 - `package.json` 的 `files` 包含 `src/**/*`、`package.json`、`build/icon.png`、`build/icon.ico`；`extraResources` 将 `vendor/mpv/{mpv.exe,fonts.conf}` 放入 `resources/mpv`。**ffmpeg 不随包内置**，依赖本机环境。
 - 便携包：压缩 `release/win-unpacked` 内容为 `bilidown-<version>-win-x64-portable.zip`；发布目录同步生成 `SHA256SUMS.txt`，清理旧版本安装包/便携包/`.blockmap`/`builder-debug.yml`/临时 `win-unpacked`（若需要便携包，打包后压缩再清理）。
-- 静态检查 `node tools/lint.js`：扫描 40 个源码文件、211 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
+- 静态检查 `node tools/lint.js`：扫描 40 个源码文件、212 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
 - 单元测试 `npm test`：`node --test`，5 项（含 `isInside` 防越界等）。
 - 端到端辅助：`tools/cdp.js`（通过远程调试端口执行页面表达式）、`tools/e2e-download.js`、`tools/player-smoke.js`、`tools/mpv-check.js`。
 - 发布流程：更新版本号与 CHANGELOG/文档 → 提交 → 打 `vX.Y.Z` tag → 推送到 `gitee` 与 `github` 双仓库 → 构建安装包/便携包/SHA256 → 清理旧产物 → 发布 Release 附件。
@@ -259,5 +264,6 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - 进度条本地预览依赖 ffmpeg 抽帧，悬停快速滑动时段会做 80ms 防抖、主进程取消过期抽帧与 80 条缓存；在线预览依赖 B 站 `videoshot` 可用性，只缓存 12 个作品的雪碧图（30 分钟）以减少大 dataURL 内存占用。
 - 仅采集列表页单页上限 2000 条；封面使用 B 站远程 URL（`referrerpolicy=no-referrer`）；`staged_work` 无自动清理策略，删除 UP 主或彻底删除视频不会同步清采集列表。
 - B站合集同步为全量分页拉取（页间抖动休眠），大合集/多作者时耗时较长；同一本地视频命中多个 B站合集时只归入首个匹配合集，同一 BV 多 P 会产生多条本地归属；未下载视频不在本地合集详情展示。
+- B站同步合集一键下载需先在线重新拉取该合集全量 BV（复用合集分页接口，最多 50 页/合集），拉取失败或合集无 BV 会直接返回错误；进入队列后按视频逐条请求详情并下载，大量视频受 B 站风控与并发/间隔设置影响。
 - 在线预览图以 dataURL 保存在主进程内存缓存和渲染层背景中，缓存上限 12 个作品，未做磁盘缓存。
 - 评论入口仅保留列表右键与缓存弹窗，作品页评论按钮按需求隐藏。
