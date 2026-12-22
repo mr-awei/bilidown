@@ -62,6 +62,7 @@ let profileState = { running: false, done: 0, total: 0, current: '', startedAt: 
 let archiveStop = false;
 let coverStop = false;
 let coverRunning = false;
+let previewJob = null;   // 进度条悬停预览：新请求取消上一次 ffmpeg，避免连续移动时堆积卡顿
 let watcher = null;
 let watchTimer = 0;
 let watchLastRun = 0;
@@ -964,8 +965,24 @@ app.whenReady().then(async () => {
       const xlen = Number(d && d.img_x_len) || 0, ylen = Number(d && d.img_y_len) || 0;
       if (!images.length || index.length < 2 || !xlen || !ylen) return { ok: false };
       const data = { ok: true, images, index, xlen, ylen, xs: Number(d.img_x_size) || 160, ys: Number(d.img_y_size) || 90 };
+      // B站 CDN 对 file:// 来源的 Referer 会 403，由主进程带正确 Referer 拉成 dataURL 再交给界面
+      const fetchShot = async (u) => {
+        try {
+          const r = await fetch(u, {
+            headers: { Referer: 'https://www.bilibili.com/', 'User-Agent': dy.userAgent || 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!r.ok) return '';
+          const b = Buffer.from(await r.arrayBuffer());
+          if (!b.length) return '';
+          return 'data:image/jpeg;base64,' + b.toString('base64');
+        } catch { return ''; }
+      };
+      const shots = (await Promise.all(images.map(fetchShot))).filter(Boolean);
+      if (!shots.length) return { ok: false };
+      data.images = shots;
       onlineShotCache.set(key, { at: Date.now(), data });
-      if (onlineShotCache.size > 30) onlineShotCache.delete(onlineShotCache.keys().next().value);
+      if (onlineShotCache.size > 12) onlineShotCache.delete(onlineShotCache.keys().next().value);
       return data;
     } catch { return { ok: false }; }
   });
@@ -1517,14 +1534,24 @@ app.whenReady().then(async () => {
     if (!row || !fs.existsSync(row.abs_path)) return { error: 'no-file' };
     const ff = ffmpegPath();
     if (!ff) return { error: 'no-ffmpeg' };
+    // 鼠标连续滑动时只保留最后一次请求，旧进程立刻终止，避免 ffmpeg 堆积导致预览越追越慢
+    if (previewJob) {
+      try { previewJob.child && previewJob.child.kill(); } catch { }
+      previewJob = null;
+    }
     const tmp = path.join(os.tmpdir(), 'idy-prev-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.jpg');
-    await new Promise((res) => {
-      require('node:child_process').execFile(ff, ['-y', '-v', 'error',
-        '-ss', String(Math.max(0, (ms || 0) / 1000)), '-i', row.abs_path,
-        '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp],
-      { timeout: 20000, windowsHide: true }, () => res());
-    });
+    const job = { child: null };
+    previewJob = job;
+    const child = require('node:child_process').execFile(ff, ['-y', '-v', 'error',
+      '-ss', String(Math.max(0, (ms || 0) / 1000)), '-i', row.abs_path,
+      '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5', tmp],
+    { timeout: 20000, windowsHide: true }, () => { });
+    job.child = child;
+    await new Promise((res) => { child.on('exit', res); child.on('error', res); });
+    const cancelled = previewJob !== job;
+    if (previewJob === job) previewJob = null;
     try {
+      if (cancelled) { try { fs.rmSync(tmp, { force: true }); } catch { } return { error: 'cancelled' }; }
       if (!fs.existsSync(tmp)) return { error: 'failed' };
       const b = fs.readFileSync(tmp);
       fs.rmSync(tmp, { force: true });

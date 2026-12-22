@@ -476,8 +476,8 @@ function vpClampLeft(ratio, width) {
   if (width <= 160) return width / 2;
   return Math.max(80, Math.min(width - 80, ratio * width));
 }
-const vpPrev = { show: false, left: '0px', time: '00:00', bg: '', pos: '', size: '' };
-let vpPrevWorkKey = '', vpPrevThumbKey = '', vpThumbDirty = false;
+const vpPrev = { show: false, left: '0px', time: '00:00', bg: '', pos: '', size: '', loading: false };
+let vpPrevWorkKey = '', vpPrevThumbKey = '', vpThumbDirty = false, vpDomThumbSync = false;
 let vpShotKey = '', vpShot = null, vpShotLoading = '';
 let vpFrameSeq = 0, vpFrameTimer = 0;
 const vpFrameCache = new Map();
@@ -506,10 +506,15 @@ function vpApplyDom() {
     box.style.left = vpPrev.left;
   }
   if (th) {
-    th.style.backgroundImage = vpPrev.bg || '';
-    th.style.backgroundPosition = vpPrev.pos || '';
-    th.style.backgroundSize = vpPrev.size || '';
-    th.style.display = vpPrev.bg ? '' : 'none';
+    if (!vpDomThumbSync) {
+      th.style.backgroundImage = vpPrev.bg || '';
+      th.style.backgroundPosition = vpPrev.pos || '';
+      th.style.backgroundSize = vpPrev.size || '';
+      vpDomThumbSync = true;
+    }
+    const loading = !vpPrev.bg && vpPrev.loading;
+    th.classList.toggle('loading', loading);
+    th.style.display = vpPrev.bg || loading ? '' : 'none';
   }
   if (tm) tm.textContent = vpPrev.time;
 }
@@ -518,23 +523,45 @@ function vpPreviewPush(force) {
   if (typeof mpvOverlayOn === 'undefined' || !mpvOverlayOn) { vpThumbDirty = false; return; }
   const api = window.idy && window.idy.mpv;
   if (!api || !api.preview) return;
-  const p = { show: !!vpPrev.show, left: vpPrev.left, time: vpPrev.time };
+  const p = { show: !!vpPrev.show, left: vpPrev.left, time: vpPrev.time, loading: !!vpPrev.loading && !vpPrev.bg };
   if (force || vpThumbDirty) {
     p.bg = vpPrev.bg || '';
     p.pos = vpPrev.pos || '';
     p.size = vpPrev.size || '';
+    p.loading = !!vpPrev.loading && !vpPrev.bg;
     vpThumbDirty = false;
   }
   try { api.preview(p); } catch { }
 }
-function vpSetThumb(bg, pos, size) {
-  const key = (bg || '') + '|' + (pos || '');
+function vpSetThumb(bg, pos, size, sig) {
+  const key = sig || ((bg || '') + '|' + (pos || ''));
   if (key === vpPrevThumbKey) return;
   vpPrevThumbKey = key;
   vpPrev.bg = bg || '';
   vpPrev.pos = pos || '';
   vpPrev.size = size || '';
+  vpPrev.loading = false;
   vpThumbDirty = true;
+  vpDomThumbSync = false;
+  vpApplyDom();
+  vpPreviewPush(true);
+}
+function vpSetLoading(on) {
+  const v = !!on;
+  if (vpPrev.loading === v) return;
+  vpPrev.loading = v;
+  vpThumbDirty = true;
+  vpDomThumbSync = false;
+  vpApplyDom();
+  vpPreviewPush(true);
+}
+function vpBeginLoading() {
+  if (vpPrev.loading && !vpPrev.bg) return;
+  vpPrevThumbKey = '';
+  vpPrev.bg = ''; vpPrev.pos = ''; vpPrev.size = '';
+  vpPrev.loading = true;
+  vpThumbDirty = true;
+  vpDomThumbSync = false;
   vpApplyDom();
   vpPreviewPush(true);
 }
@@ -545,7 +572,8 @@ function vpEnsureWork() {
   vpShotKey = ''; vpShot = null; vpShotLoading = '';
   vpFrameSeq++; clearTimeout(vpFrameTimer);
   vpPrev.bg = ''; vpPrev.pos = ''; vpPrev.size = '';
-  vpPrevThumbKey = ''; vpThumbDirty = true;
+  vpPrev.loading = false;
+  vpPrevThumbKey = ''; vpThumbDirty = true; vpDomThumbSync = false;
 }
 function vpApplyStoryboard(sec) {
   if (!vpShot || !vpShot.ok) return;
@@ -561,11 +589,11 @@ function vpApplyStoryboard(sec) {
   const col = tile % xlen, row = Math.floor(tile / xlen);
   const url = (vpShot.images || [])[imgIdx] || (vpShot.images || [])[0];
   if (!url) return;
-  vpSetThumb(`url("${url}")`, `-${col * 160}px -${row * 90}px`, `${xlen * 160}px ${ylen * 90}px`);
+  vpSetThumb(`url("${url}")`, `-${col * 160}px -${row * 90}px`, `${xlen * 160}px ${ylen * 90}px`, `sb:${imgIdx}:${fi}`);
 }
 async function vpLoadStoryboard() {
   const w = playerWork;
-  if (!w || !window.idy || !window.idy.onlineVideoshot) return;
+  if (!w || !window.idy || !window.idy.onlineVideoshot) { vpSetLoading(false); return; }
   const key = vpActiveKey();
   if (vpShotKey === key || vpShotLoading === key) return;
   vpShotLoading = key;
@@ -574,9 +602,10 @@ async function vpLoadStoryboard() {
     if (vpActiveKey() !== key) return;
     vpShotKey = key;
     vpShot = r && r.ok ? r : null;
-    if (vpShot && vpPrev.show) vpApplyStoryboard(vpHoverSec);
+    if (vpShot) { if (vpPrev.show) vpApplyStoryboard(vpHoverSec); }
+    else vpSetLoading(false);
   } catch {
-    if (vpActiveKey() === key) { vpShotKey = key; vpShot = null; }
+    if (vpActiveKey() === key) { vpShotKey = key; vpShot = null; vpSetLoading(false); }
   } finally {
     if (vpShotLoading === key) vpShotLoading = '';
   }
@@ -586,7 +615,7 @@ function vpRequestThumb(sec) {
   if (!w) return;
   if (w.online || w.remote) {
     if (vpShotKey === vpPrevWorkKey) { if (vpShot) vpApplyStoryboard(sec); }
-    else vpLoadStoryboard();
+    else { vpBeginLoading(); vpLoadStoryboard(); }
     return;
   }
   if (!w.id || !window.idy || !window.idy.framePreview) return;
@@ -596,10 +625,11 @@ function vpRequestThumb(sec) {
   if (hit) {
     clearTimeout(vpFrameTimer);
     vpFrameSeq++;
-    vpSetThumb(`url("${hit}")`, 'center', 'cover');
+    vpSetThumb(`url("${hit}")`, 'center', 'cover', 'fr:' + key);
     return;
   }
   const workKey = vpActiveKey();
+  vpBeginLoading();
   vpFrameSeq++;
   const seq = vpFrameSeq;
   clearTimeout(vpFrameTimer);
@@ -608,12 +638,14 @@ function vpRequestThumb(sec) {
     try {
       const r = await window.idy.framePreview(w.id, Math.round(bucket * 1000));
       if (seq !== vpFrameSeq || !vpPrev.show || vpActiveKey() !== workKey) return;
-      if (!r || !r.dataUrl) return;
+      if (!r || !r.dataUrl) { vpSetLoading(false); return; }
       if (vpFrameCache.size >= 80) vpFrameCache.delete(vpFrameCache.keys().next().value);
       vpFrameCache.set(key, r.dataUrl);
-      vpSetThumb(`url("${r.dataUrl}")`, 'center', 'cover');
-    } catch { }
-  }, 90);
+      vpSetThumb(`url("${r.dataUrl}")`, 'center', 'cover', 'fr:' + key);
+    } catch {
+      if (seq === vpFrameSeq && vpActiveKey() === workKey) vpSetLoading(false);
+    }
+  }, 80);
 }
 function vpHoverRatio(ratio) {
   const w = playerWork;
@@ -628,7 +660,7 @@ function vpHoverRatio(ratio) {
   vpEnsureWork();
   const prog = document.querySelector('.vp-progress');
   const width = prog && prog.getBoundingClientRect ? prog.getBoundingClientRect().width : 0;
-  vpHoverSec = r * dur;
+  vpHoverSec = Math.max(0, Math.min(r * dur, dur - 0.05));
   vpPrev.show = true;
   vpPrev.left = vpClampLeft(r, width) + 'px';
   vpPrev.time = fmtTime(vpHoverSec);
@@ -639,13 +671,14 @@ function vpHoverRatio(ratio) {
 function vpHoverHide(clear) {
   const was = vpPrev.show || !!clear;
   vpPrev.show = false;
+  vpPrev.loading = false;
   clearTimeout(vpFrameTimer);
   vpFrameSeq++;
   if (clear) {
     vpPrevWorkKey = '';
     vpShotKey = ''; vpShot = null; vpShotLoading = '';
     vpPrev.bg = ''; vpPrev.pos = ''; vpPrev.size = '';
-    vpPrevThumbKey = ''; vpThumbDirty = true;
+    vpPrevThumbKey = ''; vpThumbDirty = true; vpDomThumbSync = false;
   }
   if (!was) return;
   vpApplyDom();

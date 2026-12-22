@@ -41,13 +41,20 @@
     if (!p) return;
     const box = document.getElementById('vpProgPreview');
     if (!box) return;
-    if (p.bg !== undefined) {
+    if (p.bg !== undefined || p.loading !== undefined) {
       const th = document.getElementById('vpProgThumb');
       if (th) {
-        th.style.backgroundImage = p.bg || '';
-        th.style.backgroundPosition = p.pos || '';
-        th.style.backgroundSize = p.size || '';
-        th.style.display = p.bg ? '' : 'none';
+        if (p.bg !== undefined) {
+          th.style.backgroundImage = p.bg || '';
+          th.style.backgroundPosition = p.pos || '';
+          th.style.backgroundSize = p.size || '';
+          th.style.display = p.bg ? '' : 'none';
+        }
+        if (p.loading !== undefined) {
+          const loading = !!p.loading && !p.bg;
+          th.classList.toggle('loading', loading);
+          if (loading) th.style.display = '';
+        }
       }
     }
     if (p.left !== undefined) box.style.left = p.left;

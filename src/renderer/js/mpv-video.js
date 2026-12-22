@@ -415,7 +415,7 @@ function mpvOverlayHTML() {
     pv.className = 'vp-prog-preview hidden';
     pv.removeAttribute('style');
     const th = pv.querySelector('#vpProgThumb');
-    if (th) th.removeAttribute('style');
+    if (th) { th.className = 'vp-prog-thumb'; th.removeAttribute('style'); }
     const tm = pv.querySelector('#vpProgTime');
     if (tm) tm.textContent = '00:00';
   }
