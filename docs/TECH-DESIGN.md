@@ -1,6 +1,6 @@
 # bilidown 技术设计
 
-- 版本：v0.2.1（2026-12-21）
+- 版本：v0.2.2（2026-12-22）
 - 对应代码：`E:\bilidown` `main` 分支
 - 目标：说明当前实际架构、模块边界、数据流与已知技术债，作为维护和排查依据。
 
@@ -9,7 +9,7 @@
 - 桌面壳：Electron `^45.6.1`（Windows x64），无框架、无打包器，渲染层为原生 HTML/CSS/JS 普通脚本。
 - 主进程：Node.js 22（随 Electron），数据库使用内置 `node:sqlite` 的 `DatabaseSync`，未引入 better-sqlite3。
 - 网络：`electron.net.fetch` + Node `http/https/tls`（WBI 签名、代理 CONNECT 隧道）；Cookie 使用持久会话分区 `persist:bili`。
-- 媒体处理：外部 ffmpeg（下载合并/转码/抽帧/字幕 GIF/水印/封面章节写入）；播放使用随包内置 `vendor/mpv/mpv.exe`，通过命名管道 IPC 控制。
+- 媒体处理：外部 ffmpeg（下载合并/转码/抽帧/字幕/GIF/封面章节写入）；播放使用随包内置 `vendor/mpv/mpv.exe`，通过命名管道 IPC 控制；在线进度条预览使用 B 站 `videoshot` 官方雪碧图。
 - 打包：electron-builder `^26.18.0`，NSIS 安装包；便携版由 `release/win-unpacked` 压缩生成。
 
 ## 2. 源码结构
@@ -17,41 +17,41 @@
 ```
 src/
 ├─ main/
-│  ├─ main.js           主进程入口、窗口/托盘/协议、全部 IPC、采集调度、任务与页面数据接口（约 180KB）
-│  ├─ bilibili.js       B 站 Web API、WBI、登录/账号/列表/取流/歌词弹幕等数据通道（约 58KB）
-│  ├─ library.js        SQLite 索引、扫描、下载合并、缩略图、播放器数据、备份/体检/查重等（约 181KB）
-│  ├─ mpv.js            mpv 引擎：子进程、IPC、画面窗口与透明交互浮层
+│  ├─ main.js           主进程入口、窗口/托盘/协议、全部 IPC、采集调度、重试调度、任务与页面数据接口
+│  ├─ bilibili.js       B 站 Web API、WBI、登录/账号/列表/取流/字幕弹幕/评论/互动等数据通道
+│  ├─ library.js        SQLite 索引、扫描、下载合并、缩略图、播放器数据、备份/体检/查重、多 P 归档等
+│  ├─ mpv.js            mpv 引擎：子进程、IPC、画面窗口、透明交互浮层与预览状态通道
 │  ├─ components.js / components-config.js  组件检查/修复（mpv 等）
 │  ├─ config.js         data/config.json 读写
 │  └─ log.js            日志落盘/读取
-├─ preload.js           contextBridge 暴露 window.idy API（约 202 个 IPC 通道）
+├─ preload.js           contextBridge 暴露 window.idy API（203 个 IPC 通道）
 ├─ mini-preload.js      小窗页面 preload
-├─ mpv-surface-preload.js  画面/浮层窗口 preload
+├─ mpv-surface-preload.js  画面/浮层窗口 preload（overlay/state/preview/ctx/input）
 └─ renderer/
-   ├─ index.html        主界面框架、播放器 DOM、弹窗、12 个脚本按顺序加载
+   ├─ index.html        主界面框架、播放器 DOM、弹幕栏、视频选集容器、进度条预览 DOM、弹窗
    ├─ mini.html         小窗播放器
    ├─ mpv-video.html / mpv-surface.html  原生画面承载页与透明浮层页
-   ├─ style.css / extra.css
+   ├─ style.css / extra.css / 局部内联样式
    └─ js/
       core.js           全局状态、$ / esc / toast / fmt、路由返回栈、roving 工具
-      feed.js           首页推荐/引导、VirtualFeed 虚拟滚动信息流
-      pages-browse.js   采集页、首页/热门/关注/搜索/我的/B 站列表/作者页等
-      pages-lib.js      设置、存储/导出、看板等页面
+      feed.js           首页在线推荐（B 站官方推荐流）、本地信息流、VirtualFeed 虚拟滚动
+      pages-browse.js   采集页、片库/排行/收藏/搜索/我的/B 站列表/UP 主库与主页等
+      pages-lib.js      设置（6 分组）、存储/导出、看板等页面
       admin.js          合集、统计、回收站、日志、修复、存储、体检、弹窗与评论抽屉
       tasks.js          任务抽屉、任务进度订阅
-      player.js         播放器打开/切换/队列/在线播放
-      timeline.js       截帧/GIF 时间线、播放器顶栏信息、小窗按钮
-      ui.js             卡片右键菜单、多选批量操作、分类拖拽等
+      player.js         播放器打开/切换/队列/在线播放、B 站作品页 URL
+      timeline.js       播放器作品页信息、视频选集分 P 切换、截帧/GIF 时间线、在线弹幕/CC/画质/音质
+      ui.js             卡片右键菜单、多选批量操作、播放进度条悬停预览（本地抽帧/在线雪碧图）
       keys.js           快捷键定义、自定义、Esc 分层关闭
-      mpv-video.js      接管 #vid 的媒体适配层，对接 mpv 引擎
+      mpv-video.js      接管 #vid 的媒体适配层，对接 mpv 引擎与浮层事件/预览
       boot.js           启动、导航、事件订阅、状态刷新
-tools/                  lint、CDP、e2e、扫描、mpv 检查、冒烟、图标等脚本
+tools/                  lint、CDP、e2e、扫描、mpv 检查、冒烟、图标与开发辅助脚本
 test/                   node:test 单元测试（5 项）
 build/                  icon.ico / icon.png
 vendor/mpv/             内置 mpv.exe 与 fonts.conf
 ```
 
-当前静态检查基线：**40 个源码文件 / 202 个 IPC 通道 / 12 个渲染层脚本**。
+当前静态检查基线：**40 个源码文件 / 203 个 IPC 通道 / 12 个渲染层脚本**。
 
 ## 3. 主进程启动与进程模型
 
@@ -59,7 +59,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 2. 数据目录 `DATA_DIR` 优先级：`BILIDOWN_DATA_DIR` → `userData/location.json` 中迁移后的 `dataDir` → 开发模式 `E:\bilidown\data` → 生产 `app.getPath('userData')/data`。
 3. `app.whenReady()`：初始化日志、`Config`、`Library`、`ComponentManager`、`Bilibili` 实例、注册 `idy://` 协议与 IPC、设置网络/自动扫描/自动备份/文件监听、创建主窗口与托盘。
 4. 主窗口：无边框（`frame:false`）、默认 `1440×900`、最小 `1080×680`；`contextIsolation:true`、`nodeIntegration:false`、`sandbox:false`、`spellcheck:false`；窗口位置/大小写入 `config.json`。
-5. 关闭行为：默认拦截 `close` 隐藏到托盘（`trayOnClose` 可关）；托盘菜单「退出 bilidown」或系统退出才真正结束。
+5. 关闭行为：默认拦截 `close` 隐藏到托盘（`trayOnClose` 可关）；最小化到托盘可单独配置；托盘菜单「退出 bilidown」或系统退出才真正结束。
 6. 未捕获异常只写 `error.log` 与日志模块，不弹 Electron 默认错误框。
 7. 开发模式（非打包且 `npm start`）：递归监听 `src` 的 js/css/html，主进程/preload 改动自动重启，渲染层改动刷新窗口。
 
@@ -67,8 +67,9 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 - 主进程用 `rpc(channel, fn)` 统一 `ipcMain.handle` 注册并记录通道集合；重复注册只记日志不覆盖，避免启动崩溃。
 - preload 通过 `contextBridge.exposeInMainWorld('idy', {...})` 逐项转发到 `ipcRenderer.invoke` / `on`。
-- 主进程用 `broadcast(channel, payload)` 向所有窗口广播：任务更新、扫描进度、库重载、下载记录、登录/同步进度、mpv 状态等。
+- 主进程用 `broadcast(channel, payload)` 向所有窗口广播：任务更新、扫描进度、库重载、下载记录、采集/重试状态、`collect:author` 实时本地数、登录/同步进度、mpv 状态等。
 - 渲染层禁止直接 `require`/Node 访问；媒体读取统一走自定义协议 `idy://`。
+- mpv 浮层链路：`mpv:overlay`（HTML 指纹相同不重建）、`mpv:state`（每 250ms 轻量状态：seek/seekPct/cur/dur/play/speed/vol/muted）、`mpv:preview`（悬停预览增量：show/left/time/bg/pos/size）、`mpv:ctx`、`mpv:input`（浮层回传 click/range/ov-move/ov-click/ov-wheel/ov-context）。
 - 历史兼容命名保留：`window.idy`、`idy://`、`douyin_id`、`dy_*` 等是内部稳定标识；新功能按 B 站语义实现。
 
 ## 5. 自定义协议与资源访问
@@ -89,17 +90,19 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - 请求实现：`electron.net.fetch`（作为浏览器上下文，复用 `persist:bili` 会话 Cookie）；代理下载/特殊接口走 Node `https` + `ProxyHttpsAgent`（只接受 `http://`、`https://` 代理，支持 Basic 认证，CONNECT 隧道）。
 - WBI：启动/过期时拉取 `img_key/sub_key`，按 `MIXIN_KEY_ENC_TAB` 混排后对签名参数排序、过滤 `!'()*`、附加 `w_rid/wts`。
 - 指纹：缺少 `buvid3/buvid4` 时通过指纹 SPI 播种（`ensureBuvid`），降低匿名请求被 `-352` 拦截概率。
-- 风控：HTTP 403/412/429、业务码 -352/-401/-412/-799 等触发退避（`riskBackoff`，冷却 `cooldownUntil`），可重试错误按上限等待并重取指纹/WBI 后重试，最终抛出带状态/业务码的错误。
+- 风控：HTTP 403/412/429、业务码 -352/-401/-412/-799 等触发退避（`riskBackoff`，冷却 `cooldownUntil`）；CDN 单节点 412/429 单独拉黑 10 分钟，不拖死整批；可重试错误按上限等待并重取指纹/WBI 后重试。
+- 连接预算：全局 24 连接（`acquireConn`），按活动文件数公平配额；线程数用 `effThreads` 按活动文件数动态分配（最多 8）。
 - 限速：下载器按 `speedLimitKB` 节流（0 不限，上限 204800 KB/s）。
 
 ### 6.2 数据与取流能力
 
-- 账号：扫码登录二维码生成/轮询、Cookie 保存与校验、用户信息、退出清理。
+- 账号：扫码登录二维码生成/轮询、密码登录、Cookie 保存/导入导出/多账号快照、用户信息、退出清理。
+- 在线内容：`online:home`（B 站官方首页推荐流，过滤广告条目）、`online:videoInfo`、`online:stream`（普通/PGC playurl，返回 video/audio/progressive 地址）、`online:danmaku`（XML 转 ASS 临时文件）、`online:subtitleFile`（CC 字幕临时文件）、`online:videoshot`（进度条预览雪碧图与时间表，内存缓存 30 分钟、最多 30 条）、`bili:*` 互动（查询状态/点赞/投币/收藏/关注/发弹幕）。
 - 列表：UP 主投稿、合集/系列、收藏夹/全部收藏夹、稍后再看、历史、热门、每周必看、关注、追番、动态/opus、番剧/课程、视频相关推荐、搜索（视频/UP 主）、评论。
-- 稿件：`detail`（含分 P、互动数据、章节、字幕、弹幕元数据）、`pages`、`playUrl`、字幕/弹幕解析、B 站互动状态查询与提交入口。
+- 稿件：`detail`（含分 P、互动数据、章节、字幕、弹幕元数据、`staff` 联合投稿名单）、`pages`、`playUrl`、字幕/弹幕解析、互动状态查询与提交。
 - `playUrl(bvid, cid, qn=127, extra)`：
   - DASH 请求 `fnval=4048&fnver=0&fourk=1`，返回 `videos`（含 `id/url/backupUrls/bandwidth/width/height/codecs`）与 `audios`（含 `id/codecs` 等），按带宽降序。
-  - 非 DASH 的 `durl` 回退把字节数按视频时长换算成估算带宽，不直接当码率展示。
+  - 非 DASH 的 `durl` 回退把字节数按视频时长换算成估算带宽。
   - 接口模式：`web` 使用 WBI `/x/player/wbi/playurl`；`tv` / `app` 走对应端点；`intl` 走 `api.bilibili.tv`，失败回退 web；PGC（番剧/课程）走 `/pgc/player/web/playurl`。
   - 支持附加最多 12 个自定义播放参数。
 - 搜索分页按 `size=clamp(count,1,20)` 计算 `pn=Math.floor(offset/size)+1`，`hasMore=items.length>=size`。
@@ -108,17 +111,17 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ### 7.1 SQLite 表结构
 
-数据库 `DATA_DIR/library.db`，`WAL` 模式、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_timeout=5000`、64MB 页缓存、2GB mmap。
+数据库 `DATA_DIR/library.db`，`WAL` 模式、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_timeout=5000`、64MB 页缓存、2GB mmap；退出/启动时执行 WAL checkpoint 与自动裁剪。
 
-- `meta`：键值元数据（扫描时间、自动备份时间、监听开关等）。
-- `author`：UP 主（目录名、MID/sec_uid、昵称、别名、签名、头像、作品/粉丝/关注/获赞数、隐藏/屏蔽/采集移除/订阅/置顶/水印等扩展列）。
-- `work`：作品（作者、标题、文件名、相对/绝对路径、大小、时长、分辨率、封面、合集、年/季度、状态等；`douyin_id` 列实际存 B 站 BV/稿件 ID）。
+- `meta`：键值元数据（扫描时间、自动备份时间、文件监听/自动重扫开关、上次同步时间等）。
+- `author`：UP 主（目录名、MID/sec_uid、昵称、别名、签名、头像、作品/粉丝/关注/获赞数、隐藏/屏蔽/采集移除/订阅/置顶等扩展列）。
+- `work`：作品（作者、标题、文件名、相对/绝对路径、大小、时长、分辨率、封面、合集、年/季度、状态、`part_no`、`cid`、画质、视频源地址等；`douyin_id` 列实际存 B 站 BV/稿件 ID）。
 - `work_fts`：FTS5 trigram 虚拟表（标题、作者、文件名、简介）。
 - `author_audit`：UP 主身份变更审计。
 - `mix`：合集/分组。
 - `collection` / `collection_item`：用户本地合集/标签与条目。
 - `comment`、`fav`、`watch`（播放进度/完成状态）、`like_state`：本地状态。
-- `scan_run`：扫描历史；启动时只保留最近 50 次、观看记录最多 3000 条、回收站 30 天。
+- `scan_run`：扫描历史；自动裁剪保留最近 50 次、观看记录最多 3000 条、回收站超过 30 天记录。
 - `work_fp`：近似重复视频指纹缓存（大小/修改时间/抽帧数/哈希）。
 
 旧库通过 `ensureColumns()` 逐步补列，不重建表。
@@ -126,26 +129,25 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 ### 7.2 扫描与缩略图
 
 - 扫描流程：递归素材根 → 识别 `<UP主>/<年份>年/第N季度/`、合集目录与散落视频 → 读取视频元信息（ffprobe/ffmpeg）与图片信息 → upsert `work`/`author`/`mix` → 重建对应 FTS、统计与虚拟分组。
-- 支持全量/增量、取消、扫描进度广播；文件监听（Win/macOS）8 秒 debounce + 90 秒冷却触发增量扫描。
+- 支持全量/增量、取消、扫描进度广播；文件监听（Win/macOS）8 秒 debounce + 90 秒冷却触发增量扫描；自动重扫可选 30 分钟定时（默认关）；切回窗口执行文件对账隐藏失效记录。
 - 缩略图队列分高/低优先级，限制并发；顺序：缓存命中 → 已知 B 站封面（每视频进程内最多试一次）→ ffmpeg 抽帧；失败有冷却记忆，避免死循环。
 - 头像：缓存到 `DATA_DIR/cache/avatars/<id>.jpg`，可补写素材目录 `作者头像.jpg`（仅缺失时写入，不覆盖已有）。
 
 ### 7.3 下载流水线（`Library.downloadAweme`）
 
-1. 解析设置：`mediaMode`（all/video/audio/cover）、`coverMode`（none/cache/save/embed）、画质 `qn`、编码优先级、音频优先级、字幕/弹幕/水印/章节/NFO/线程/aria2c/接口模式。
-2. 计算目标目录与文件名：`dirRel/year/quarter` + `fileBase` 模板；标题做非法字符/`#@`清理与截断。
+1. 解析设置：`mediaMode`（all/video/audio/cover）、`coverMode`（none/cache/save/embed）、画质 `qn`、编码优先级、音频优先级、字幕/弹幕/章节/NFO/线程/aria2c/接口模式。
+2. 计算目标目录与文件名：`dirRel/year/quarter` + `fileBase` 模板；多 P 作品带 `_P{n}` 后缀；标题做非法字符/`#@`清理与截断。
 3. **仅封面**：直接按目标目录下载原图 `..._封面.jpg`，不受 `coverMode=none/cache` 影响。
 4. **探流指定流**：若传入 `streamPick.videoKey/audioKey`，播放接口固定用 `qn=127`，直接在原始流数组里按 `key = id|codecs|bandwidth` 选取，绕过画质上限与默认排序；同时匹配 `bvid` 或探流输入的原始 `inputId`（如 `av...`）。
 5. **自动选流**：按清晰度等级、编码优先级、带宽/分辨率加权从可用流中选择；账号权限不足时自然落到最高可用档。
-6. **传输**：内置多线程 Range 分块（1–8 线程，分片与 `meta.json` 落临时目录，支持续传），或外置 aria2c（失败回退内置）；上报阶段、百分比、速度、ETA。
-7. **合并**：ffmpeg 优先 `-c copy` 合并 DASH 并写 `faststart`；校验输出是否含音频轨；校验失败清理后回退 AAC（192k）重编码音频；仍失败清理目标并抛错。仅视频模式无音轨校验。
-8. **水印**：使用 `build/icon.png` 右上角叠加 + `drawtext bilibili`（Arial Bold），libx264 CRF18，先尝试复制音频、失败转 AAC 256k；失败删除目标文件，避免未完成水印文件入库。
-9. **附加产物**：字幕（srt/ass/lrc/txt/json）、弹幕（xml/ass/json，并生成 `.danmaku.ass`）、文案 Markdown、NFO、封面（保存/嵌入）、章节（外置并嵌入 MP4），失败不阻塞主视频（封面/章节嵌入失败保留外置）。
-10. **落盘**：最终文件移入素材根目标目录，设置文件时间（可选），写入 `work`、FTS、作者统计、缩略图与观看元数据。
+6. **传输**：`dl()` 根据连接预算/线程数选择 `downloadParallel`（Range 分块并发，约 8MB 一片，分片与 `meta.json` 落 `.chunks`，可续传）或 `bili.download`（单流 + Range 断点续传，`.part`）；填写 `aria2c` 时优先 `downloadAria2`（`--continue` 保留 `.aria2`，失败回退内置）；暂停/停止时保留分片，`shouldStop` 驱动中断；上报阶段、百分比、速度、ETA。
+7. **合并**：ffmpeg 优先 `-c copy` 合并 DASH 并写 `faststart`；校验输出是否含音频轨；校验失败清理后回退 AAC（192k）重编码音频；仍失败清理目标并抛错。仅视频模式无音轨校验。下载失败或停止按 `retryable`/`aborted` 保留临时分片供续传。
+8. **附加产物**：字幕（srt/ass/lrc/txt/json）、弹幕（xml/ass/json，并生成 `.danmaku.ass`）、文案 Markdown、NFO、封面（保存/嵌入）、章节（外置并嵌入 MP4），失败不阻塞主视频（封面/章节嵌入失败保留外置）。
+9. **落盘**：最终文件移入素材根目标目录，设置文件时间（可选），写入 `work`、FTS、作者统计、缩略图与观看元数据。
 
 ### 7.4 备份、体检、修复、查重
 
-- 备份：SQLite 在线备份到 `DATA_DIR/backups/`；支持列表、检查、整库恢复、按表恢复；自动备份默认 24 小时、保留 10 份，仅在无扫描/同步/备份时运行。
+- 备份：SQLite 在线备份到 `DATA_DIR/backups/`；支持列表、检查、整库恢复、按表恢复；自动备份默认开启（24 小时、保留 10 份，可设 6h/24h/72h/168h 与 5/10/20 份），仅空闲时执行。
 - 体检：数据库完整性、素材根存在性、路径失效、缺失文件、重复索引、无封面/无缩略图、观看记录/回收站；返回分项状态与修复建议。
 - 修复：按 UP 主补全/绑定 MID、刷新资料、清理孤儿索引、重新生成缩略图/封面；操作留日志。
 - 存储分析：按作者/类型汇总占用；精确重复按大小+哈希；近似重复按 4 帧 9×8 灰度差分指纹计算相似度；支持取消。
@@ -153,11 +155,14 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ## 8. 采集调度（`src/main/main.js`）
 
-- 状态对象 `collectState = { running, stop, paused, riskAbort, riskReason }`。
+- 状态对象 `collectState = { running, stop, paused, riskAbort, riskReason }`；失败重试独立 `retryState = { running, paused, stop, stats }`。
 - `parseTarget()` 统一解析链接（见 PRD 支持列表）；`runCollect(targets, opt)` 是唯一采集入口，供采集页、批量追更、作者多选采集共用。
-- 列表型目标先展开为视频列表，再逐条按 `skipExisting / 过滤条件 / 去重` 处理；UP 主目标走并发池（默认 3，上限 8），带请求间隔随机抖动、增量页数判断、风控连续失败熔断（`RISK_ABORT_STREAK`）。
-- 下载使用统一的 `downloadOptionsFromSettings(st, extra)`，保证采集、追更、重试路径不会漏画质/水印/字幕等设置；水印按 `watermarkOffAuthors` 中作者 MID 关闭。
-- 进度写入统一任务系统（`taskStart/taskUpdate/taskFinish`，保留最近 30 条结束任务）并通过 `broadcast('task:update')` 推给任务抽屉；下载记录通过 `collect:item` 广播并通过 `collect-recent.json` 持久化。
+- 列表型目标先展开为视频列表，再逐条按 `skipExisting / 过滤条件 / 去重` 处理；UP 主目标走并发池（默认 3，范围 1–8，运行中按风控/成功率动态调整），带请求间隔随机抖动、增量页数判断、风控连续失败熔断（`RISK_ABORT_STREAK`）。
+- 多 P 与联合投稿：`normalizeSpaceItem` 保留 `cid/videos/pages`；单视频目标一次解析全部分 P，`?p=N`/探流选分 P 时只下对应分 P；UP 主列表条目 `itemSec !== targetSec` 时请求详情取 `staff`，把 `detailStaff` 挂到 `full.staff`，下载门禁核对目标 MID 在 `staff` 即放行；补缺采集时按存储的 `pages` 补齐未下载分 P。
+- 实时本地数：每条下载完成后 `broadcast('collect:author', { id, workCount: lib.playableAuthorCount(id) })`，`playableAuthorCount` 只统计完整可播放文件。
+- 失败重试：`collect:retryRecent` 按失败快照整批排队（单次上限 1000 条），`retryGate` 在暂停/停止时中断当前下载并保留分片、标记 `wait`，继续后断点续传；`collect:list` 返回 `running` 合并 retry 状态并带 `retrying`；`dy:collectStop` / `dy:collectPause` 同时作用于 `collectState` 与 `retryState`。
+- 下载使用统一的 `downloadOptionsFromSettings(st, extra)`，保证采集、追更、重试路径不会漏画质/字幕/弹幕等设置（当前版本无下载水印功能）。
+- 进度写入统一任务系统（`taskStart/taskUpdate/taskFinish`，保留最近 30 条结束任务）并通过 `broadcast('task:update')` 推给任务抽屉；下载记录通过 `collect:item` 广播并通过 `collect-recent.json` 持久化（最多 4000 条）。
 - 启动时把上次残留的 `downloading` 记录按数据库完成情况修正为 `done` 或 `fail`（原因「上次下载中断」）。
 - 自动追更、UP 主资料刷新、置顶同步、关注列表同步各有独立 stop 标志与风控熔断，互斥检查避免与采集同时抢分页配额。
 
@@ -165,9 +170,9 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ### 9.1 mpv 引擎（`src/main/mpv.js`）
 
-- 进程：`spawn(mpv.exe, [...])`，参数 `--no-config --idle=yes --hwdec=auto-safe --vo=gpu --cache=yes --demuxer-max-bytes=256MiB --demuxer-readahead-secs=20 --osc=no --osd-level=0 --audio-client-name=bilidown --af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]`，通过 `--input-ipc-server=\\.\pipe\idy-mpv-<pid>-<ts>` 通信。
-- 画面窗口：`surface` 透明 `BrowserWindow`（`show:true` 先停在屏外，`focusable:false`），`--wid` 指向该窗口 HWND；启动后按渲染层上报的 CSS 矩形换算屏幕坐标贴位。
-- 交互浮层：`overlay` 独立透明窗口压在 surface 之上，接收鼠标/滚轮/右键；它不能使用 `hide()/show()`（会破坏透明渲染子窗口），改为屏外停靠与 `moveTop()` 恢复。
+- 进程：`spawn(mpv.exe, [...])`，参数含 `--no-config --idle=yes --hwdec=auto-safe --vo=gpu-next --gpu-api=d3d11 --gpu-context=d3d11 --d3d11-flip=yes --target-colorspace-hint=auto --cache=yes --demuxer-max-bytes=256MiB --demuxer-readahead-secs=20 --osc=no --osd-level=0 --audio-client-name=bilidown --af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]`，通过 `--input-ipc-server=\\.\pipe\idy-mpv-<pid>-<ts>` 通信。
+- 画面窗口：`surface` 透明 `BrowserWindow`（`show:true` 先停在屏外，`focusable:false`），`--wid` 指向该窗口 HWND；启动后按渲染层上报的 CSS 矩形换算屏幕坐标贴位，并随播放器滚动/缩放裁剪在播放器视口内，避免画面越出程序界面。
+- 交互浮层：`overlay` 独立透明窗口压在 surface 之上，接收鼠标/滚轮/右键/悬停；它不能使用 `hide()/show()`（会破坏透明渲染子窗口），改为屏外停靠与 `moveTop()` 恢复。
 - mpv 自身吞鼠标事件：通过临时 `input.conf` 将左键/右键/滚轮映射为 `script-message idy-input ...`，经 IPC 转回主窗口渲染层。
 - 主窗口移动/缩放/最大化/全屏/最小化/恢复时同步 surface/overlay 矩形与显隐；主窗口 focus 时重新抬升 overlay。
 - 调试：`BILIDOWN_MPV_DEBUG=1` 输出 mpv 日志到系统临时目录。
@@ -175,28 +180,31 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ### 9.2 渲染层适配
 
-- `mpv-video.js` 接管页面中的 `<video id="vid">`（play/pause/currentTime/duration/volume/rate 等）并转发到 mpv IPC；mpv 不可用时回退原生 `<video>`。
-- `timeline.js` 负责播放器信息面板、进度条、截帧/GIF 时间线；`player.js` 负责打开作品/队列/上下条切换/在线播放；`ui.js` 负责右键菜单与批量操作。
-- 在线播放：列表项标记 `remote`，通过 `window.idy.mpv.loadUrl()` 直接播放 B 站直链；失败自动用默认浏览器打开；隐藏截帧/GIF/小窗/评论/点赞收藏等本地能力。
+- `mpv-video.js` 接管页面中的 `<video id="vid">`（play/pause/currentTime/duration/volume/rate 等）并转发到 mpv IPC；mpv 不可用时回退原生 `<video>`。闲置时停止 rAF 轮询，避免无播放时持续占 CPU。
+- `timeline.js` 负责播放器作品页信息、选集卡片、在线弹幕/CC/画质音质、截帧/GIF 时间线；`player.js` 负责打开作品/队列/上下条切换/在线播放与 B 站官网 URL；`ui.js` 负责右键菜单、批量操作与进度条悬停预览。
+- 在线播放：在线首页/收藏/点赞未落盘视频通过 `window.idy.mpv.loadDash/loadUrl` 播放 B 站直链（DASH 视频 + 音频），失败回退 progressive，仍失败用默认浏览器打开；在线视频隐藏截帧/GIF/小窗，保留点赞/投币/收藏/分享/弹幕/CC/选集等在线能力。
+- **作品页选集**：`renderVpPages()` 按 B 站样式渲染「视频选集 (当前/总数)」卡片；`switchPlayerPart()` 优先匹配本地 `workParts` 记录切换 `<video>` 源，缺失分 P 时构造在线作品并走 `resolveOnlineWork`；观看进度键按稿件+分 P 区分。
+- **进度条预览**：`ui.js` 维护 `vpPrev` 状态与 `vpHoverRatio/vpHoverHide`；本地作品防抖 90ms 调 `frame:preview`（ffmpeg 按毫秒抽帧，临时文件名带 pid+时间戳+随机数防并发覆盖，dataURL 缓存最多 80 条）；在线作品调 `online:videoshot` 取雪碧图，按 `index` 选最接近帧并用 background-position/size 裁切；`mpv-video.js` 在浮层 `ov-move` 输入时调用 `vpHoverRatio`，通过 `mpv:preview` 把 show/left/time/bg/pos/size 推给 `mpv-surface.html` 的 `applyPreview`；`mpvOverlayHTML()` 固定预览节点初始状态，避免悬停改主 DOM 触发浮层 HTML 指纹变化和整层重建。
 - 截帧/GIF：canvas 从 `idy://media` 取帧，时间线逐帧微调；GIF 最长 30 秒，由 ffmpeg 生成到缓存；生成中关闭弹窗会重新启用确定按钮。
 - 小窗：独立 `mini.html` 无边框置顶窗口 `360×640`，重复唤起时切换当前作品；在线视频不支持小窗。
 
 ## 10. 渲染层架构
 
 - **加载模型**：12 个普通脚本共享全局词法作用域，加载顺序固定在 `index.html`：`core → feed → pages-browse → pages-lib → admin → tasks → player → timeline → ui → keys → mpv-video → boot`，不可随意调序。
-- **路由**：hash 路由（`#/home`、`#/collect`、`#/settings` 等），`ROUTE_EPOCH` 在切页时递增，`routeAlive(epoch)` 用于异步逻辑防串页；`NAV_TRAIL` 保存内部返回栈，不依赖 `history.length`。
+- **路由**：hash 路由（`#/bhome` 默认首页、`#/home` 片库、`#/hot` 排行、`#/fav`、`#/collections`、`#/history`、`#/authors`、`#/me`、`#/collect`、`#/trash`、`#/settings` 等），`ROUTE_EPOCH` 在切页时递增，`routeAlive(epoch)` 用于异步逻辑防串页；`NAV_TRAIL` 保存内部返回栈，不依赖 `history.length`。
 - **状态刷新**：`refreshState()` 统一拉取主进程状态；`runLeaveCleanups()` 在离开路由时执行页面注册的取消订阅/清理函数。
-- **列表**：`VirtualFeed`（首页推荐等大数据量虚拟滚动 + 空态提示）与 `PagedList`（搜索/收藏/历史/UP 主分页加载与失败重试）。
-- **弹窗/提示**：`pickModal`、`askText`、评论抽屉、时间线弹窗支持 Esc 关闭和重入取消；提示统一走 `toast()`；任务抽屉订阅 `task:update`。
+- **列表**：`VirtualFeed`（首页在线推荐与本地大数据量虚拟滚动 + 空态提示）与 `PagedList`（搜索/收藏/历史/UP 主分页加载与失败重试）。
+- **弹窗/提示**：`pickModal`、`askText`、评论弹窗、时间线弹窗支持 Esc 关闭和重入取消；提示统一走 `toast()`；任务抽屉订阅 `task:update`。
+- **页面滚动**：全页面 wheel 滚动统一走平滑增量逻辑，停止闲置 mpv rAF；作品页滚动时 mpv 画面/浮层按播放器区域裁剪，避免画面超出界面。
 - **播放器页面**：`openPlayer/openWork/closePlayer/switchWork` 管队列与播放器显示；`mpv-video.js` 把媒体接口切到 mpv；`keys.js` 处理快捷键、输入焦点保护、Esc 分层关闭、弹窗打开时不穿透。
 
 ## 11. 数据目录与配置
 
-- `DATA_DIR/config.json`：`sourceRoot`、窗口 bounds、`collectSettings`、`watermarkOffAuthors`、`trayOnClose`、`autoBackup*`、`autoplay` 等。
+- `DATA_DIR/config.json`：`sourceRoot`、窗口 bounds、`collectSettings`、`trayOnClose/trayOnMin`、`autoBackup/autoBackupHours/autoBackupKeep`、`autoplay`、`autoDownload` 等。
 - `DATA_DIR/library.db`（+`-wal/-shm`）：主索引库。
-- `DATA_DIR/collect-recent.json`：下载列表记录（最多 400）。
+- `DATA_DIR/collect-recent.json`：下载列表记录（最多 4000）。
 - `DATA_DIR/collect-authors.json`：采集页 UP 主列表状态。
-- `DATA_DIR/backups/`、`cache/thumbs/`、`cache/avatars/`、`transcode/`、`components/`、`logs/`。
+- `DATA_DIR/backups/`、`cache/thumbs/`、`cache/avatars/`、`cache/covers/`、`transcode/`、`components/`、`logs/`。
 - 素材根：用户配置目录或 `BILI_SOURCE_ROOT`，默认 `F:\Bilibili工具x64\作品\作者作品`；扫描只读，下载/归档才写入。
 - 数据目录迁移：通过设置页选择新目录 → 复制/移动数据、写覆盖配置 → 自动重启；目标为 `<新目录>/bilidown-data`，与当前目录相同会拒绝。
 
@@ -206,7 +214,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 | --- | --- |
 | `BILIDOWN_DATA_DIR` | 覆盖数据目录 |
 | `BILI_SOURCE_ROOT` | 覆盖默认素材根目录 |
-| `BILIDOWN_FFMPEG` | 指定 ffmpeg 可执行文件 |
+| `BILIDOWN_FFMPEG` | 指定 ffmpeg 可执行文件（抽帧/媒体处理兜底） |
 | `BILIDOWN_MPV` | 指定 mpv 可执行文件 |
 | `BILIDOWN_MPV_DEBUG` | 输出 mpv 调试日志 |
 | `BILIDOWN_COMPONENT_DIR` | 组件目录（主进程自动设置） |
@@ -216,10 +224,11 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 - `npm run dist`：electron-builder 打包 `release/win-unpacked` 与 `bilidown-<version>-win-x64-setup.exe`（NSIS：非一键、可选安装目录、桌面/开始菜单快捷方式；`artifactName` 固定命名格式）。
 - `package.json` 的 `files` 包含 `src/**/*`、`package.json`、`build/icon.png`、`build/icon.ico`；`extraResources` 将 `vendor/mpv/{mpv.exe,fonts.conf}` 放入 `resources/mpv`。**ffmpeg 不随包内置**，依赖本机环境。
-- 便携包：压缩 `release/win-unpacked` 为 `bilidown-<version>-win-x64-portable.zip`；发布目录同步生成 `SHA256SUMS.txt`。
-- 静态检查 `node tools/lint.js`：扫描 40 个源码文件、202 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
+- 便携包：压缩 `release/win-unpacked` 内容为 `bilidown-<version>-win-x64-portable.zip`；发布目录同步生成 `SHA256SUMS.txt`，清理旧版本安装包/便携包/`.blockmap`/`builder-debug.yml`/临时 `win-unpacked`（若需要便携包，打包后压缩再清理）。
+- 静态检查 `node tools/lint.js`：扫描 40 个源码文件、203 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
 - 单元测试 `npm test`：`node --test`，5 项（含 `isInside` 防越界等）。
 - 端到端辅助：`tools/cdp.js`（通过远程调试端口执行页面表达式）、`tools/e2e-download.js`、`tools/player-smoke.js`、`tools/mpv-check.js`。
+- 发布流程：更新版本号与 CHANGELOG/文档 → 提交 → 打 `vX.Y.Z` tag → 推送到 `gitee` 与 `github` 双仓库 → 构建安装包/便携包/SHA256 → 清理旧产物 → 发布 Release 附件。
 
 ## 14. 已知技术债与限制
 
@@ -229,3 +238,5 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - 代理仅支持 HTTP/HTTPS，不含 SOCKS；在线播放依赖 B 站直链时效与防盗链。
 - 下载记录与部分同步状态为 JSON 文件，无跨进程锁；单实例限制下可用。
 - 无自动更新器，版本升级通过重新安装/替换便携包完成。
+- 进度条本地预览依赖 ffmpeg 抽帧，悬停快速滑动时段会做缓存与防抖；在线预览依赖 B 站 `videoshot` 可用性。
+- 评论入口仅保留列表右键与缓存弹窗，作品页评论按钮按需求隐藏。
