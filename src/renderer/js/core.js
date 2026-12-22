@@ -239,6 +239,7 @@ function cardHTML(w) {
       <img src="${esc(coverSrc)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.previousElementSibling.style.display='none'" onerror="this.style.display='none'">
       <div class="cov-top">${badge}${pin}</div>
       <div class="cov-bot">${plays}${likes}${durEl}</div>
+      <button class="card-check" type="button" title="选择" aria-label="选择"></button>
     </div>
     <div class="card-info">
       <div class="card-desc">${hy(text)}</div>

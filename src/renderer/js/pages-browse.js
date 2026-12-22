@@ -1700,11 +1700,14 @@ async function renderAuthor(id) {
   body.addEventListener('click', (e) => {
     const card = e.target.closest('.card[data-work]');
     if (!card) return;
-    if (!authorSel.on && !(e.ctrlKey || e.metaKey)) return;
+    const viaCheck = !!e.target.closest('.card-check');
+    if (!viaCheck && !authorSel.on && !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault(); e.stopPropagation();
     authorSel.on = true;
     const wid = card.dataset.work;
-    if (e.shiftKey && authorSel.last) {
+    if (viaCheck && !e.shiftKey) {
+      if (authorSel.ids.has(wid)) authorSel.ids.delete(wid); else authorSel.ids.add(wid);
+    } else if (e.shiftKey && authorSel.last) {
       const list = ((curFeed && curFeed.items) || []).map((x) => x.id);
       const ia = list.indexOf(authorSel.last), ib = list.indexOf(wid);
       if (ia >= 0 && ib >= 0) {
@@ -1956,11 +1959,14 @@ async function renderCollectAuthor(id) {
   if ($('#csWrap')) $('#csWrap').addEventListener('click', (e) => {
     const card = e.target.closest('.card[data-work]');
     if (!card) return;
-    if (!csSel.on && !(e.ctrlKey || e.metaKey)) return;
+    const viaCheck = !!e.target.closest('.card-check');
+    if (!viaCheck && !csSel.on && !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault(); e.stopPropagation();
     csSel.on = true;
     const sid = card.dataset.work;
-    if (e.shiftKey && csSel.last) {
+    if (viaCheck && !e.shiftKey) {
+      if (csSel.ids.has(sid)) csSel.ids.delete(sid); else csSel.ids.add(sid);
+    } else if (e.shiftKey && csSel.last) {
       const list = stagedRows.map((x) => x.id);
       const ia = list.indexOf(csSel.last), ib = list.indexOf(sid);
       if (ia >= 0 && ib >= 0) {
