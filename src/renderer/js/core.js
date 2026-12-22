@@ -316,6 +316,9 @@ window.addEventListener('scroll', stopHoverPreview, true);
 
 async function loadWorksPage(opt, offset, limit) {
   if (opt.mode === 'featured') return window.idy.featured(limit, offset);
-  return window.idy.works({ ...opt, offset, limit });
+  // isSelected 是渲染层回调，不能透传进 IPC：函数无法跨进程结构化克隆，会直接抛
+  // "An object could not be cloned."，导致整个作者页/合集页信息流加载失败
+  const { isSelected, ...params } = opt || {};
+  return window.idy.works({ ...params, offset, limit });
 }
 
