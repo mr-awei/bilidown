@@ -932,6 +932,114 @@ let authorCollecting = false;
 let collectStopped = false;
 let pickCollectOff = null;
 
+// 作者卡片通用右键菜单：UP主库、UP主主页头部共用
+function authorDirFull(rel) {
+  const root = String((typeof STATE !== 'undefined' && STATE.sourceRoot) || '').replace(/[\\/]+$/, '');
+  const r = String(rel || '').replace(/\//g, '\\').replace(/^\\+/, '');
+  return root && r ? root + '\\' + r : (root || '');
+}
+function showAuthorContextMenu(a, x, y, opts = {}) {
+  if (!a) return;
+  const refresh = typeof opts.refresh === 'function' ? opts.refresh : () => { };
+  const dir = a.dirRel ? authorDirFull(a.dirRel) : '';
+  const biliUrl = a.secUid ? 'https://space.bilibili.com/' + a.secUid : '';
+  const items = [];
+  if (dir) {
+    items.push({ label: '打开本地保存目录', run: async () => {
+      const ok = await window.idy.reveal(dir);
+      if (!ok) toast('目录不存在：' + dir);
+    } });
+    items.push({ label: '查看保存目录剩余空间', run: async () => {
+      const r = await window.idy.dirSpace(dir).catch(() => null);
+      if (!r) return toast('拿不到目录空间信息');
+      const gb = (n) => (Number(n || 0) / 1073741824).toFixed(1) + ' GB';
+      toast(`可用 ${gb(r.free)} / 共 ${gb(r.total)} · ${r.dir || dir}`);
+    } });
+    if (!a.group && !a.hidden) {
+      items.push({ label: '修改保存位置（迁移目录）', run: async () => {
+        const cur = a.dirRel || a.name;
+        const v = await askText(`修改保存位置（「${a.name}」）`, { value: cur, placeholder: '素材根目录下的目录名', hint: '会同时重命名磁盘目录并更新UP主/视频索引，目录名不能含 \\ / : * ? " < > |' });
+        if (v === null || String(v).trim() === cur) return;
+        const r = await window.idy.projectsRenameDir(a.id, String(v).trim()).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || !r.ok) return toast('修改保存位置失败：' + ((r && r.error) || ''));
+        toast(`已迁移目录 → ${r.dirRel}`);
+        await refresh();
+      } });
+    }
+    items.push({ sep: true });
+  }
+  items.push({ label: '打开UP主主页', run: () => { location.hash = '#/author/' + encodeURIComponent(a.id); } });
+  if (biliUrl) items.push({ label: '打开B站主页', run: () => window.idy.openExternal(biliUrl) });
+  if (!a.group) {
+    items.push({ label: a.subscribed ? '取消关注' : '关注', run: async () => {
+      const r = await window.idy.subAuthor(a.id).catch((err) => ({ error: err.message }));
+      if (r && r.error) return toast('操作失败：' + r.error);
+      toast(r ? '已关注，新视频会在首页提示' : '已取消关注');
+      await refresh();
+    } });
+    if (a.secUid) {
+      items.push({ label: '刷新B站数据', run: async () => {
+        toast('正在同步B站数据…');
+        const r = await window.idy.dySyncAuthor(a.id).catch((err) => ({ error: err.message }));
+        if (r && r.error) return toast('同步失败：' + r.error);
+        toast('B站数据已同步（含置顶）');
+        await refresh();
+      } });
+    }
+    items.push({ sep: true });
+    items.push({ label: '修改自定义名称', run: async () => {
+      const v = await askText(`修改自定义名称（原名称：${a.name}）`, { value: a.alias || '', placeholder: '留空则显示原名称', hint: '只影响显示，不改磁盘目录和原名称' });
+      if (v === null) return;
+      const r = await window.idy.collectAuthorEdit(a.id, { alias: String(v).trim() }).catch((err) => ({ ok: false, error: err.message }));
+      if (!r || !r.ok) return toast('修改失败：' + ((r && r.error) || ''));
+      toast('已保存自定义名称');
+      await refresh();
+    } });
+    if (a.secUid) {
+      items.push({ label: '修改 MID', run: async () => {
+        const v = await askText(`修改 MID（「${a.name}」）`, { value: a.secUid || '', placeholder: '123456…', hint: '留空表示清空；格式不对或与其他UP主冲突会保存失败' });
+        if (v === null) return;
+        const r = await window.idy.collectAuthorEdit(a.id, { secUid: String(v).trim() }).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || !r.ok) return toast('修改失败：' + ((r && r.error) || ''));
+        toast(r.warning || '已保存 MID');
+        await refresh();
+      } });
+    } else {
+      items.push({ label: '补 MID（粘贴主页链接）', run: async () => {
+        const link = await askText(`补「${a.name}」的 MID`, { placeholder: 'https://space.bilibili.com/123456789 或纯数字 MID', hint: '在B站 UP 主主页地址栏复制链接；补好后才能采集新视频和打开B站主页' });
+        if (!link) return;
+        const r = await window.idy.collectBindSec(a.id, link).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || r.error) return toast((r && r.error) || '补 MID 失败');
+        toast((r.warning ? r.warning + '；' : '') + '已绑定 MID');
+        await refresh();
+      } });
+    }
+    if (a.hidden) {
+      items.push({ label: '恢复关注列表显示', run: async () => {
+        const r = await window.idy.authorHide(a.id, false).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || !r.ok) return toast('恢复失败：' + ((r && r.error) || ''));
+        toast('已恢复：' + a.name);
+        await refresh();
+      } });
+    } else {
+      items.push({ label: '从关注列表移除（保留视频）', run: async () => {
+        if (!confirm(`从关注UP主列表移除「${a.name}」？\n\n· 已有视频不会删除或移入回收站，仍可搜索和打开\n· 本地扫描暂时跳过该UP主目录\n· 之后可在「UP主项目管理 → 显示已删除」里恢复`)) return;
+        const r = await window.idy.authorHide(a.id, true).catch((err) => ({ ok: false, error: err.message }));
+        if (!r || !r.ok) return toast('移除失败：' + ((r && r.error) || ''));
+        toast('已从关注列表移除，视频保留');
+        await refresh();
+      } });
+    }
+  }
+  items.push({ sep: true });
+  items.push({ label: '复制UP主名称', run: () => copyText(a.name || '', '已复制') });
+  if (a.secUid) {
+    items.push({ label: '复制 MID', run: () => copyText(a.secUid, '已复制') });
+    items.push({ label: '复制UP主主页链接', run: () => copyText(biliUrl, '已复制') });
+  }
+  showCtx(x, y, items);
+}
+
 async function renderAuthors() {
   const epoch = ROUTE_EPOCH;
   const page = $('#page');
@@ -1220,6 +1328,20 @@ async function renderAuthors() {
 
   mountList();
   paintPick();
+  // UP主库卡片右键：目录、B站主页、关注、同步、改名、MID、复制
+  $('#authorList').addEventListener('contextmenu', async (e) => {
+    const card = e.target.closest('.author-row-card');
+    if (!card) return;
+    e.preventDefault(); e.stopPropagation();
+    const x = e.clientX, y = e.clientY;
+    const a = await window.idy.author(card.dataset.author).catch(() => null);
+    if (!a || !card.isConnected) return;
+    showAuthorContextMenu(a, x, y, {
+      refresh: async () => {
+        if (routeAlive(epoch) && $('#authorList')) mountList();
+      },
+    });
+  });
   // 关注 = 本地订阅：会统计新视频数并在首页顶部提示
   $('#authorList').onclick = async (e) => {
     // 多选模式下整行就是勾选框，不触发关注/移除/进主页
@@ -1302,6 +1424,17 @@ async function renderAuthor(id) {
     <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>
     <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${monLabel(t)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
     <div id="authorBody"></div>`;
+
+  const headBox = page.querySelector('.author-head');
+  if (headBox) {
+    headBox.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('#authorBody')) return;
+      e.preventDefault(); e.stopPropagation();
+      showAuthorContextMenu(a, e.clientX, e.clientY, {
+        refresh: async () => { if (routeAlive(epoch) && $('#page')) renderAuthor(id); },
+      });
+    });
+  }
 
   if (!group) {
     if ($('#dyHomeBtn')) $('#dyHomeBtn').onclick = () => {
