@@ -211,7 +211,7 @@ contextBridge.exposeInMainWorld('idy', {
   history: (offset, limit) => ipcRenderer.invoke('history:list', offset, limit),
     // 回收站
   workTrash: (ids) => ipcRenderer.invoke('work:trash', ids),
-      workDeleteDisk: (ids) => ipcRenderer.invoke('work:deleteDisk', ids),
+  workDeleteDisk: (ids) => ipcRenderer.invoke('work:deleteDisk', ids),
   workRestore: (ids) => ipcRenderer.invoke('work:restore', ids),
   trashList: (opt) => ipcRenderer.invoke('work:trashList', opt),
   purgeTrash: () => ipcRenderer.invoke('work:purgeTrash'),

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bilidown 功能核对清单 v0.2.2</title>
+<title>bilidown 功能核对清单 v0.2.3</title>
 <style>
   :root{--ink:#111;--sub:#555;--line:#d9d9d9;--soft:#f6f6f6;--green:#137333;--amber:#9a6700;--red:#b42318}
   *{box-sizing:border-box}
@@ -49,7 +49,7 @@
 <body>
 <header>
   <h1>bilidown 功能核对清单</h1>
-  <div class="sub">对照 v0.2.2 源码整理 · 2026-12-22 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
+  <div class="sub">对照 v0.2.3 源码整理 · 2026-12-22 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
   <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -88,6 +88,8 @@ const FEATURES = [
   { id:'c08', cat:'collect', title:'番剧 / 影视 / 课程', desc:'bangumi/play/ep、/ss、media/md，cheese/play/ep、/ss。', status:'part', note:'受账号权限与地区限制；拿不到流自动降级或明确报错。', src:'bilibili.js playUrl(pgc)' },
   { id:'c09', cat:'collect', title:'动态 / 图文动态里的视频', desc:'bilibili.com/opus/<id> 与 t.bilibili.com/<id>。', status:'have', note:'只处理其中可识别的视频内容，不遍历互动分支树。', src:'main.js / bilibili.js resource' },
   { id:'c10', cat:'collect', title:'日期 / 时长 / 数据筛选', desc:'最大新视频数、日期区间、最大时长、最低播放量、最低点赞数、排除词、跳过置顶。', status:'have', note:'0 或空值表示不限。', src:'main.js COLLECT_DEF / filterReason' },
+  { id:'c12', cat:'collect', title:'边采集边下载 / 仅采集两种模式', desc:'采集页「模式」可选「边采集边下载」（默认）或「仅采集」；仅采集只把封面、标题、BV、cid、时长、发布时间、播放量写入 staged_work，不下载文件。', status:'have', note:'采集中模式下拉禁用；两种模式都会沉淀列表元数据，供后续勾选下载。', src:'main.js collectMode / library.js stageWork / pages-browse.js #colMode' },
+  { id:'c13', cat:'collect', title:'单作者采集列表与勾选下载', desc:'只采一个作者时自动进入 #/collect-author/:id；封面标题网格、点击在线播放、悬停静音预览、实时采集数/本地数；多选后只下载选中项，分 P 下全部分 P，已下载跳过。', status:'have', note:'单次最多勾选 2000 条；已有采集任务运行时拒绝另起下载任务。', src:'pages-browse.js renderCollectAuthor / main.js staged:list & staged:download' },
 
   { id:'d01', cat:'download', title:'清晰度最高优先', desc:'默认 qn=127；支持 8K / 杜比视界 / HDR / 4K / 1080P60 / 1080P+ / 1080P / 720P / 480P / 360P。', status:'have', note:'按账号权限自动降级，并记录实际画质与分辨率。', src:'bilibili.js playUrl / library.js 选流' },
   { id:'d02', cat:'download', title:'编码优先级', desc:'AVC / HEVC / AV1 三选一。', status:'have', note:'按可用流回退选择。', src:'collectSettings.codecPriority' },
@@ -112,12 +114,14 @@ const FEATURES = [
   { id:'l01', cat:'library', title:'本地素材扫描与监听', desc:'视频/图片扫描，按作者/年份/季度/合集聚合；可取消。', status:'part', note:'文件监听 8 秒 debounce + 90 秒冷却，仅 Win/macOS；另有可选 30 分钟定时增量扫描。', src:'library.js scan / main.js armWatcher' },
   { id:'l02', cat:'library', title:'首页在线推荐 / 本地片库与搜索', desc:'首页默认 B 站官方推荐流（过滤广告、在线播放）；片库/排行/收藏等本地虚拟滚动，搜索视频与 UP 主，支持历史搜索。', status:'have', note:'VirtualFeed 空结果有明确空态；左侧导航为首页/片库/排行/UP主。', src:'feed.js / pages-browse.js' },
   { id:'l03', cat:'library', title:'B 站风格作品页与播放器', desc:'mpv gpu-next D3D11 + 硬解 + 缓存 + -16 LUFS；作品页元信息/互动/弹幕栏/视频选集/上一个下一个/在B站打开/画质音质/CC/在线弹幕。', status:'have', note:'mpv 使用独立画面窗口 + 透明交互浮层；滚动时画面按视口裁剪；不可用时回退内置 video。', src:'mpv.js / mpv-video.js / timeline.js / player.js' },
-  { id:'l04', cat:'library', title:'进度条悬停预览图', desc:'鼠标悬停进度条显示时间气泡与缩略图；本地作品 ffmpeg 按需抽帧缓存，在线作品使用 B 站 videoshot 雪碧图与时间表；mpv 浮层同步显示。', status:'have', note:'移出/拖动/切换作品/关闭播放器隐藏；在线预览失败至少保留时间气泡。', src:'ui.js vpHoverRatio / main.js frame:preview & online:videoshot / mpv-surface.html' },
+  { id:'l04', cat:'library', title:'进度条悬停预览图', desc:'鼠标移到哪个时间点就显示对应时间点缩略图；本地按毫秒 ffmpeg 抽帧（80ms 防抖、新请求取消旧抽帧、80 条缓存），在线由主进程带正确 Referer 拉 B 站 videoshot 雪碧图并转 dataURL；mpv 浮层同步。', status:'have', note:'加载中或拿不到有效图时只显示时间气泡，不再显示黑色空块；移出/拖动/切换作品/关闭播放器隐藏。', src:'ui.js vpHoverRatio / main.js previewJob & online:videoshot / mpv-surface.html' },
   { id:'l05', cat:'library', title:'小窗 / 字幕 / 音轨 / 转码', desc:'独立无边框置顶小窗、字幕/弹幕/音轨切换、转码生成兼容 MP4。', status:'part', note:'在线视频不支持小窗、截帧、GIF；本地作品页评论按钮按需求隐藏。', src:'main.js / timeline.js / mini.html' },
   { id:'l06', cat:'library', title:'截帧与 GIF 导出', desc:'时间线逐帧微调、保存当前帧、GIF 片段最长 30 秒。', status:'have', note:'生成中关闭弹窗不会锁死按钮。', src:'timeline.js / main.js gifRange' },
   { id:'l07', cat:'library', title:'在线直链播放', desc:'首页推荐、收藏/点赞列表中未下载的视频与未下载分 P 可用 B 站直链在线播放，支持画质/音质/弹幕/CC/选集/进度记录。', status:'part', note:'直链过期或防盗链时自动改用浏览器打开；不支持截帧/GIF/小窗。', src:'mpv.js loadDash/loadUrl / timeline.js resolveOnlineWork' },
-  { id:'l08', cat:'library', title:'收藏 / 合集 / 标签 / 观看进度', desc:'本地收藏、合集与标签、观看记录与续播、标记已看过。', status:'have', note:'标记已看过写入真实视频时长；批量操作后清理多选栏。', src:'library.js / ui.js' },
+  { id:'l08', cat:'library', title:'收藏 / 合集 / 标签 / 观看进度', desc:'本地收藏、合集与标签、观看记录与续播、标记已看过；合集区分本地创建、B站同步、本地目录三类来源分开显示。', status:'have', note:'标记已看过写入真实视频时长；本地创建合集存在 collection 表，可改名/删除/导出，B站同步合集只读，多选创建/加入合集只进本地创建合集。', src:'library.js / admin.js / pages-browse.js / ui.js' },
   { id:'l09', cat:'library', title:'回收站与批量操作', desc:'软删除 30 天可恢复、批量归档/移入回收站/置顶/标记看过/导出 CSV。', status:'have', note:'回收站只改索引不删磁盘文件；归档按 UP 主目录整理。', src:'admin.js / ui.js / main.js' },
+  { id:'l10', cat:'library', title:'作者主页多选批量菜单', desc:'作者主页多选支持点选/Ctrl/Shift 连选与全选；批量创建/加入本地合集、收藏、标记看过、转码、按UP主归档、移入回收站、从磁盘彻底删除、导出 CSV。', status:'have', note:'彻底删除必须先手动输入或粘贴精确「确认删除」，空/错/取消均不删文件；确认后校验素材根目录越界，删视频及旁挂字幕/弹幕/封面/NFO/章节与关联索引。', src:'pages-browse.js 作者多选 / library.js deleteWorksFromDisk / main.js work:deleteDisk' },
+  { id:'l11', cat:'library', title:'B站合集 / 系列同步与归属', desc:'拉取 UP 主空间全部合集/系列及 BV 列表，落成本地 source=bili 合集并按 BV 匹配本地视频；作者页「同步合集」与启动后后台自动回填（采集中每 30 秒让路重试）。', status:'have', note:'只重建 B站来源合集，不覆盖本地创建/本地目录合集归属；本地合集页显示「本地 X 条 / B站 Y 个稿件」；多 P 可能使本地条数多于稿件数。', src:'bilibili.js collections / library.js syncAuthorCollections & syncAllAuthorCollections / main.js tryCollectionBackfill' },
 
   { id:'m01', cat:'manage', title:'UP 主管理', desc:'新增/别名/隐藏/屏蔽/移出采集/恢复、资料刷新、置顶同步、订阅更新。', status:'have', note:'移出采集不删除已有视频与文件；可在显示已删除中恢复。', src:'main.js / library.js' },
   { id:'m02', cat:'manage', title:'MID 绑定核验与审计', desc:'人工改绑 MID 需联网核验 + 本地视频详情反查，拒绝指错作者。', status:'have', note:'author_audit 留痕；重复 MID 拒绝绑定。', src:'main.js bindAuthorSec / library.js auditAuthor' },
@@ -126,6 +130,7 @@ const FEATURES = [
   { id:'m05', cat:'manage', title:'存储分析与重复检测', desc:'按 UP 主/类型统计；精确重复（大小+哈希）与近似重复视频指纹，可取消。', status:'have', note:'显示可释放空间。', src:'main.js storage / library.js' },
   { id:'m06', cat:'manage', title:'备份与恢复', desc:'手动备份、列表、检查、整库/按表恢复；自动备份默认开启。', status:'have', note:'默认 24 小时、保留 10 份，仅空闲时执行。', src:'library.js backup / main.js armAutoBackup' },
   { id:'m07', cat:'manage', title:'CSV 导出与数据迁移', desc:'导出视频/UP 主/观看 CSV；数据目录可迁移并重启。', status:'have', note:'迁移目标相同会拒绝；需确认。', src:'main.js export:csv / datadir:migrate' },
+  { id:'m08', cat:'manage', title:'UP 主右键菜单', desc:'UP 主库卡片与作者主页头部右键：打开本地保存目录、查看剩余空间、修改保存位置（迁移目录）、打开UP主主页、打开B站主页、关注/取消关注、刷新B站数据（含合集）、改自定义名称/补MID、从关注列表移除（保留视频可恢复）、复制名称/MID/主页链接。', status:'have', note:'关注列表移除只改隐藏状态，不删视频和磁盘文件。', src:'pages-browse.js showAuthorContextMenu / main.js author:update 等' },
 
   { id:'s01', cat:'system', title:'B 站扫码登录与账号显示', desc:'二维码登录、Cookie 持久化、左下角用户头像、退出登录。', status:'have', note:'登录态保存在独立持久会话分区。', src:'bilibili.js / pages-browse.js' },
   { id:'s02', cat:'system', title:'代理 / 限速 / UA', desc:'HTTP/HTTPS 代理（可带基础认证）、限速、自定义 UA。', status:'part', note:'不支持 SOCKS 代理。', src:'bilibili.js ProxyHttpsAgent' },
@@ -141,7 +146,7 @@ const FEATURES = [
   { id:'x04', cat:'limit', title:'绕过权限 / 地区 / 版权限制', desc:'不绕过大会员、地区或版权限制。', status:'miss', note:'拿不到流时自动降级或明确报错。', src:'bilibili.js playUrl' },
   { id:'x05', cat:'limit', title:'在线视频本地能力', desc:'在线播放不支持截帧、GIF、小窗与本地收藏/评论缓存。', status:'miss', note:'首页推荐、收藏/点赞未落盘视频与未下载分 P 提供在线播放；支持在线互动/弹幕/CC/选集。', src:'timeline.js online 分支' }
 ];
-const KEY = 'bilidown-checklist-v022';
+const KEY = 'bilidown-checklist-v023';
 const picked = new Set(JSON.parse(localStorage.getItem(KEY) || '[]'));
 let catFilter = '';
 let onlyPicked = false;
@@ -191,7 +196,7 @@ $('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾
 $('#exportBtn').onclick = async () => {
   const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `[${f.id}] ${f.title}（${STATUS[f.status]}）${f.note ? ' - ' + f.note : ''}`);
   if (!rows.length) return toast('还没有勾选任何功能');
-  const text = `bilidown v0.2.2 勾选清单（${rows.length} 项）\n` + rows.join('\n');
+  const text = `bilidown v0.2.3 勾选清单（${rows.length} 项）\n` + rows.join('\n');
   try { await navigator.clipboard.writeText(text); toast('已复制勾选清单'); }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('已复制勾选清单'); }
 };
