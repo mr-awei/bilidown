@@ -975,11 +975,12 @@ app.whenReady().then(async () => {
           if (!r.ok) return '';
           const b = Buffer.from(await r.arrayBuffer());
           if (!b.length) return '';
-          return 'data:image/jpeg;base64,' + b.toString('base64');
+          const ct = String(r.headers.get('content-type') || 'image/jpeg').split(';')[0] || 'image/jpeg';
+          return `data:${ct};base64,` + b.toString('base64');
         } catch { return ''; }
       };
-      const shots = (await Promise.all(images.map(fetchShot))).filter(Boolean);
-      if (!shots.length) return { ok: false };
+      const shots = await Promise.all(images.map(fetchShot));
+      if (!shots.some(Boolean)) return { ok: false };
       data.images = shots;
       onlineShotCache.set(key, { at: Date.now(), data });
       if (onlineShotCache.size > 12) onlineShotCache.delete(onlineShotCache.keys().next().value);

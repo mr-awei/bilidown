@@ -512,9 +512,7 @@ function vpApplyDom() {
       th.style.backgroundSize = vpPrev.size || '';
       vpDomThumbSync = true;
     }
-    const loading = !vpPrev.bg && vpPrev.loading;
-    th.classList.toggle('loading', loading);
-    th.style.display = vpPrev.bg || loading ? '' : 'none';
+    th.style.display = vpPrev.bg ? '' : 'none';
   }
   if (tm) tm.textContent = vpPrev.time;
 }
@@ -587,7 +585,7 @@ function vpApplyStoryboard(sec) {
   const imgIdx = Math.floor(fi / per);
   const tile = fi % per;
   const col = tile % xlen, row = Math.floor(tile / xlen);
-  const url = (vpShot.images || [])[imgIdx] || (vpShot.images || [])[0];
+  const url = (vpShot.images || [])[imgIdx] || (vpShot.images || []).find(Boolean);
   if (!url) return;
   vpSetThumb(`url("${url}")`, `-${col * 160}px -${row * 90}px`, `${xlen * 160}px ${ylen * 90}px`, `sb:${imgIdx}:${fi}`);
 }
