@@ -1430,6 +1430,8 @@ app.whenReady().then(async () => {
   rpc('col:remove', (_e, colId, workId) => lib.collectionRemove(colId, workId));
   rpc('col:works', (_e, id, offset, limit) => lib.collectionWorks(id, offset || 0, limit || 60));
   rpc('mix:count', (_e, id) => lib.mixItemCount(id));
+  rpc('mix:listAll', () => lib.listAllMixes());
+  rpc('mix:get', (_e, id) => lib.getMix(id));
   rpc('col:ofWork', (_e, workId) => lib.collectionsOfWork(workId));
   rpc('col:syncAuthor', async (_e, id) => {
     try {

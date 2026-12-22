@@ -1419,19 +1419,24 @@ async function renderAuthor(id) {
   const page = $('#page');
   // 我的点赞/收藏是本地分组，不是B站UP主，不能拿本地条数冒充「B站视频」
   const group = a.group || '';
+  const localCols = Array.isArray(a.collections) ? a.collections : [];
+  const biliMixList = (a.mixes || []).filter((m) => m.source === 'bili');
+  const dirMixList = (a.mixes || []).filter((m) => m.source !== 'bili');
+  const allMixCount = localCols.length + biliMixList.length + dirMixList.length;
   const subHTML = group
     ? `<div class="author-sub">本地分组 · 视频只保存在本机</div>`
     : `<div class="author-sub">${a.dyName && a.dyName !== a.name ? `当前昵称：${esc(a.dyName)} · ` : ''}${a.secUid ? `MID：${esc(a.secUid || a.uid || '--')}${a.signature ? ` · ${esc(a.signature)}` : ''}` : '未绑定 B 站账号（缺 MID），无法采集'}</div>`;
   const statsHTML = group
     ? `<div class="author-stats">
         <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
-        <span><b>${a.mixes.length}</b><small>合集</small></span>
+        <span><b>${allMixCount}</b><small>合集</small></span>
       </div>`
     : `<div class="author-stats">
         <span><b>${fmtCount(a.dyFollowingCount || a.followingCount)}</b><small>关注数</small></span>
         <span><b>${fmtCount(a.dyFollowerCount || a.followerCount)}</b><small>粉丝数</small></span>
         <span><b>${fmtCount(a.dyLikeCount || a.likeCount)}</b><small>获赞数</small></span>
         <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
+        <span><b>${allMixCount}</b><small>合集（本地 ${localCols.length + dirMixList.length} / B站 ${biliMixList.length}）</small></span>
       </div>`;
   const actionsHTML = group ? '' : `<div class="author-actions">${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
     ${a.secUid ? '<button class="btn sm ghost" id="dySyncMix" title="拉取B站合集/系列，并按BV号把本地视频匹配进合集">同步合集</button>' : ''}
@@ -1449,13 +1454,13 @@ async function renderAuthor(id) {
         </div>${actionsHTML}</div>
       ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">B站数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
     </div>
-    <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div><div class="at-right"><button class="btn sm ghost hidden" id="authorMultiBtn" title="多选本页视频后批量操作">多选</button></div></div>
+    <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${allMixCount}</div><div class="at-right"><button class="btn sm ghost hidden" id="authorMultiBtn" title="多选本页视频后批量操作">多选</button></div></div>
     <div class="author-selbar hidden" id="authorSelBar">
       <b>已选 <span id="aSelCount">0</span> 条</b>
       <button data-asa="all">全选</button>
       <button data-asa="none">取消全选</button>
-      <button data-asa="newcol">创建合集</button>
-      <button data-asa="addcol">加入已有合集</button>
+      <button data-asa="newcol">创建本地合集</button>
+      <button data-asa="addcol">加入本地合集</button>
       <button data-asa="fav">加入收藏</button>
       <button data-asa="seen">标记看过</button>
       <button data-asa="trans">批量转码</button>
@@ -1595,13 +1600,13 @@ async function renderAuthor(id) {
     const ids = [...authorSel.ids];
     if (!ids.length) return toast('先勾选视频');
     if (act === 'newcol') {
-      const name = await askText(`创建合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称', hint: '输入一个合集名称，选中的本地视频会全部加入' });
+      const name = await askText(`创建本地合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称', hint: '只保存在本机，不会同步到B站；与B站同步合集分开显示' });
       if (!name) return;
       try {
         const c = await window.idy.colSave(name, null, 'collection');
         if (!c) return toast('创建失败：名称为空');
         for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { });
-        if (routeAlive(epoch)) { toast(`已创建合集「${name}」并加入 ${ids.length} 条`); finishAuthorSel(); }
+        if (routeAlive(epoch)) { toast(`已创建本地合集「${name}」并加入 ${ids.length} 条`); finishAuthorSel(); }
       } catch (e) { if (routeAlive(epoch)) toast('创建失败：' + ((e && e.message) || '未知错误')); }
     } else if (act === 'addcol') {
       const list = (await window.idy.colList().catch(() => [])) || [];
@@ -1609,21 +1614,21 @@ async function renderAuthor(id) {
       const r = $('#authorSelBar [data-asa="addcol"]')?.getBoundingClientRect();
       showCtx(r ? Math.round(r.left) : Math.round(window.innerWidth / 2 - 100), r ? Math.round(r.bottom + 4) : 180, [
         ...list.map((c) => ({
-          label: c.name, hint: c.kind === 'tag' ? '标签' : `${c.count || 0} 条`,
+          label: c.name, hint: c.kind === 'tag' ? '本地标签' : `本地合集 · ${c.count || 0} 条`,
           run: async () => {
             let ok = 0;
             for (const id of ids) { const n = await window.idy.colAdd(c.id, id).catch(() => 0); if (n !== 0) ok++; }
-            if (routeAlive(epoch)) { toast(`已把 ${ok} 条视频加入「${c.name}」`); finishAuthorSel(); }
+            if (routeAlive(epoch)) { toast(`已把 ${ok} 条视频加入本地合集「${c.name}」`); finishAuthorSel(); }
           },
         })),
         { sep: true },
-        { label: '＋ 新建合集并加入', run: async () => {
-          const name = await askText(`新建合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称' });
+        { label: '＋ 新建本地合集并加入', run: async () => {
+          const name = await askText(`新建本地合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称' });
           if (!name) return;
           const c = await window.idy.colSave(name, null, 'collection').catch(() => null);
           if (!c) return toast('创建失败');
           for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { });
-          if (routeAlive(epoch)) { toast(`已创建并加入「${name}」`); finishAuthorSel(); }
+          if (routeAlive(epoch)) { toast(`已创建本地合集并加入「${name}」`); finishAuthorSel(); }
         } },
       ]);
     } else if (act === 'fav') {
@@ -1728,13 +1733,31 @@ async function renderAuthor(id) {
     finishAuthorSel();
     $('#authorMultiBtn')?.classList.add('hidden');
     $('#aTimeline').classList.add('hidden');
-    body.innerHTML = a.mixes.length ? `<div class="mix-row" style="flex-wrap:wrap">${a.mixes.map((m) => {
+    const localCards = localCols.map((c) => `<div class="mix-card" data-col="${c.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">⊞</div>
+      <div class="cov-top"><span class="badge local">本地创建</span></div></div>
+      <div class="mt" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="muted" style="font-size:11px;margin-top:3px">本地创建 · 本作者 ${c.authorCount} 条 / 共 ${c.count} 条</div></div>`).join('');
+    const biliCards = biliMixList.map((m) => {
       const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
-      const cnt = m.source === 'bili' ? `本地 ${m.itemCount}${m.remoteTotal ? ` / B站 ${m.remoteTotal}` : ''} · B站${m.biliKind === 'series' ? '系列' : '合集'}` : `${m.itemCount} 条`;
+      const cnt = `本地 ${m.itemCount} 条${m.remoteTotal ? ` / B站 ${m.remoteTotal} 个稿件` : ''} · B站${m.biliKind === 'series' ? '系列' : '合集'}（只读）`;
       return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
-      ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}</div>
+      ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
+      <div class="cov-top"><span class="badge bili">B站同步</span></div></div>
       <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">${cnt}</div></div>`;
-    }).join('')}</div>` : `<div class="empty"><div class="big">▤</div>暂无合集${a.secUid ? '<div class="muted" style="margin-top:8px">点右上角「同步合集」拉取B站合集并匹配本地视频</div>' : ''}</div>`;
+    }).join('');
+    const dirCards = dirMixList.map((m) => {
+      const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
+      return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
+      ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
+      <div class="cov-top"><span class="badge dir">本地目录</span></div></div>
+      <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">本地目录合集 · ${m.itemCount} 条</div></div>`;
+    }).join('');
+    const sections = [];
+    sections.push(`<div class="set-group-t">本地创建合集 ${localCols.length} <span class="muted" style="font-weight:400;font-size:11px">你在本机手动创建/整理的合集</span></div><div class="mix-row" style="flex-wrap:wrap">${localCards || '<div class="muted">还没有本地创建合集（点「多选」勾选视频后可创建）</div>'}</div>`);
+    sections.push(`<div class="set-group-t">B站同步合集 ${biliMixList.length} <span class="muted" style="font-weight:400;font-size:11px">从B站UP主空间同步，只读；按BV号匹配本地视频</span></div><div class="mix-row" style="flex-wrap:wrap">${biliCards || `<div class="muted">还没有同步到B站合集${a.secUid ? '（点右上角「同步合集」拉取）' : '（缺MID，无法同步）'}</div>`}</div>`);
+    if (dirMixList.length) sections.push(`<div class="set-group-t">本地目录合集 ${dirMixList.length} <span class="muted" style="font-weight:400;font-size:11px">按本地素材文件夹自动识别</span></div><div class="mix-row" style="flex-wrap:wrap">${dirCards}</div>`);
+    body.innerHTML = `<div class="pg">${sections.join('')}</div>`;
+    $$('[data-col]', body).forEach((el) => el.onclick = () => { location.hash = '#/col/' + el.dataset.col; });
   };
   $$('[data-atab]', page).forEach((t) => t.onclick = () => {
     $$('[data-atab]', page).forEach((x) => x.classList.toggle('on', x === t));
@@ -1956,12 +1979,18 @@ async function renderCollectAuthor(id) {
 
 async function renderMix(id) {
   const epoch = ROUTE_EPOCH;
-  const total = await window.idy.mixCount(id).catch(() => 0);
+  const info = await window.idy.mixGet(id).catch(() => null);
+  if (!routeAlive(epoch)) return;
+  if (!info) { toast('合集不存在'); return location.hash = '#/collections'; }
+  const total = Number(info.itemCount) || await window.idy.mixCount(id).catch(() => 0);
   if (!routeAlive(epoch)) return;
   if (feed) { feed.destroy(); feed = null; }
-  $('#page').innerHTML = pageShell('合集', `${fmtCount(total || 0)} 条`, '') +
+  const isBili = info.source === 'bili';
+  const kindText = isBili ? `B站同步${info.biliKind === 'series' ? '系列' : '合集'}（只读）` : '本地目录合集（按本地文件夹识别）';
+  const sub = `${kindText}${info.authorName ? ` · UP主：${info.authorName}` : ''} · 本地 ${fmtCount(total || 0)} 条${isBili && info.remoteTotal ? ` / B站 ${info.remoteTotal} 个稿件` : ''}${isBili ? ' · 合集信息来自B站，视频文件保存在本地素材库' : ''}`;
+  $('#page').innerHTML = pageShell(info.title || '合集', sub, '') +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`
-      : `<div class="empty"><div class="big">⊞</div>合集里还没有视频</div>`);
+      : `<div class="empty"><div class="big">⊞</div>${isBili ? '该B站合集里还没有已下载到本地的视频' : '合集里还没有视频'}</div>`);
   if (total) feed = new VirtualFeed($('#page'), {
     mode: 'mix',
     fetcher: (offset, limit) => window.idy.works({ mixId: id, limit, offset }),
@@ -1997,7 +2026,7 @@ async function renderSearch(query, tab = 'all', authorId = null, authorName = ''
       ${[['', '全部'], ['fav', '已收藏'], ['watched', '看过'], ['pinned', '置顶']].map(([k, v]) => `<div class="chip ${(!only && !k) || only === k ? 'active' : ''}" data-sonly="${k}">${v}</div>`).join('')}
     </div>` : ''}
     ${tab === 'author' || tab === 'all' ? `<div class="author-list">${(res.authors || []).map((a) => `<div class="author-row-card" data-author="${a.id}">${avatarHTML(a.name, '', a.id)}<div><div style="font-weight:600">${esc(a.name)}</div><div class="muted" style="font-size:11px">${a.workCount} 视频</div></div></div>`).join('')}</div>` : ''}
-    ${(res.collections || []).length && tab === 'all' ? `<div class="tag-row" style="margin:8px 0">${res.collections.map((c) => `<span class="tag-pill" data-col="${c.id}">⊞ ${esc(c.name)} ${c.count}</span>`).join('')}</div>` : ''}
+    ${(res.collections || []).length && tab === 'all' ? `<div class="tag-row" style="margin:8px 0">${res.collections.map((c) => `<span class="tag-pill" data-col="${c.id}" title="本地创建合集">⊞ ${esc(c.name)} ${c.count}</span>`).join('')}</div>` : ''}
     ${tab !== 'author' ? `<div class="grid" id="searchGrid"></div>` : ''}
   </div>`;
   $$('[data-stab]', page).forEach((t) => t.onclick = () => {

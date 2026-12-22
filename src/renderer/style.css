@@ -792,6 +792,8 @@ html:fullscreen .stage{width:100vw;height:100vh;aspect-ratio:auto;border-radius:
 /* 作者主页/采集列表多选 */
 .badge.staged{background:rgba(0,174,236,.92);color:#fff}
 .badge.local{background:rgba(0,168,107,.92);color:#fff}
+.badge.bili{background:rgba(0,174,236,.92);color:#fff}
+.badge.dir{background:rgba(120,128,140,.9);color:#fff}
 .author-selbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:1180px;margin:10px auto 0;padding:9px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);position:sticky;top:8px;z-index:12;box-shadow:0 6px 22px rgba(0,0,0,.14)}
 .author-selbar b{font-size:13px;color:var(--txt);margin-right:4px;white-space:nowrap}
 .author-selbar button{border:1px solid var(--line);background:transparent;color:var(--txt);border-radius:7px;padding:5px 10px;cursor:pointer;font-size:12px;white-space:nowrap}

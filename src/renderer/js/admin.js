@@ -6,14 +6,37 @@
 async function renderCollections() {
   const epoch = ROUTE_EPOCH;
   const list = await window.idy.colList();
+  const allMixes = await window.idy.mixListAll().catch(() => []);
   if (!routeAlive(epoch)) return;
   const cols = list.filter((c) => c.kind !== 'tag');
   const tags = list.filter((c) => c.kind === 'tag');
-  $('#page').innerHTML = pageShell('合集', '本地整理 · 合集给整本，标签给单条', `<button class="btn sm" id="colNew">＋ 新建合集</button><button class="btn sm ghost" id="tagNew">＋ 新建标签</button>`) +
-    `<div class="pg"><div class="set-group-t">合集 ${cols.length}</div><div class="mix-row" style="flex-wrap:wrap">${cols.map((c) => `
-      <div class="mix-card" data-col="${c.id}" style="flex:0 0 200px"><div class="cover"><div class="ph">⊞</div></div>
-      <div class="mt">${esc(c.name)} · ${c.count}</div></div>`).join('') || '<div class="muted">还没有合集</div>'}</div>
-    <div class="set-group-t">标签 ${tags.length}</div><div class="tag-row">${tags.map((c) => `<span class="tag-pill" data-col="${c.id}">${esc(c.name)} ${c.count}</span>`).join('') || '<div class="muted">还没有标签</div>'}</div></div>`;
+  const biliMixes = allMixes.filter((m) => m.source === 'bili');
+  const dirMixes = allMixes.filter((m) => m.source !== 'bili');
+  const mixCard = (m, isBili) => {
+    const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
+    const meta = isBili
+      ? `${esc(m.authorName || '未知UP主')} · 本地 ${m.itemCount} 条${m.remoteTotal ? ` / B站 ${m.remoteTotal} 个稿件` : ''}`
+      : `${esc(m.authorName || '未知UP主')} · ${m.itemCount} 条`;
+    return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
+      ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
+      <div class="cov-top"><span class="badge ${isBili ? 'bili' : 'dir'}">${isBili ? 'B站同步' : '本地目录'}</span></div></div>
+      <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div>
+      <div class="muted" style="font-size:11px;margin-top:3px">${meta}</div></div>`;
+  };
+  $('#page').innerHTML = pageShell('合集', '本地创建合集、本地目录合集、B站同步合集分开显示，不会混在一起', `<button class="btn sm" id="colNew">＋ 新建本地合集</button><button class="btn sm ghost" id="tagNew">＋ 新建标签</button>`) +
+    `<div class="pg">
+      <div class="set-group-t">本地创建合集 ${cols.length} <span class="muted" style="font-weight:400;font-size:11px">你在本机手动创建/整理的合集</span></div>
+      <div class="mix-row" style="flex-wrap:wrap">${cols.map((c) => `
+      <div class="mix-card" data-col="${c.id}" style="flex:0 0 200px"><div class="cover"><div class="ph">⊞</div>
+      <div class="cov-top"><span class="badge local">本地创建</span></div></div>
+      <div class="mt">${esc(c.name)} · ${c.count}</div></div>`).join('') || '<div class="muted">还没有本地创建合集</div>'}</div>
+      <div class="set-group-t">B站同步合集 ${biliMixes.length} <span class="muted" style="font-weight:400;font-size:11px">从B站UP主空间同步，只读；本地视频按BV号自动匹配</span></div>
+      <div class="mix-row" style="flex-wrap:wrap">${biliMixes.map((m) => mixCard(m, true)).join('') || '<div class="muted">还没有同步到B站合集（到UP主主页点「同步合集」）</div>'}</div>
+      <div class="set-group-t">本地目录合集 ${dirMixes.length} <span class="muted" style="font-weight:400;font-size:11px">按本地素材文件夹自动识别</span></div>
+      <div class="mix-row" style="flex-wrap:wrap">${dirMixes.map((m) => mixCard(m, false)).join('') || '<div class="muted">没有本地目录合集</div>'}</div>
+      <div class="set-group-t">标签 ${tags.length}</div>
+      <div class="tag-row">${tags.map((c) => `<span class="tag-pill" data-col="${c.id}">${esc(c.name)} ${c.count}</span>`).join('') || '<div class="muted">还没有标签</div>'}</div>
+    </div>`;
   $('#colNew').onclick = async () => {
     const name = await askText('新建合集', { placeholder: '例如：骑行合集', hint: '合集给整本，标签给单条视频' });
     if (!name || !routeAlive(epoch)) return;
@@ -45,7 +68,7 @@ async function renderCol(id) {
   const isTag = c.kind === 'tag';
   const ctype = isTag ? '标签' : '合集';
   const total = Number(c.count || 0);
-  $('#page').innerHTML = pageShell(c.name, `${total} 条视频`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button>`) +
+  $('#page').innerHTML = pageShell(c.name, `${isTag ? '本地创建标签' : '本地创建合集'} · ${total} 条视频（自己手动创建，不是B站同步合集）`, `<button class="btn sm ghost" id="colRename">重命名</button><button class="btn sm ghost" id="colDel">删除</button><button class="btn sm ghost" id="colExport">导出标题</button>`) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>` : `<div class="empty"><div class="big">⊞</div>空${ctype}</div>`);
   $('#colRename').onclick = async () => {
     const name = await askText('重命名', { value: c.name });
@@ -76,7 +99,7 @@ async function openCollectionPicker(workId) {
   const has = hasRows.map((x) => x.id);
   showCtx(Math.round(window.innerWidth / 2 - 100), 180, [
     ...list.map((c) => ({
-      label: (has.includes(c.id) ? '✓ ' : '') + c.name, hint: c.kind === 'tag' ? '标签' : `${c.count} 条`,
+      label: (has.includes(c.id) ? '✓ ' : '') + c.name, hint: c.kind === 'tag' ? '本地标签' : `本地合集 · ${c.count} 条`,
       run: async () => {
         try {
           if (has.includes(c.id)) { await window.idy.colRemove(c.id, workId); toast(`已从${c.kind === 'tag' ? '标签' : '合集'}移出`); }

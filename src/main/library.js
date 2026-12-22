@@ -1062,6 +1062,14 @@ class Library {
       coverUrl: m.cover_url || '', source: m.source || 'dir', biliKind: m.bili_kind || '', biliId: m.bili_id || '',
       description: m.description || '', remoteTotal: Number(m.remote_total) || 0, syncedAt: Number(m.synced_at) || 0,
     })).sort((x, y) => (x.source === 'bili' ? 1 : 0) - (y.source === 'bili' ? 1 : 0) || y.itemCount - x.itemCount);
+    // 本人在「本地创建合集」里的合集（和 B站同步合集、本地目录合集完全分开）
+    const collections = this.db.prepare(`SELECT c.id, c.name, c.kind, c.created_at,
+        (SELECT COUNT(*) FROM collection_item i WHERE i.collection_id=c.id) count,
+        (SELECT COUNT(*) FROM collection_item i JOIN work w ON w.id=i.work_id
+          WHERE i.collection_id=c.id AND w.status='ok' AND w.author_id=?) authorCount
+      FROM collection c WHERE COALESCE(c.kind,'collection')='collection'
+      ORDER BY c.created_at DESC`).all(id).filter((c) => c.authorCount > 0)
+      .map((c) => ({ id: c.id, name: c.name, kind: 'collection', count: c.count || 0, authorCount: c.authorCount || 0, at: c.created_at }));
     return {
       ...mapAuthor(a),
       workCount: this.authorWorkCount(id),
@@ -1072,7 +1080,31 @@ class Library {
         ORDER BY w.pin_at DESC, w.dy_top DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC LIMIT 12`)
         .all(id)
         .map((w) => ({ ...mapWork(w), pinned: true, userPin: !!w.pin_at })),
-      mixes
+      mixes,
+      collections
+    };
+  }
+
+  listAllMixes() {
+    const rows = this.db.prepare(`SELECT m.*, a.name author_name, a.alias author_alias
+      FROM mix m LEFT JOIN author a ON a.id=m.author_id ORDER BY m.synced_at DESC, m.title`).all();
+    return rows.map((m) => ({
+      id: m.id, authorId: m.author_id, authorName: m.author_alias || m.author_name || '',
+      title: m.title, source: m.source || 'dir', biliKind: m.bili_kind || '', biliId: m.bili_id || '',
+      itemCount: this.mixItemCount(m.id), remoteTotal: Number(m.remote_total) || 0,
+      coverUrl: m.cover_url || '', cover: m.cover_path || '', description: m.description || '', syncedAt: Number(m.synced_at) || 0,
+    }));
+  }
+
+  getMix(id) {
+    const m = this.db.prepare(`SELECT m.*, a.name author_name, a.alias author_alias, a.sec_uid
+      FROM mix m LEFT JOIN author a ON a.id=m.author_id WHERE m.id=?`).get(id);
+    if (!m) return null;
+    return {
+      id: m.id, authorId: m.author_id, authorName: m.author_alias || m.author_name || '', title: m.title,
+      source: m.source || 'dir', biliKind: m.bili_kind || '', biliId: m.bili_id || '',
+      itemCount: this.mixItemCount(m.id), remoteTotal: Number(m.remote_total) || 0,
+      coverUrl: m.cover_url || '', cover: m.cover_path || '', description: m.description || '', syncedAt: Number(m.synced_at) || 0,
     };
   }
 
