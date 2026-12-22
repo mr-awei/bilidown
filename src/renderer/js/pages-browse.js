@@ -1746,7 +1746,8 @@ async function renderAuthor(id) {
       return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
       ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
       <div class="cov-top"><span class="badge bili">B站同步</span></div></div>
-      <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">${cnt}</div></div>`;
+      <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">${cnt}</div>
+      <div style="margin-top:6px"><button class="btn sm" data-mixdl="${esc(m.id)}">下载全部视频</button></div></div>`;
     }).join('');
     const dirCards = dirMixList.map((m) => {
       const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
@@ -1983,6 +1984,17 @@ async function renderCollectAuthor(id) {
   onLeave(() => { clearInterval(timer); if (csFeed) { if (feed === csFeed) feed = null; csFeed.destroy(); csFeed = null; } });
 }
 
+async function downloadBiliMix(id) {
+  const info = await window.idy.mixGet(id).catch(() => null);
+  if (!info) return toast('合集不存在');
+  if (info.source !== 'bili') return toast('只有B站同步合集支持一键下载全部视频');
+  const n = Number(info.remoteTotal) || 0;
+  if (!confirm(`从B站拉取「${info.title || '合集'}」的全部视频并下载？${n ? `\n\nB站显示 ${n} 个稿件；` : '\n\n'}已下载的自动跳过，多 P 稿件下载全部分 P；下载任务会进入采集页下载列表。`)) return;
+  const r = await window.idy.mixDownload(id).catch((e) => ({ ok: false, error: (e && e.message) || '启动下载失败' }));
+  if (!r || !r.ok) return toast((r && r.error) || '启动下载失败');
+  toast(`已开始下载合集全部视频（${r.started || r.total || 0} 个稿件，后台进行，已下载的自动跳过）`);
+}
+
 async function renderMix(id) {
   const epoch = ROUTE_EPOCH;
   const info = await window.idy.mixGet(id).catch(() => null);
@@ -1994,7 +2006,8 @@ async function renderMix(id) {
   const isBili = info.source === 'bili';
   const kindText = isBili ? `B站同步${info.biliKind === 'series' ? '系列' : '合集'}（只读）` : '本地目录合集（按本地文件夹识别）';
   const sub = `${kindText}${info.authorName ? ` · UP主：${info.authorName}` : ''} · 本地 ${fmtCount(total || 0)} 条${isBili && info.remoteTotal ? ` / B站 ${info.remoteTotal} 个稿件` : ''}${isBili ? ' · 合集信息来自B站，视频文件保存在本地素材库' : ''}`;
-  $('#page').innerHTML = pageShell(info.title || '合集', sub, '') +
+  const actions = isBili ? `<button class="btn sm" data-mixdl="${esc(id)}">⬇ 一键下载合集全部视频${info.remoteTotal ? `（${fmtCount(info.remoteTotal)}）` : ''}</button>` : '';
+  $('#page').innerHTML = pageShell(info.title || '合集', sub, actions) +
     (total ? `<div class="vwrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`
       : `<div class="empty"><div class="big">⊞</div>${isBili ? '该B站合集里还没有已下载到本地的视频' : '合集里还没有视频'}</div>`);
   if (total) feed = new VirtualFeed($('#page'), {

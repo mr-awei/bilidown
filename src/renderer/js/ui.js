@@ -146,6 +146,8 @@ function toggleTheme() {
 }
 
 document.addEventListener('click', (e) => {
+  const mixDl = e.target.closest('[data-mixdl]');
+  if (mixDl) { e.preventDefault(); e.stopPropagation(); if (typeof downloadBiliMix === 'function') downloadBiliMix(mixDl.dataset.mixdl); return; }
   const author = e.target.closest('[data-author]');
   const biliAuthor = e.target.closest('[data-bili-mid]');
   const work = e.target.closest('[data-work]');

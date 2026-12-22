@@ -118,6 +118,7 @@ contextBridge.exposeInMainWorld('idy', {
   mixCount: (id) => ipcRenderer.invoke('mix:count', id),
   mixListAll: () => ipcRenderer.invoke('mix:listAll'),
   mixGet: (id) => ipcRenderer.invoke('mix:get', id),
+  mixDownload: (id) => ipcRenderer.invoke('mix:download', id),
   colOfWork: (workId) => ipcRenderer.invoke('col:ofWork', workId),
   subAuthor: (id) => ipcRenderer.invoke('author:sub', id),
   pinWork: (authorId, workId, on) => ipcRenderer.invoke('author:pin', authorId, workId, on),

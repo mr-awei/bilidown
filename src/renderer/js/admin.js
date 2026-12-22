@@ -21,7 +21,8 @@ async function renderCollections() {
       ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
       <div class="cov-top"><span class="badge ${isBili ? 'bili' : 'dir'}">${isBili ? 'B站同步' : '本地目录'}</span></div></div>
       <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div>
-      <div class="muted" style="font-size:11px;margin-top:3px">${meta}</div></div>`;
+      <div class="muted" style="font-size:11px;margin-top:3px">${meta}</div>
+      ${isBili ? `<div style="margin-top:6px"><button class="btn sm" data-mixdl="${esc(m.id)}">下载全部视频</button></div>` : ''}</div>`;
   };
   $('#page').innerHTML = pageShell('合集', '本地创建合集、本地目录合集、B站同步合集分开显示，不会混在一起', `<button class="btn sm" id="colNew">＋ 新建本地合集</button><button class="btn sm ghost" id="tagNew">＋ 新建标签</button>`) +
     `<div class="pg">

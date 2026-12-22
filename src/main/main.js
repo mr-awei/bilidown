@@ -1450,6 +1450,32 @@ app.whenReady().then(async () => {
   rpc('mix:count', (_e, id) => lib.mixItemCount(id));
   rpc('mix:listAll', () => lib.listAllMixes());
   rpc('mix:get', (_e, id) => lib.getMix(id));
+  // B站同步合集一键下载：从B站拉取该合集/系列全部BV，交给统一采集队列（已下载自动跳过，分P下全部分集）
+  rpc('mix:download', async (_e, id) => {
+    if (collectState.running || retryState.running) return { ok: false, error: '已有采集/重试任务在进行中，请先等当前任务结束' };
+    const mix = lib.getMix(String(id || ''));
+    if (!mix) return { ok: false, error: '合集不存在' };
+    if (mix.source !== 'bili') return { ok: false, error: '只有B站同步合集支持一键下载全部视频' };
+    const a = lib.db.prepare('SELECT id,name,dir_rel,sec_uid FROM author WHERE id=?').get(mix.authorId);
+    if (!a) return { ok: false, error: 'UP主不存在' };
+    if (!a.sec_uid) return { ok: false, error: '该UP主缺少MID，无法拉取B站合集' };
+    if (!mix.biliKind || !mix.biliId) return { ok: false, error: '合集信息不完整，请先到UP主主页重新同步B站合集' };
+    if (!lib.sourceRoot) return { ok: false, error: '尚未设置素材根目录' };
+    let list = [];
+    try {
+      list = await dy.resource('collection', mix.biliKind + ':' + a.sec_uid + ':' + mix.biliId);
+    } catch (e) {
+      return { ok: false, error: '拉取B站合集失败：' + ((e && e.message) || '网络错误') };
+    }
+    const bvids = [...new Set((Array.isArray(list) ? list : [])
+      .map((x) => String((x && (x.awemeId || x.bvid)) || '').trim())
+      .filter((x) => /^BV[0-9A-Za-z]+$/.test(x)))];
+    if (!bvids.length) return { ok: false, error: 'B站合集里没有可下载的视频' };
+    const alias = (a.dir_rel && !/[\\/]/.test(a.dir_rel)) ? a.dir_rel : a.name;
+    const targets = bvids.map((bvid) => ({ type: 'video', awemeId: bvid, raw: bvid, alias, allParts: true }));
+    runCollect(targets, { collectMode: 'download', fullScan: false, incremental: false, skipExisting: true }).catch(() => { });
+    return { ok: true, total: bvids.length, started: targets.length };
+  });
   rpc('col:ofWork', (_e, workId) => lib.collectionsOfWork(workId));
   rpc('col:syncAuthor', async (_e, id) => {
     try {
