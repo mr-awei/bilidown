@@ -1053,6 +1053,78 @@ class Bilibili {
     });
   }
 
+  // UP主合集/系列：空间页的「合集」列表 + 每个合集的全部分P BV号。
+  // 只拉列表页自带的少量 archives 会漏掉大部分视频，所以这里逐页补齐。
+  collections(mid) {
+    return this.enqueue(async () => {
+      const m = String(mid || '').trim();
+      if (!isMid(m)) throw new Error('MID 格式不正确');
+      const seasons = [], series = [];
+      for (let pn = 1; pn <= 30; pn++) {
+        const data = await this.http('/x/polymer/web-space/home/seasons_series', { mid: m, page_num: pn, page_size: 20 });
+        const il = (data && data.items_lists) || {};
+        const sl = Array.isArray(il.seasons_list) ? il.seasons_list : [];
+        const rl = Array.isArray(il.series_list) ? il.series_list : [];
+        seasons.push(...sl);
+        series.push(...rl);
+        const totalPages = Number(il.page && il.page.total) || 1;
+        if ((!sl.length && !rl.length) || pn >= totalPages) break;
+        await sleep(900 + Math.round(Math.random() * 500));
+      }
+      const out = [];
+      const bvidsOf = (arr) => (Array.isArray(arr) ? arr : []).map((a) => String((a && a.bvid) || '')).filter(Boolean);
+      const fetchAll = async (initial, total, kind, meta) => {
+        let ids = bvidsOf(initial);
+        if (ids.length >= total || !total) return [...new Set(ids)];
+        const all = [];
+        const maxPages = Math.min(80, Math.ceil(total / 30) + 2);
+        for (let pn = 1; pn <= maxPages; pn++) {
+          let data;
+          if (kind === 'season') {
+            data = await this.http('/x/polymer/web-space/seasons_archives_list', {
+              mid: m, season_id: meta.season_id, sort_reverse: 0, page_num: pn, page_size: 30,
+            });
+          } else {
+            data = await this.http('/x/series/archives', {
+              mid: m, series_id: meta.series_id, only_normal: 1, sort: 'desc', pn, ps: 30,
+            });
+          }
+          const arr = (data && data.archives) || [];
+          all.push(...bvidsOf(arr));
+          if (!arr.length || all.length >= total) break;
+          const pg = (data && data.page) || {};
+          const totalPages = Number(pg.total) || 0;
+          if (totalPages && pn >= totalPages) break;
+          await sleep(700 + Math.round(Math.random() * 400));
+        }
+        return [...new Set(all.length ? all : ids)];
+      };
+      for (const s of seasons) {
+        const meta = (s && s.meta) || {};
+        if (!meta.season_id) continue;
+        const total = Number(meta.total) || bvidsOf(s.archives).length;
+        const bvids = await fetchAll(s.archives, total, 'season', meta);
+        out.push({
+          kind: 'season', sid: String(meta.season_id), title: String(meta.name || meta.title || '未命名合集').trim(),
+          cover: String(meta.cover || ''), description: String(meta.description || ''), total, bvids,
+        });
+        await sleep(500 + Math.round(Math.random() * 300));
+      }
+      for (const s of series) {
+        const meta = (s && s.meta) || {};
+        if (!meta.series_id) continue;
+        const total = Number(meta.total) || bvidsOf(s.archives).length;
+        const bvids = await fetchAll(s.archives, total, 'series', meta);
+        out.push({
+          kind: 'series', sid: String(meta.series_id), title: String(meta.name || meta.title || '未命名系列').trim(),
+          cover: String(meta.cover || ''), description: String(meta.description || ''), total, bvids,
+        });
+        await sleep(500 + Math.round(Math.random() * 300));
+      }
+      return out;
+    });
+  }
+
   // UP主视频列表（按发布时间倒序）。cursor 为页码 pn，count 为每页 ps。
   posts(mid, cursor = 0, count = 30) {
     return this.enqueue(async () => {

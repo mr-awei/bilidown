@@ -233,6 +233,15 @@ class Library {
         action TEXT, field TEXT, old_value TEXT, new_value TEXT, source TEXT, result TEXT, detail TEXT
       );
       CREATE INDEX IF NOT EXISTS ix_author_audit ON author_audit(author_id, at DESC);
+      -- 仅采集模式：只存UP主空间列表的元数据，不落视频文件；用户在采集列表里勾选后再下载
+      CREATE TABLE IF NOT EXISTS staged_work(
+        id TEXT PRIMARY KEY, author_id TEXT NOT NULL, author_name TEXT,
+        bvid TEXT NOT NULL, cid INTEGER DEFAULT 0, title TEXT, cover_url TEXT,
+        duration_ms INTEGER DEFAULT 0, create_time INTEGER DEFAULT 0,
+        plays INTEGER DEFAULT 0, updated_at INTEGER,
+        UNIQUE(author_id, bvid)
+      );
+      CREATE INDEX IF NOT EXISTS ix_staged_author_time ON staged_work(author_id, create_time DESC);
     `);
 
     this.ensureColumns('author', [
@@ -254,6 +263,11 @@ class Library {
       // 回收站：软删除只改状态，30 天后由 autoPrune 清理磁盘引用
       ['trashed_at', 'INTEGER'], ['video_url', 'TEXT'],
       ['quality_id', 'INTEGER DEFAULT 0'], ['audio_codec', 'TEXT']
+    ]);
+    // B站合集同步：source=bili 的合集不是目录扫描产物，dir_rel 允许为空，另存远程 ID/封面/总数
+    this.ensureColumns('mix', [
+      ['source', "TEXT DEFAULT 'dir'"], ['bili_kind', 'TEXT'], ['bili_id', 'TEXT'],
+      ['cover_url', 'TEXT'], ['description', 'TEXT'], ['remote_total', 'INTEGER DEFAULT 0'], ['synced_at', 'INTEGER DEFAULT 0'],
     ]);
     // FTS 老表没有 dy_desc 列，重建一次（trigram 分词，3 字以上中文可直接 MATCH）
     let fts = this.db.prepare("SELECT sql FROM sqlite_master WHERE name='work_fts'").get();
@@ -1044,8 +1058,10 @@ class Library {
     const a = this.db.prepare('SELECT * FROM author WHERE id=?').get(id);
     if (!a) return null;
     const mixes = this.db.prepare('SELECT * FROM mix WHERE author_id=?').all(id).map((m) => ({
-      id: m.id, authorId: m.author_id, title: m.title, itemCount: this.mixItemCount(m.id), cover: m.cover_path
-    })).sort((x, y) => y.itemCount - x.itemCount);
+      id: m.id, authorId: m.author_id, title: m.title, itemCount: this.mixItemCount(m.id), cover: m.cover_path,
+      coverUrl: m.cover_url || '', source: m.source || 'dir', biliKind: m.bili_kind || '', biliId: m.bili_id || '',
+      description: m.description || '', remoteTotal: Number(m.remote_total) || 0, syncedAt: Number(m.synced_at) || 0,
+    })).sort((x, y) => (x.source === 'bili' ? 1 : 0) - (y.source === 'bili' ? 1 : 0) || y.itemCount - x.itemCount);
     return {
       ...mapAuthor(a),
       workCount: this.authorWorkCount(id),
@@ -2137,6 +2153,7 @@ class Library {
         this.db.prepare('DELETE FROM fav WHERE work_id=?').run(id);
         this.db.prepare('DELETE FROM watch WHERE work_id=?').run(id);
         this.db.prepare('DELETE FROM like_state WHERE work_id=?').run(id);
+        this.db.prepare('DELETE FROM comment WHERE work_id=?').run(id);
         this.db.prepare('DELETE FROM work WHERE id=?').run(id);
       }
       this.db.exec('COMMIT');
@@ -2529,6 +2546,212 @@ class Library {
   }
 
   // 拉一位UP主的B站资料 + 最近若干页视频，并回填到本地同名视频上
+  // B站合集/系列同步：把作者空间里的合集落成本地合集，并按 BV 号把本地视频归进去。
+  // 只改 source=bili 的合集，目录扫描出来的本地合集和已有手动归类保持不动。
+  async syncAuthorCollections(authorId, dy) {
+    const a = this.db.prepare('SELECT id,name,sec_uid FROM author WHERE id=?').get(authorId);
+    if (!a) return { skipped: 'no-author', collections: 0, matched: 0 };
+    if (!a.sec_uid) return { skipped: 'missing-sec', collections: 0, matched: 0 };
+    if (!dy || typeof dy.collections !== 'function') return { skipped: 'no-api', collections: 0, matched: 0 };
+    const cols = await dy.collections(a.sec_uid);
+    const list = Array.isArray(cols) ? cols : [];
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const oldMixes = db.prepare("SELECT id FROM mix WHERE author_id=? AND (source='bili' OR COALESCE(bili_id,'')<>'')").all(authorId).map((r) => r.id);
+      const oldSet = new Set(oldMixes);
+      const clearSt = db.prepare('UPDATE work SET mix_id=NULL WHERE author_id=? AND mix_id=?');
+      for (const id of oldMixes) clearSt.run(authorId, id);
+      const upMix = db.prepare(`INSERT INTO mix(id,author_id,title,dir_rel,cover_path,item_count,source,bili_kind,bili_id,cover_url,description,remote_total,synced_at)
+        VALUES(?,?,?,'',NULL,0,'bili',?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET author_id=excluded.author_id, title=excluded.title, source='bili',
+          bili_kind=excluded.bili_kind, bili_id=excluded.bili_id, cover_url=excluded.cover_url,
+          description=excluded.description, remote_total=excluded.remote_total, synced_at=excluded.synced_at`);
+      const newIds = new Set();
+      const now = Date.now();
+      for (const c of list) {
+        if (!c || !c.sid) continue;
+        const kind = c.kind === 'series' ? 'series' : 'season';
+        const id = idOf('mix:bili:' + a.id + ':' + kind + ':' + c.sid);
+        if (newIds.has(id)) continue;
+        newIds.add(id);
+        upMix.run(id, a.id, String(c.title || '未命名合集').slice(0, 200), kind, String(c.sid), String(c.cover || ''),
+          String(c.description || '').slice(0, 500), Number(c.total) || (Array.isArray(c.bvids) ? c.bvids.length : 0), now);
+      }
+      const works = db.prepare("SELECT id,douyin_id,mix_id FROM work WHERE author_id=? AND status='ok' AND COALESCE(douyin_id,'')<>''").all(authorId);
+      const byBv = new Map();
+      for (const w of works) {
+        const k = String(w.douyin_id).trim();
+        if (!byBv.has(k)) byBv.set(k, []);
+        byBv.get(k).push(w);
+      }
+      const setMix = db.prepare('UPDATE work SET mix_id=? WHERE id=?');
+      const assigned = new Set();
+      let matched = 0, totalWorks = works.length;
+      for (const c of list) {
+        if (!c || !c.sid) continue;
+        const kind = c.kind === 'series' ? 'series' : 'season';
+        const id = idOf('mix:bili:' + a.id + ':' + kind + ':' + c.sid);
+        for (const bv of (Array.isArray(c.bvids) ? c.bvids : [])) {
+          const rows = byBv.get(String(bv).trim());
+          if (!rows) continue;
+          for (const w of rows) {
+            if (assigned.has(w.id)) continue;
+            const cur = w.mix_id || '';
+            if (cur && !oldSet.has(cur)) continue;   // 已有目录合集的视频不覆盖
+            setMix.run(id, w.id);
+            assigned.add(w.id);
+            matched++;
+          }
+        }
+      }
+      for (const oldId of oldMixes) if (!newIds.has(oldId)) db.prepare('DELETE FROM mix WHERE id=?').run(oldId);
+      db.exec('COMMIT');
+      this.meta('collections_synced_at', now);
+      this.refreshCounts();
+      return { ok: true, collections: newIds.size, matched, totalWorks, byKind: { season: list.filter((c) => c && c.kind !== 'series').length, series: list.filter((c) => c && c.kind === 'series').length } };
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch { }
+      throw e;
+    }
+  }
+
+  // 一次性回填：把本地所有已绑定MID的UP主的B站合集拉下来，并检查全部本地视频归属
+  async syncAllAuthorCollections(dy, { force = false } = {}) {
+    if (!force && this.meta('collections_backfilled_at')) return { ok: true, skipped: true, authors: 0, collections: 0, matched: 0 };
+    const rows = this.db.prepare("SELECT id,name,sec_uid FROM author WHERE COALESCE(sec_uid,'')<>'' ORDER BY name").all();
+    const out = { ok: true, authors: 0, collections: 0, matched: 0, failed: [] };
+    for (const a of rows) {
+      try {
+        const r = await this.syncAuthorCollections(a.id, dy);
+        out.authors++;
+        out.collections += Number(r.collections) || 0;
+        out.matched += Number(r.matched) || 0;
+      } catch (e) {
+        out.failed.push({ name: a.name, error: e.message });
+      }
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    if (!out.failed.length) this.meta('collections_backfilled_at', Date.now());
+    return out;
+  }
+
+  // 仅采集模式：保存UP主空间列表元数据（不下载文件）；重复扫描只更新封面/标题/分P
+  stageWork(authorId, authorName, item) {
+    if (!authorId || !item || !item.awemeId) return { inserted: false };
+    const bvid = String(item.awemeId).trim();
+    if (!/^BV[0-9A-Za-z]+$/.test(bvid)) return { inserted: false };
+    const id = 'stg:' + authorId + ':' + bvid;
+    const ex = this.db.prepare('SELECT id FROM staged_work WHERE author_id=? AND bvid=?').get(authorId, bvid);
+    this.db.prepare(`INSERT INTO staged_work(id,author_id,author_name,bvid,cid,title,cover_url,duration_ms,create_time,plays,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(author_id,bvid) DO UPDATE SET author_name=excluded.author_name,
+        cid=CASE WHEN excluded.cid>0 THEN excluded.cid ELSE staged_work.cid END,
+        title=excluded.title, cover_url=excluded.cover_url, duration_ms=excluded.duration_ms,
+        create_time=excluded.create_time, plays=excluded.plays,
+        updated_at=CASE WHEN staged_work.title<>excluded.title OR staged_work.cover_url<>excluded.cover_url OR staged_work.duration_ms<>excluded.duration_ms THEN excluded.updated_at ELSE staged_work.updated_at END`)
+      .run(id, authorId, String(authorName || ''), bvid, Number(item.cid) || 0, String(item.desc || item.title || '').slice(0, 500),
+        String(item.coverUrl || ''), Number(item.durationMs) || 0, Number(item.createTime) || 0, Number(item.plays) || 0, Date.now());
+    return { inserted: !ex, id };
+  }
+
+  stagedList({ authorId, ids = null, offset = 0, limit = 60 } = {}) {
+    if (!authorId) return [];
+    const lim = Math.max(1, Math.min(2000, Number(limit) || 60));
+    const off = Math.max(0, Number(offset) || 0);
+    let rows;
+    if (Array.isArray(ids) && ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      rows = this.db.prepare(`SELECT * FROM staged_work WHERE author_id=? AND id IN (${ph}) ORDER BY create_time DESC LIMIT ?`).all(authorId, ...ids.map(String), lim);
+    } else {
+      rows = this.db.prepare('SELECT * FROM staged_work WHERE author_id=? ORDER BY create_time DESC, id DESC LIMIT ? OFFSET ?').all(authorId, lim, off);
+    }
+    const localSt = this.db.prepare("SELECT id FROM work WHERE author_id=? AND douyin_id=? AND status='ok' ORDER BY created_at DESC LIMIT 1");
+    const localCnt = this.db.prepare("SELECT COUNT(*) n FROM work WHERE author_id=? AND douyin_id=? AND status='ok'");
+    const a = this.db.prepare('SELECT sec_uid,name FROM author WHERE id=?').get(authorId) || {};
+    return rows.map((s) => {
+      const lw = localSt.get(authorId, s.bvid);
+      const n = localCnt.get(authorId, s.bvid).n || 0;
+      return {
+        id: s.id, bvid: s.bvid, cid: Number(s.cid) || 0, title: s.title || '', desc: s.title || '',
+        cover: s.cover_url || '', coverUrl: s.cover_url || '', authorId, authorName: s.author_name || a.name || '',
+        author: s.author_name || a.name || '', biliMid: a.sec_uid || '',
+        durationMs: Number(s.duration_ms) || 0, createdAt: Number(s.create_time) || 0,
+        plays: Number(s.plays) || 0, likes: 0, kind: 'video', online: true, staged: true,
+        localId: lw ? lw.id : '', localCount: n,
+      };
+    });
+  }
+
+  stagedStats(authorId) {
+    if (!authorId) return { count: 0, localCount: 0, updatedAt: 0 };
+    const s = this.db.prepare('SELECT COUNT(*) n, COALESCE(MAX(updated_at),0) u FROM staged_work WHERE author_id=?').get(authorId);
+    const l = this.db.prepare("SELECT COUNT(*) n, COALESCE(MAX(mtime),0) u FROM work WHERE author_id=? AND status='ok'").get(authorId);
+    return { count: s.n || 0, updatedAt: s.u || 0, localCount: l.n || 0, localUpdatedAt: l.u || 0 };
+  }
+
+  // 从磁盘彻底删除（不是回收站）：删视频文件+同名旁挂字幕/弹幕/NFO/封面+缓存缩略图，再清全部索引关联
+  deleteWorksFromDisk(ids = []) {
+    const list = [...new Set((Array.isArray(ids) ? ids : [ids]).map(String).filter(Boolean))];
+    if (!list.length) return { ok: false, error: '没有选中视频', deleted: 0, files: 0, skipped: [] };
+    const root = String(this.sourceRoot || this.meta('source_root') || '').trim();
+    if (!root) return { ok: false, error: '尚未设置素材根目录', deleted: 0, files: 0, skipped: [] };
+    const sidecar = (tail) => {
+      const t = String(tail || '').toLowerCase();
+      return /^\.(md|nfo|chapters\.txt|ass|srt|lrc|txt|json|xml|jpg|jpeg|png|webp)$/.test(t)
+        || /^\.danmaku\.(xml|ass|json)$/.test(t)
+        || /^\.[a-z0-9_-]+\.(srt|ass|lrc|txt|json)$/.test(t);
+    };
+    const deletedIds = [], skipped = [];
+    let files = 0, missing = 0;
+    for (const id of list) {
+      const w = this.db.prepare('SELECT id,abs_path FROM work WHERE id=?').get(id);
+      if (!w) { skipped.push({ id, error: '记录不存在' }); continue; }
+      const fp = path.resolve(String(w.abs_path || ''));
+      if (!w.abs_path || !isInside(root, fp) || fp === path.resolve(root)) { skipped.push({ id, error: '文件不在素材根目录内，拒绝删除' }); continue; }
+      try {
+        if (fs.existsSync(fp)) { fs.unlinkSync(fp); files++; } else missing++;
+        const dir = path.dirname(fp);
+        const base = path.basename(fp, path.extname(fp));
+        let entries = [];
+        try { entries = fs.readdirSync(dir); } catch { entries = []; }
+        for (const name of entries) {
+          if (name === path.basename(fp) || !name.startsWith(base + '.')) continue;
+          if (!sidecar(name.slice(base.length))) continue;
+          const sp = path.join(dir, name);
+          if (!isInside(root, sp)) continue;
+          try { if (fs.statSync(sp).isFile()) { fs.unlinkSync(sp); files++; } } catch { }
+        }
+        try {
+          for (const n of fs.readdirSync(this.thumbDir)) {
+            if (n.startsWith(id + '.')) { try { fs.unlinkSync(path.join(this.thumbDir, n)); } catch { } }
+          }
+        } catch { }
+        deletedIds.push(id);
+      } catch (e) { skipped.push({ id, error: e.message || '删除失败' }); }
+    }
+    if (deletedIds.length) {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const id of deletedIds) {
+          this.db.prepare('DELETE FROM collection_item WHERE work_id=?').run(id);
+          this.db.prepare('DELETE FROM fav WHERE work_id=?').run(id);
+          this.db.prepare('DELETE FROM watch WHERE work_id=?').run(id);
+          this.db.prepare('DELETE FROM like_state WHERE work_id=?').run(id);
+          this.db.prepare('DELETE FROM comment WHERE work_id=?').run(id);
+          this.db.prepare('DELETE FROM work WHERE id=?').run(id);
+          this.db.prepare('UPDATE author SET pin_work_id=NULL WHERE pin_work_id=?').run(id);
+        }
+        this.db.exec('COMMIT');
+      } catch (e) {
+        try { this.db.exec('ROLLBACK'); } catch { }
+        throw e;
+      }
+      this.refreshCounts();
+    }
+    return { ok: skipped.length === 0, deleted: deletedIds.length, files, missing, skipped, deletedIds };
+  }
+
   async syncAuthor(authorId, dy, pages = 2) {
     const a = this.db.prepare('SELECT id,name,alias,sec_uid,dy_nickname,douyin_id,uid,avatar_url FROM author WHERE id=?').get(authorId);
     if (!a) return { skipped: 'no-author' };
@@ -2564,6 +2787,13 @@ class Library {
       }
       if (!page.hasMore) break;
       cursor = page.cursor;
+    }
+    try {
+      const cr = await this.syncAuthorCollections(a.id, dy);
+      out.collections = Number(cr.collections) || 0;
+      out.collectionMatched = Number(cr.matched) || 0;
+    } catch (e) {
+      out.collectionsError = e.message || '合集同步失败';
     }
     return out;
   }

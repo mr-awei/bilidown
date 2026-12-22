@@ -154,6 +154,7 @@ document.addEventListener('click', (e) => {
   if (author) { e.preventDefault(); location.hash = '#/author/' + (author.dataset.author || author.closest('[data-author]').dataset.author); return; }
   if (biliAuthor) { e.preventDefault(); const mid = biliAuthor.dataset.biliMid; if (mid) window.idy.openExternal('https://space.bilibili.com/' + mid); return; }
   if (work) {
+    if (work.dataset.staged === '1') { e.preventDefault(); if (typeof openStagedCard === 'function') openStagedCard(work); return; }
     if (e.shiftKey && lastSelId) { e.preventDefault(); selRangeTo(work.dataset.work); return; }
     if (e.ctrlKey || e.metaKey || SEL.on) { e.preventDefault(); toggleSel(work.dataset.work); return; }
     e.preventDefault(); openWork(work.dataset.work); return;

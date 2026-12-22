@@ -53,9 +53,13 @@ function showCollectDone(s) {
     parts.push(`<div class="muted" style="margin-bottom:8px">建议等待 10～30 分钟、降低并发/增大请求间隔，或重新登录后再用「全量补漏」续采；不要立刻反复重试。</div>`);
   }
   const isLinkOnly = total === 0;
-  parts.push(`<div style="font-weight:600;margin-bottom:4px">本次${isLinkOnly ? '链接下载' : '采集'}${s.riskAbort ? '因风控保护中止' : (s.stopped ? '（已手动停止）' : '')}${isLinkOnly ? '' : (s.mode === 'full' ? ' · 全量补漏' : ' · 增量采集')}</div>`);
+  parts.push(`<div style="font-weight:600;margin-bottom:4px">本次${isLinkOnly ? '链接下载' : '采集'}${s.riskAbort ? '因风控保护中止' : (s.stopped ? '（已手动停止）' : '')}${isLinkOnly ? '' : (s.collectOnly ? ' · 仅采集（只存列表）' : (s.mode === 'full' ? ' · 全量补漏' : ' · 增量采集'))}</div>`);
   if (!isLinkOnly) parts.push(`<div>共采集 <b>${total}</b> 位UP主：成功 <b style="color:var(--ok,#3ecf8e)">${ok}</b> 位，异常 <b style="color:var(--bad,#ef5b5b)">${fail}</b> 位${stopped ? `，未完成 <b>${stopped}</b> 位` : ''}</div>`);
-  parts.push(`<div>共${isLinkOnly ? '处理' : '采集'}视频 <b>${Number(s.works || 0)}</b> 条：成功下载 <b style="color:var(--ok,#3ecf8e)">${Number(s.downloaded || 0)}</b> 条，跳过 <b>${Number(s.skipped || 0)}</b> 条，下载失败 <b style="color:var(--bad,#ef5b5b)">${Number(s.downloadFailed || 0)}</b> 条</div>`);
+  if (s.collectOnly) {
+    parts.push(`<div>共扫描 <b>${Number(s.works || 0)}</b> 条视频：仅保存封面/标题/列表元数据，<b>未下载视频文件</b>；去采集页点UP主旁的「采集列表」多选后下载选中的内容</div>`);
+  } else {
+    parts.push(`<div>共${isLinkOnly ? '处理' : '采集'}视频 <b>${Number(s.works || 0)}</b> 条：成功下载 <b style="color:var(--ok,#3ecf8e)">${Number(s.downloaded || 0)}</b> 条，跳过 <b>${Number(s.skipped || 0)}</b> 条，下载失败 <b style="color:var(--bad,#ef5b5b)">${Number(s.downloadFailed || 0)}</b> 条</div>`);
+  }
   if (s.error) parts.push(`<div style="margin-top:8px;color:var(--bad,#ef5b5b)">任务异常：${esc(s.error)}</div>`);
   if (Array.isArray(s.errors) && s.errors.length) {
     parts.push(`<div style="margin-top:10px;font-weight:600">异常明细（${s.errors.length}）</div>`);

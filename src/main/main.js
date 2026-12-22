@@ -1431,6 +1431,45 @@ app.whenReady().then(async () => {
   rpc('col:works', (_e, id, offset, limit) => lib.collectionWorks(id, offset || 0, limit || 60));
   rpc('mix:count', (_e, id) => lib.mixItemCount(id));
   rpc('col:ofWork', (_e, workId) => lib.collectionsOfWork(workId));
+  rpc('col:syncAuthor', async (_e, id) => {
+    try {
+      const r = await lib.syncAuthorCollections(id, dy);
+      broadcast('library:reloaded', { at: Date.now(), reason: 'collections' });
+      return r;
+    } catch (e) { return { ok: false, error: e.message || '同步合集失败' }; }
+  });
+  rpc('col:syncAll', async () => {
+    try {
+      const r = await lib.syncAllAuthorCollections(dy, { force: true });
+      broadcast('library:reloaded', { at: Date.now(), reason: 'collections' });
+      return r;
+    } catch (e) { return { ok: false, error: e.message || '同步合集失败' }; }
+  });
+  // 老版本只同步视频不拉合集：升级后自动回填一次本地全体UP主的B站合集并重算视频归属。
+  // 采集中让路，等任务空闲后再跑，避免和正在下载抢接口。
+  setTimeout(function tryCollectionBackfill() {
+    let busy = false;
+    try { busy = !!(collectState.running || retryState.running); } catch { busy = true; }
+    if (busy) { setTimeout(tryCollectionBackfill, 30000); return; }
+    lib.syncAllAuthorCollections(dy).then((r) => {
+      if (r && !r.skipped && (r.collections || r.matched)) broadcast('library:reloaded', { at: Date.now(), reason: 'collections' });
+    }).catch((e) => logError('collections-backfill', e));
+  }, 12000);
+  rpc('staged:list', (_e, opt) => lib.stagedList(opt || {}));
+  rpc('staged:stats', (_e, authorId) => lib.stagedStats(authorId));
+  rpc('staged:download', async (_e, opt = {}) => {
+    if (collectState.running) return { ok: false, error: '已有采集任务在进行中，请先等当前任务结束' };
+    const authorId = String(opt.authorId || '');
+    const ids = Array.isArray(opt.ids) ? opt.ids.map(String).filter(Boolean).slice(0, 2000) : [];
+    if (!authorId || !ids.length) return { ok: false, error: '没有选中要下载的视频' };
+    const a = lib.db.prepare('SELECT id,name,dir_rel FROM author WHERE id=?').get(authorId);
+    if (!a) return { ok: false, error: 'UP主不存在' };
+    const rows = lib.stagedList({ authorId, ids, limit: 2000 });
+    if (!rows.length) return { ok: false, error: '选中的采集项已不存在，请刷新列表' };
+    const targets = rows.map((r) => ({ type: 'video', awemeId: r.bvid, raw: r.bvid, alias: (a.dir_rel && !/[\\/]/.test(a.dir_rel)) ? a.dir_rel : a.name, allParts: true }));
+    runCollect(targets, { collectMode: 'download', fullScan: false, incremental: false, skipExisting: true }).catch(() => { });
+    return { ok: true, started: targets.length };
+  });
 
   // ---------- 订阅 / 统计 ----------
   rpc('author:sub', (_e, id) => lib.toggleSubscribe(id));
@@ -1868,6 +1907,12 @@ app.whenReady().then(async () => {
     broadcast('library:reloaded', { at: Date.now(), reason: 'purge' });
     return r;
   });
+  // 从磁盘彻底删除（需前端完成「确认删除」二次确认才允许调用）：删文件+旁挂资源+全部索引关联
+  rpc('work:deleteDisk', (_e, ids) => {
+    const r = lib.deleteWorksFromDisk(Array.isArray(ids) ? ids : []);
+    if (r && r.deleted) broadcast('library:reloaded', { at: Date.now(), reason: 'deleteDisk' });
+    return r;
+  });
   rpc('author:hide', (_e, id, hidden) => {
     const r = lib.setAuthorHidden(id, hidden !== false);
     broadcast('library:reloaded', { at: Date.now(), reason: 'author' });
@@ -2261,6 +2306,7 @@ app.whenReady().then(async () => {
     skipTop: false,     // 跳过置顶视频
     retries: 3,         // 单条下载失败重试次数
     concurrency: 3,     // 同时采集的UP主数（运行中按风控/成功率动态调整）
+    collectMode: 'download', // download=边采集边下载 / collect=仅采集元数据，稍后勾选下载
     quality: 127,       // 清晰度：127=8K/最高，120=4K，116=1080P60，80=1080P，64=720P
     codecPriority: 'avc', // 编码优先级：avc / hevc / av1
     mediaMode: 'all',   // all=音视频 / video=仅视频 / audio=仅音频 / cover=仅封面
@@ -2300,6 +2346,7 @@ app.whenReady().then(async () => {
     o.quality = [127, 126, 125, 120, 116, 112, 80, 74, 64, 32, 16].includes(Number(o.quality)) ? Number(o.quality) : 127;
     o.codecPriority = ['avc', 'hevc', 'av1'].includes(String(o.codecPriority)) ? String(o.codecPriority) : 'avc';
     o.mediaMode = ['all', 'video', 'audio', 'cover'].includes(String(o.mediaMode)) ? String(o.mediaMode) : 'all';
+    o.collectMode = String(o.collectMode) === 'collect' ? 'collect' : 'download';
     o.audioPrefer = ['aac', 'hires', 'dolby'].includes(String(o.audioPrefer)) ? String(o.audioPrefer) : 'aac';
     o.coverMode = ['none', 'cache', 'save', 'embed'].includes(String(o.coverMode)) ? String(o.coverMode) : (o.cover ? 'cache' : 'none');
     o.subtitleFormat = ['srt', 'ass', 'lrc', 'txt', 'json'].includes(String(o.subtitleFormat)) ? String(o.subtitleFormat) : 'srt';
@@ -3161,6 +3208,7 @@ app.whenReady().then(async () => {
       fullScan,
       incremental: !fullScan,
       skipExisting: true,
+      collectMode: opt.collectMode,
     }).catch(() => { });
     return { ok: true, total: list.length, started: targets.length };
   });
@@ -3305,8 +3353,10 @@ app.whenReady().then(async () => {
     if (opt.forceAll !== undefined) st.forceAll = !!opt.forceAll;
     if (opt.fullScan !== undefined) st.fullScan = !!opt.fullScan;
     if (opt.incremental !== undefined) st.incremental = !!opt.incremental;
+    if (opt.collectMode !== undefined) st.collectMode = String(opt.collectMode) === 'collect' ? 'collect' : 'download';
+    const collectOnly = st.collectMode === 'collect';
     const fullScan = st.fullScan === true || (st.incremental !== true && !!st.forceAll);
-    const incremental = !fullScan;
+    const incremental = !fullScan && !collectOnly;
     const limit = st.maxNew;        // 0 = 该UP主全部
     const skipExisting = st.skipExisting;
     const group = ['我的点赞', '我的收藏'].includes(opt.group) ? opt.group : '';
@@ -3342,7 +3392,8 @@ app.whenReady().then(async () => {
     const push = (o) => { report.push(o); broadcast('collect:progress', { ...o, downloaded, skipped, failed }); };
     // 采集结束汇总（渲染层弹窗，不自动关闭）
     const summary = {
-      stopped: false, riskAbort: false, riskReason: '', mode: fullScan ? 'full' : 'incremental',
+      stopped: false, riskAbort: false, riskReason: '', mode: collectOnly ? 'collect' : (fullScan ? 'full' : 'incremental'),
+      collectOnly,
       error: '', authors: { total: 0, ok: 0, fail: 0, stopped: 0 },
       works: 0, downloaded: 0, skipped: 0, downloadFailed: 0, errors: [], startedAt: Date.now(), finishedAt: 0, qualityNotice: '',
     };
@@ -3366,6 +3417,7 @@ app.whenReady().then(async () => {
       const accounted = summary.authors.ok + summary.authors.fail + summary.authors.stopped;
       if (summary.authors.total > accounted) summary.authors.stopped += summary.authors.total - accounted;
       summary.works = worksSeen;
+      summary.collectOnly = collectOnly;
       summary.downloaded = downloaded;
       summary.skipped = skipped;
       summary.downloadFailed = downloadFailed;
@@ -3691,7 +3743,7 @@ app.whenReady().then(async () => {
         // 每处理/下载完一条就刷新作者状态，行内页数/已采个数实时变化（不会整页卡在“已采 0 个”）
         const syncAuthorState = () => {
           if (!t.id) return;
-          authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '' });
+          authorStateSet(t.id, { status: 'running', page, pages: totalPages, total: totalWorks, seen, fresh, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, dir: authorDirName, reason: '', collectOnly });
         };
         let foreignItems = 0;   // 联合投稿等「非本UP主」条目：核对 STAFF 后照常下载；只跳过确认无关的
         let collabItems = 0, unrelatedItems = 0;
@@ -3793,6 +3845,21 @@ app.whenReady().then(async () => {
               if ((!parts || !parts.length) && Array.isArray(it.pages)) parts = it.pages;
             }
             if (parts.length === 1 && parts[0].cid) full.cid = parts[0].cid;
+            // 不管边采边下还是仅采集，都先把列表元数据存一份，供单作者采集列表页浏览/勾选下载
+            let stageInserted = false;
+            if (t.id) {
+              try {
+                const sr = lib.stageWork(t.id, authorName, { ...it, cid: full.cid || it.cid });
+                stageInserted = !!(sr && sr.inserted);
+              } catch { }
+            }
+            if (collectOnly) {
+              if (stageInserted) { fresh++; pageFresh++; }
+              if (stageInserted) newWorksDispatched++;
+              syncAuthorState();
+              if (limit && newWorksDispatched >= limit) { stopAuthor = true; break; }
+              continue;
+            }
             const numbered = parts.length > 1;
             const allUnits = numbered
               ? parts.map((pg) => ({
@@ -3911,10 +3978,10 @@ app.whenReady().then(async () => {
           if (t.id) authorStateSet(t.id, {
             status: finalStatus,
             page, pages: totalPages, total: totalWorks, seen, scannedPages: page,
-            fresh: okNew, skipped: Math.max(0, seen - fresh - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName,
+            fresh: okNew, skipped: Math.max(0, seen - okNew - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName, collectOnly,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
-          push({ target: t.raw || authorName, ok: true, author: authorName, summary: `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${collabItems ? `（含 ${collabItems} 条联合投稿，已照常下载）` : ''}${unrelatedItems ? ` · 无关稿件已跳过 ${unrelatedItems} 条` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
+          push({ target: t.raw || authorName, ok: true, author: authorName, summary: collectOnly ? `仅采集：新增 ${fresh} 条到采集列表（未下载视频，可在列表中勾选下载）` : `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${collabItems ? `（含 ${collabItems} 条联合投稿，已照常下载）` : ''}${unrelatedItems ? ` · 无关稿件已跳过 ${unrelatedItems} 条` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
           else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条视频下载失败：${lastErrMsg || '未知原因'}`);

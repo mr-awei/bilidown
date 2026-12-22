@@ -789,3 +789,23 @@ html:fullscreen .player{background:#000;overflow:hidden}
 html:fullscreen .vp-page{max-width:none;padding:0;height:100%}
 html:fullscreen .vp-head,html:fullscreen .vp-dmbar,html:fullscreen .vp-acts,html:fullscreen .vp-desc,html:fullscreen .vp-extra{display:none!important}
 html:fullscreen .stage{width:100vw;height:100vh;aspect-ratio:auto;border-radius:0;box-shadow:none}
+/* 作者主页/采集列表多选 */
+.badge.staged{background:rgba(0,174,236,.92);color:#fff}
+.badge.local{background:rgba(0,168,107,.92);color:#fff}
+.author-selbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:1180px;margin:10px auto 0;padding:9px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);position:sticky;top:8px;z-index:12;box-shadow:0 6px 22px rgba(0,0,0,.14)}
+.author-selbar b{font-size:13px;color:var(--txt);margin-right:4px;white-space:nowrap}
+.author-selbar button{border:1px solid var(--line);background:transparent;color:var(--txt);border-radius:7px;padding:5px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+.author-selbar button:hover{background:var(--hover,var(--bg2))}
+.author-selbar button:disabled{opacity:.45;cursor:not-allowed}
+.author-selbar button.danger{border-color:rgba(239,91,91,.55);color:#ef5b5b}
+.author-selbar button.danger:hover{background:rgba(239,91,91,.12)}
+.author-selbar .asb-sp{flex:1}
+.card[data-staged="1"]{cursor:pointer}
+#authorBody.multi-mode .card,#csWrap .card{position:relative}
+#authorBody.multi-mode .card.sel{outline:2px solid #fb7299;outline-offset:2px}
+#authorBody.multi-mode .card.sel::after{content:"✓";position:absolute;right:8px;top:8px;width:22px;height:22px;border-radius:50%;background:#fb7299;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;z-index:4;pointer-events:none}
+#csWrap .card.sel{outline:2px solid #fb7299;outline-offset:2px}
+#csWrap .card.sel::after{content:"✓";position:absolute;right:8px;top:8px;width:22px;height:22px;border-radius:50%;background:#fb7299;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;z-index:4;pointer-events:none}
+.cl-open-list{margin-left:6px;color:var(--red);cursor:pointer;font-size:11px}
+.cl-open-list:hover{text-decoration:underline}
+.author-tabs .at-right{margin-left:auto;display:flex;align-items:center;gap:8px;padding:6px 0}

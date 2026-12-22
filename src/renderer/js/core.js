@@ -182,7 +182,7 @@ function authorAvatar(authorId) {
 // 二级页面（UP主主页 / B站列表 / 搜索 / 回收站…）返回按钮统一走这里：
 // 有上一页就原路退回，没有就回落到所属父级，避免点「返回」直接把应用退掉
 const ROUTE_PARENT = {
-  '#/author': '#/authors', '#/mix': '#/collections', '#/col': '#/collections',
+  '#/author': '#/authors', '#/collect-author': '#/collect', '#/mix': '#/collections', '#/col': '#/collections',
   '#/search': '#/home', '#/dy': '#/me', '#/trash': '#/settings',
   '#/repair': '#/me', '#/storage': '#/settings', '#/source': '#/settings',
   '#/logs': '#/health', '#/dashboard': '#/health',
@@ -223,7 +223,7 @@ function hy(s) {
   return e.replace(new RegExp(q, 'gi'), (m) => `<mark class="hl">${m}</mark>`);
 }
 function cardHTML(w) {
-  const badge = w.mixId ? '<span class="badge mix">合集</span>' : '';
+  const badge = (w.mixId ? '<span class="badge mix">合集</span>' : '') + (w.staged ? `<span class="badge ${w.localId ? 'local' : 'staged'}">${w.localId ? '已下载' : '未下载'}</span>` : '');
   const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
   const text = w.desc || w.title || '无标题';
   const plays = w.plays > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7L8 5Z"/></svg>${fmtCount(w.plays)}</span>` : '';
@@ -233,7 +233,7 @@ function cardHTML(w) {
     ? `<span class="up-author" data-bili-mid="${w.biliMid || ''}">${hy(w.author || '未知UP主')}</span>`
     : `<span class="up-author" data-author="${w.authorId}">${hy(w.author)}</span>`;
   const durEl = w.durationMs > 0 ? `<span class="dur">${fmtDur(w.durationMs)}</span>` : '';
-  return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || ''}">
+  return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || w.bvid || ''}"${w.staged ? ` data-staged="1" data-bvid="${esc(w.bvid || '')}" data-cid="${Number(w.cid) || 0}" data-local-id="${esc(w.localId || '')}"` : ''}>
     <div class="cover">
       <div class="ph">▶</div>
       <img src="${esc(coverSrc)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.previousElementSibling.style.display='none'" onerror="this.style.display='none'">
@@ -249,10 +249,11 @@ function cardHTML(w) {
 
 /* ---------- 列表页悬停无声预览 ---------- */
 // 鼠标停 400ms 才起播，同一时刻只留一个预览，滚走/移开/换页立刻销毁
-const HOVER = { timer: 0, el: null, card: null };
+const HOVER = { timer: 0, el: null, card: null, seq: 0 };
 function stopHoverPreview() {
   clearTimeout(HOVER.timer);
   HOVER.timer = 0;
+  HOVER.seq++;
   if (HOVER.el) {
     try { HOVER.el.pause(); } catch { }
     HOVER.el.removeAttribute('src');
@@ -268,11 +269,24 @@ function startHoverPreview(card) {
   const id = card.dataset.work;
   if (!id || card.dataset.kind !== 'video') return;
   HOVER.card = card;
-  HOVER.timer = setTimeout(() => {
+  HOVER.timer = setTimeout(async () => {
     HOVER.timer = 0;
     if (HOVER.card !== card || !card.isConnected) return;
     const cover = card.querySelector('.cover');
     if (!cover) return;
+    const localId = String(card.dataset.localId || '');
+    const staged = card.dataset.staged === '1';
+    const seq = ++HOVER.seq;
+    let src = localId ? 'idy://media/' + localId : 'idy://media/' + id;
+    if (staged && !localId) {
+      const bvid = String(card.dataset.bvid || ''), cid = Number(card.dataset.cid) || 0;
+      if (!bvid || !window.idy || !window.idy.onlineStream) return;
+      const r = await window.idy.onlineStream(bvid, cid, { qn: 32 }).catch(() => null);
+      if (seq !== HOVER.seq || HOVER.card !== card || !card.isConnected) return;
+      src = (r && r.ok && (r.progressiveUrl || r.videoUrl)) || '';
+      if (!src) return;
+    }
+    if (seq !== HOVER.seq || HOVER.card !== card || !card.isConnected) return;
     const v = document.createElement('video');
     v.className = 'card-preview';
     v.muted = true;
@@ -280,7 +294,7 @@ function startHoverPreview(card) {
     v.loop = true;
     v.playsInline = true;
     v.preload = 'auto';
-    v.src = 'idy://media/' + id;
+    v.src = src;
     cover.appendChild(v);
     HOVER.el = v;
     card.classList.add('hovering');

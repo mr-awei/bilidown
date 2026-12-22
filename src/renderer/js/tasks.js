@@ -169,7 +169,7 @@ async function renderRoute() {
   HY = '';
   const si = $('#searchInput');
   if (si) si.placeholder = '搜索你感兴趣的视频';
-  const railRoute = route.startsWith('#/author/') ? '#/authors' : route.startsWith('#/dy/') ? '#/me'
+  const railRoute = route.startsWith('#/author/') ? '#/authors' : route.startsWith('#/collect-author/') ? '#/collect' : route.startsWith('#/dy/') ? '#/me'
     : (route.startsWith('#/col/') || route.startsWith('#/mix/')) ? '#/collections' : route;
   $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route === railRoute));
   // 左侧导航直达的一级页不需要返回；只有详情/子页才显示
@@ -186,6 +186,7 @@ async function renderRoute() {
   else if (route === '#/collect') fn = renderCollect;
     else if (route === '#/projects') fn = renderProjects;
   else if (route.startsWith('#/author/')) fn = () => renderAuthor(decodeURIComponent(route.split('/')[2]));
+  else if (route.startsWith('#/collect-author/')) fn = () => renderCollectAuthor(decodeURIComponent(route.split('/')[2]));
   else if (route.startsWith('#/mix/')) fn = () => renderMix(decodeURIComponent(route.split('/')[2]));
   else if (route.startsWith('#/search')) {
     const sp = new URLSearchParams(hash.split('?')[1] || '');

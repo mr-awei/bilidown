@@ -245,7 +245,10 @@ class VirtualFeed {
         tmp.innerHTML = cardHTML(w);
         el = tmp.firstElementChild;
         if (!el) continue;
-        if (typeof SEL !== 'undefined' && SEL.ids.has(w.id)) el.classList.add('sel');
+        const selectedNow = typeof this.opt.isSelected === 'function'
+          ? !!this.opt.isSelected(w)
+          : (typeof SEL !== 'undefined' && SEL.ids.has(w.id));
+        if (selectedNow) el.classList.add('sel');
         vgrid.appendChild(el);
         this.rendered.set(w.id, el);
       }

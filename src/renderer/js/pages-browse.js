@@ -14,6 +14,10 @@ async function renderCollect() {
       <div class="cl-bar">
         <label><input id="clAllChk" type="checkbox" checked> 全选</label>
         <span class="muted" id="clPickSum">选中 0 / 0</span>
+        <span class="muted">模式</span>
+        <select class="ipt" id="colMode" title="边采集边下载：扫描到新视频立即下载；仅采集：只保存封面/标题/列表，不下载文件，之后在单作者采集列表里多选下载">
+          <option value="download">边采集边下载</option><option value="collect">仅采集</option>
+        </select>
         <button class="btn sm" id="caPick" title="有勾选就采勾选的UP主，没勾选就采全部；只追最新视频，快">开始采集</button>
         <button class="btn sm ghost" id="caFull" title="从头翻到末页，补历史漏掉的视频（也包含未完成的UP主）">全量补漏</button>
         <button class="btn sm ghost" id="caPause" disabled>暂停</button>
@@ -209,6 +213,15 @@ async function renderCollect() {
       if (a.hidden) meta.push('已移除');
       nmS.textContent = meta.join(' · ');
       nmS.title = a.secUid || '';
+      if (usable) {
+        const openList = document.createElement('span');
+        openList.className = 'cl-open-list';
+        openList.textContent = '采集列表';
+        openList.title = '打开该UP主采集列表：封面/标题预览、在线播放、多选后下载';
+        openList.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); location.hash = '#/collect-author/' + encodeURIComponent(a.id); };
+        nmS.appendChild(document.createTextNode(' · '));
+        nmS.appendChild(openList);
+      }
       nm.appendChild(nmT); nm.appendChild(nmS);
       const st = document.createElement('div');
       st.className = 'stt ' + (cls === 'ok' ? 'cl-st-ok' : cls === 'run' ? 'cl-st-run' : cls === 'bad' ? 'cl-st-bad' : 'cl-st-wait');
@@ -248,7 +261,7 @@ async function renderCollect() {
     }
     const cs = $('#colState');
     if (cs) cs.textContent = caRunning ? (caStopping ? '正在停止…' : (caPaused ? '已暂停' : (caRetrying ? (caRetryStat && caRetryStat.total ? `重试下载中 ${caRetryStat.done || 0}/${caRetryStat.total}（进行 ${caRetryStat.active || 0}）` : '重试下载中…') : '采集中…'))) : '空闲';
-    for (const id of ['colQuality', 'colAudio']) {
+    for (const id of ['colQuality', 'colAudio', 'colMode']) {
       const el = $('#' + id);
       if (el) el.disabled = caRunning;
     }
@@ -715,6 +728,11 @@ async function renderCollect() {
       const r = await window.idy.collectAll(opts).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast((r && r.error) || '启动失败');
       toast(tip(r));
+      // 只采一个作者时，直接进该作者的采集列表页（封面/标题/悬停预览/多选下载），后台继续跑
+      if (Array.isArray(opts.authorIds) && opts.authorIds.length === 1) {
+        location.hash = '#/collect-author/' + encodeURIComponent(opts.authorIds[0]);
+        return;
+      }
       await refreshAuthors();
       await refreshRecent();
       ensurePoll();
@@ -732,14 +750,16 @@ async function renderCollect() {
     const { allIds, selectedIds, scopeText } = resolveScope();
     if (!allIds.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
     const ids = selectedIds.length ? selectedIds : allIds;
-    if (!confirm(`开始采集${scopeText}UP主？\n\n· 只追最新视频：连续 2 页都已下载就停（快）\n· 本地已有的自动跳过，不会重复下载\n· 想补齐更早历史请点「全量补漏」`)) return;
-    startCollect({ onlyPending: false, authorIds: ids }, (r) => `已开始采集 ${r.started} 位UP主`);
+    const mode = $('#colMode') ? $('#colMode').value : 'download';
+    if (!confirm(`开始采集${scopeText}UP主？\n\n· 模式：${mode === 'collect' ? '仅采集（只保存列表元数据，不下载视频；随后可在采集列表多选下载）' : '边采集边下载'}\n· 只追最新视频：连续 2 页都已下载就停（快）\n· 本地已有的自动跳过，不会重复下载\n· 想补齐更早历史请点「全量补漏」`)) return;
+    startCollect({ onlyPending: false, authorIds: ids, collectMode: mode }, (r) => `已开始采集 ${r.started} 位UP主`);
   };
   $('#caFull').onclick = async () => {
     const { allIds, selectedIds, scopeText } = resolveScope();
     if (!allIds.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
-    if (!confirm(`对${scopeText}执行全量补漏？\n\n· 从最新翻到末页，补齐历史漏掉的视频（未完成的也一起续采）\n· 本地已有的仍会跳过，不会重复下载\n· 请求量比「开始采集」大，耗时更长；风控时会自动冷却/熔断`)) return;
-    startCollect({ onlyPending: false, authorIds: selectedIds.length ? selectedIds : undefined, fullScan: true }, (r) => `已开始全量补漏 ${r.started} 位UP主`);
+    const mode = $('#colMode') ? $('#colMode').value : 'download';
+    if (!confirm(`对${scopeText}执行全量补漏？\n\n· 模式：${mode === 'collect' ? '仅采集（只保存列表元数据，不下载视频）' : '边采集边下载'}\n· 从最新翻到末页，补齐历史漏掉的视频（未完成的也一起续采）\n· 本地已有的仍会跳过，不会重复下载\n· 请求量比「开始采集」大，耗时更长；风控时会自动冷却/熔断`)) return;
+    startCollect({ onlyPending: false, authorIds: selectedIds.length ? selectedIds : allIds, fullScan: true, collectMode: mode }, (r) => `已开始全量补漏 ${r.started} 位UP主`);
   };
   $('#caStop').onclick = async () => {
     if (caStopping) return;
@@ -900,6 +920,7 @@ async function renderCollect() {
     if (!cs || quickTouchSeq) return;   // 用户已经改过设置，别再用旧读取结果覆盖
     quickSaved = { quality: String(cs.quality || 127), audioPrefer: cs.audioPrefer || 'aac' };
     applyQuick(quickSaved);
+    if ($('#colMode')) $('#colMode').value = cs.collectMode === 'collect' ? 'collect' : 'download';
   }).catch(() => {});
   const saveQuickMedia = async () => {
     const q = $('#colQuality'), a = $('#colAudio');
@@ -918,6 +939,12 @@ async function renderCollect() {
   };
   $('#colQuality').onchange = saveQuickMedia;
   $('#colAudio').onchange = saveQuickMedia;
+  if ($('#colMode')) $('#colMode').onchange = async () => {
+    const mode = $('#colMode').value === 'collect' ? 'collect' : 'download';
+    const cs = await window.idy.collectSettings({ collectMode: mode }).catch(() => null);
+    if (!cs) { toast('保存采集模式失败'); return; }
+    toast(mode === 'collect' ? '仅采集：只保存列表元数据，不下载视频；可在单作者采集列表里多选后下载' : '边采集边下载：扫描到新视频立即下载');
+  };
 
   refreshAuthors();
   refreshRecent();
@@ -1407,6 +1434,7 @@ async function renderAuthor(id) {
         <span><b>${fmtCount(a.workCount)}</b><small>本地视频</small></span>
       </div>`;
   const actionsHTML = group ? '' : `<div class="author-actions">${a.secUid ? '<button class="btn sm ghost" id="dyHomeBtn">B站主页</button>' : ''}
+    ${a.secUid ? '<button class="btn sm ghost" id="dySyncMix" title="拉取B站合集/系列，并按BV号把本地视频匹配进合集">同步合集</button>' : ''}
     <button class="btn sm ghost" id="dySyncOne">${a.syncedAt ? '刷新B站数据' : '同步B站数据'}</button>
     <button class="btn sm ${a.subscribed ? '' : 'ghost'}" id="authorSubBtn">${a.subscribed ? '已关注' : '关注'}</button>
     ${a.secUid ? '' : '<button class="btn sm ghost" id="secBtn">粘贴主页链接补 MID</button>'}</div>`;
@@ -1421,7 +1449,23 @@ async function renderAuthor(id) {
         </div>${actionsHTML}</div>
       ${!group && a.syncedAt ? `<div class="muted" style="margin-top:6px;font-size:11px">B站数据同步于 ${new Date(a.syncedAt).toLocaleString()}</div>` : ''}
     </div>
-    <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div></div>
+    <div class="author-tabs"><div class="t on" data-atab="works">本地视频 ${fmtCount(a.workCount)}</div><div class="t" data-atab="mixes">合集 ${a.mixes.length}</div><div class="at-right"><button class="btn sm ghost hidden" id="authorMultiBtn" title="多选本页视频后批量操作">多选</button></div></div>
+    <div class="author-selbar hidden" id="authorSelBar">
+      <b>已选 <span id="aSelCount">0</span> 条</b>
+      <button data-asa="all">全选</button>
+      <button data-asa="none">取消全选</button>
+      <button data-asa="newcol">创建合集</button>
+      <button data-asa="addcol">加入已有合集</button>
+      <button data-asa="fav">加入收藏</button>
+      <button data-asa="seen">标记看过</button>
+      <button data-asa="trans">批量转码</button>
+      <button data-asa="archive">按UP主归档</button>
+      <button data-asa="trash">移入回收站</button>
+      <button data-asa="diskdel" class="danger">从磁盘彻底删除</button>
+      <button data-asa="csv">导出 CSV</button>
+      <span class="asb-sp"></span>
+      <button data-asa="exit">退出多选</button>
+    </div>
     <div class="a-timeline" id="aTimeline">${tl.length ? `<div class="atl-items">${tl.map((t, i) => `${i === 0 || tl[i - 1].year !== t.year ? `<div class="atl-year">${t.year}</div>` : ''}<div class="atl-item" data-tl="${i}"><span class="atl-date">${monLabel(t)}</span><i class="atl-dot" style="width:${5 + Math.min(5, Math.ceil(t.n / 8))}px;height:${5 + Math.min(5, Math.ceil(t.n / 8))}px"></i></div>`).join('')}</div>` : ''}</div>
     <div id="authorBody"></div>`;
 
@@ -1463,6 +1507,20 @@ async function renderAuthor(id) {
         };
       }
     }
+    if ($('#dySyncMix')) $('#dySyncMix').onclick = async () => {
+      const btn = $('#dySyncMix');
+      const idleText = btn.textContent;
+      btn.textContent = '同步中…'; btn.disabled = true;
+      try {
+        const r = await window.idy.colSyncAuthor(a.id).catch((e) => ({ ok: false, error: e.message }));
+        if (!r || r.ok === false || r.error) return toast('同步合集失败：' + ((r && r.error) || '未知错误'));
+        if (r.skipped) return toast(r.skipped === 'missing-sec' ? '没有 MID，无法同步B站合集' : '没有可同步的合集');
+        toast(`已同步 ${r.collections || 0} 个合集，匹配本地视频 ${r.matched || 0} 条`);
+        if (routeAlive(epoch)) renderAuthor(id);
+      } finally {
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = idleText; }
+      }
+    };
     $('#dySyncOne').onclick = async () => {
       const btn = $('#dySyncOne');
       const idleText = btn.textContent;
@@ -1470,7 +1528,8 @@ async function renderAuthor(id) {
       try {
         const r = await window.idy.dySyncAuthor(a.id).catch((e) => ({ error: e.message }));
         if (r && r.error) return toast('同步失败：' + r.error);
-        toast('B站数据已同步（含置顶）');
+        const mixNote = r && r.collections ? `，合集 ${r.collections} 个（匹配 ${r.collectionMatched || 0} 条）` : (r && r.collectionsError ? '，合集同步失败' : '');
+        toast('B站数据已同步（含置顶）' + mixNote);
         if (routeAlive(epoch)) renderAuthor(id);
       } finally {
         if (btn.isConnected) { btn.disabled = false; btn.textContent = idleText; }
@@ -1479,24 +1538,203 @@ async function renderAuthor(id) {
   }
 
   const body = $('#authorBody');
+  const authorSel = { on: false, ids: new Set(), last: null };
   let curFeed = null;
+  const finishAuthorSel = () => {
+    authorSel.ids.clear(); authorSel.on = false; authorSel.last = null;
+    syncAuthorSelUI();
+  };
+  const syncAuthorSelUI = () => {
+    const btn = $('#authorMultiBtn');
+    if (btn) { btn.textContent = authorSel.on ? '退出多选' : '多选'; btn.classList.toggle('active', authorSel.on); }
+    const bar = $('#authorSelBar');
+    if (bar) {
+      bar.classList.toggle('hidden', !authorSel.on);
+      const c = $('#aSelCount');
+      if (c) c.textContent = String(authorSel.ids.size);
+      bar.querySelectorAll('[data-asa]').forEach((b) => {
+        if (!['exit', 'all'].includes(b.dataset.asa)) b.disabled = authorSel.ids.size === 0;
+      });
+    }
+    body.classList.toggle('multi-mode', authorSel.on);
+    $$('.card[data-work]', body).forEach((c) => c.classList.toggle('sel', authorSel.ids.has(c.dataset.work)));
+  };
+  const loadAllAuthorFeed = async () => {
+    let guard = 300;
+    while (curFeed && !curFeed.done && guard-- > 0) {
+      if (curFeed.loading) { await new Promise((r) => setTimeout(r, 60)); continue; }
+      await curFeed.loadMore();
+    }
+  };
+  const exportAuthorCsv = async (ids) => {
+    const rows = [['id', 'UP主', '日期', '标题', '路径']];
+    for (const id of ids) {
+      const w = await window.idy.work(id).catch(() => null);
+      if (w) rows.push([w.id, w.author, fmtDate(w.createdAt), (w.desc || w.title || '').replace(/\n/g, ' '), w.absPath]);
+    }
+    const csv = rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const el = document.createElement('a');
+    el.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    el.download = `BILIDOWN_${a.name || '作者'}_选中_${ids.length}条.csv`;
+    el.click();
+    setTimeout(() => URL.revokeObjectURL(el.href), 2000);
+    toast(`已导出 ${ids.length} 条 CSV`);
+  };
+  const authorSelAction = async (act) => {
+    if (act === 'exit') { finishAuthorSel(); return; }
+    if (act === 'none') { authorSel.ids.clear(); authorSel.last = null; syncAuthorSelUI(); return; }
+    if (act === 'all') {
+      await loadAllAuthorFeed();
+      if (!routeAlive(epoch)) return;
+      for (const w of (curFeed && curFeed.items) || []) authorSel.ids.add(w.id);
+      authorSel.on = true;
+      syncAuthorSelUI();
+      toast(`已全选 ${authorSel.ids.size} 条`);
+      return;
+    }
+    const ids = [...authorSel.ids];
+    if (!ids.length) return toast('先勾选视频');
+    if (act === 'newcol') {
+      const name = await askText(`创建合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称', hint: '输入一个合集名称，选中的本地视频会全部加入' });
+      if (!name) return;
+      try {
+        const c = await window.idy.colSave(name, null, 'collection');
+        if (!c) return toast('创建失败：名称为空');
+        for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { });
+        if (routeAlive(epoch)) { toast(`已创建合集「${name}」并加入 ${ids.length} 条`); finishAuthorSel(); }
+      } catch (e) { if (routeAlive(epoch)) toast('创建失败：' + ((e && e.message) || '未知错误')); }
+    } else if (act === 'addcol') {
+      const list = (await window.idy.colList().catch(() => [])) || [];
+      if (!list.length) return toast('还没有合集，先点「创建合集」');
+      const r = $('#authorSelBar [data-asa="addcol"]')?.getBoundingClientRect();
+      showCtx(r ? Math.round(r.left) : Math.round(window.innerWidth / 2 - 100), r ? Math.round(r.bottom + 4) : 180, [
+        ...list.map((c) => ({
+          label: c.name, hint: c.kind === 'tag' ? '标签' : `${c.count || 0} 条`,
+          run: async () => {
+            let ok = 0;
+            for (const id of ids) { const n = await window.idy.colAdd(c.id, id).catch(() => 0); if (n !== 0) ok++; }
+            if (routeAlive(epoch)) { toast(`已把 ${ok} 条视频加入「${c.name}」`); finishAuthorSel(); }
+          },
+        })),
+        { sep: true },
+        { label: '＋ 新建合集并加入', run: async () => {
+          const name = await askText(`新建合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称' });
+          if (!name) return;
+          const c = await window.idy.colSave(name, null, 'collection').catch(() => null);
+          if (!c) return toast('创建失败');
+          for (const id of ids) await window.idy.colAdd(c.id, id).catch(() => { });
+          if (routeAlive(epoch)) { toast(`已创建并加入「${name}」`); finishAuthorSel(); }
+        } },
+      ]);
+    } else if (act === 'fav') {
+      let added = 0, skipped = 0;
+      for (const id of ids) {
+        const had = await window.idy.isFav(id).catch(() => false);
+        if (had) { skipped++; continue; }
+        const v = await window.idy.toggleFav(id).catch(() => false);
+        if (v) added++;
+      }
+      if (routeAlive(epoch)) { toast(`已加入收藏 ${added} 条${skipped ? `（${skipped} 条原本已收藏）` : ''}`); finishAuthorSel(); }
+    } else if (act === 'seen') {
+      for (const id of ids) {
+        const w = await window.idy.work(id).catch(() => null);
+        const dur = Math.max(1000, Number(w && w.durationMs) || 0);
+        await window.idy.saveWatch(id, dur, dur, true).catch(() => { });
+      }
+      if (routeAlive(epoch)) { toast(`已标记 ${ids.length} 条看过`); finishAuthorSel(); }
+    } else if (act === 'trans') {
+      let ok = 0;
+      for (let i = 0; i < ids.length; i++) {
+        if (routeAlive(epoch)) toast(`批量转码 ${i + 1}/${ids.length}…`);
+        const r = await window.idy.transcode(ids[i]).catch(() => null);
+        if (r && r.url) ok++;
+      }
+      if (routeAlive(epoch)) toast(`转码完成 ${ok}/${ids.length}（已存在的直接跳过）`);
+    } else if (act === 'archive') {
+      if (!confirm(`把选中的 ${ids.length} 条视频移进「UP主/年份」目录并更新索引？`)) return;
+      const r = await window.idy.archiveWorks(ids).catch((e) => ({ ok: false, error: e.message }));
+      if (routeAlive(epoch)) toast(r && r.ok ? `已归档 ${r.moved} 条，跳过 ${r.skipped.length} 条` : '归档失败：' + ((r && r.error) || ''));
+      await refreshState();
+      if (routeAlive(epoch)) renderAuthor(id);
+    } else if (act === 'trash') {
+      if (!confirm(`把选中的 ${ids.length} 条视频移入回收站？\n\n磁盘文件不会删除，30 天内可恢复；「从磁盘彻底删除」才会删文件。`)) return;
+      await window.idy.workTrash(ids).catch(() => null);
+      if (routeAlive(epoch)) toast(`已移入回收站 ${ids.length} 条（文件仍在磁盘，可恢复）`);
+      await refreshState();
+      if (routeAlive(epoch)) renderAuthor(id);
+    } else if (act === 'diskdel') {
+      const ans = await askText(`从磁盘彻底删除 ${ids.length} 条视频（不可恢复）`, {
+        placeholder: '请输入或粘贴：确认删除',
+        hint: '将永久删除视频文件、同名字幕/弹幕/封面/NFO/章节，并清理合集、收藏、历史记录。未输入或输入错误均不会删除任何文件。',
+      });
+      if (String(ans || '').trim() !== '确认删除') {
+        toast(ans === null ? '已取消，未删除任何文件' : '输入的不是“确认删除”，已中止，未删除任何文件');
+        return;
+      }
+      const r = await window.idy.workDeleteDisk(ids).catch((e) => ({ ok: false, error: e.message }));
+      if (!r || (r.error && !r.deleted)) return toast('删除失败：' + ((r && r.error) || '未知错误'));
+      const extra = r.skipped && r.skipped.length ? `，跳过 ${r.skipped.length} 条（${r.skipped[0].error || ''}）` : '';
+      if (routeAlive(epoch)) toast(`已从磁盘彻底删除 ${r.deleted || 0} 条（${r.files || 0} 个文件）${extra}`);
+      await refreshState();
+      if (routeAlive(epoch)) renderAuthor(id);
+    } else if (act === 'csv') {
+      await exportAuthorCsv(ids);
+    }
+  };
+  const authorSelBar = $('#authorSelBar');
+  if (authorSelBar) authorSelBar.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-asa]');
+    if (b && !b.disabled) authorSelAction(b.dataset.asa);
+  });
+  if ($('#authorMultiBtn')) $('#authorMultiBtn').onclick = () => {
+    authorSel.on = !authorSel.on;
+    if (!authorSel.on) { authorSel.ids.clear(); authorSel.last = null; }
+    syncAuthorSelUI();
+    toast(authorSel.on ? '多选模式：点卡片勾选，再点一次取消' : '已退出多选');
+  };
+  body.addEventListener('click', (e) => {
+    const card = e.target.closest('.card[data-work]');
+    if (!card) return;
+    if (!authorSel.on && !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault(); e.stopPropagation();
+    authorSel.on = true;
+    const wid = card.dataset.work;
+    if (e.shiftKey && authorSel.last) {
+      const list = ((curFeed && curFeed.items) || []).map((x) => x.id);
+      const ia = list.indexOf(authorSel.last), ib = list.indexOf(wid);
+      if (ia >= 0 && ib >= 0) {
+        const [s, t] = ia < ib ? [ia, ib] : [ib, ia];
+        for (let i = s; i <= t; i++) authorSel.ids.add(list[i]);
+      } else if (authorSel.ids.has(wid)) authorSel.ids.delete(wid); else authorSel.ids.add(wid);
+    } else if (authorSel.ids.has(wid)) authorSel.ids.delete(wid);
+    else authorSel.ids.add(wid);
+    authorSel.last = wid;
+    syncAuthorSelUI();
+  });
   const showWorks = () => {
     if (curFeed) { curFeed.destroy(); curFeed = null; feed = null; }
     $('#aTimeline').classList.remove('hidden');
+    $('#authorMultiBtn')?.classList.remove('hidden');
     body.innerHTML = `<div class="vwrap" style="padding-right:${tl.length ? 34 : 0}px">${listFilterBarHTML('authorFilters')}<div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`;
     bindListFilterBar($('#authorFilters'), () => showWorks());
-    feed = new VirtualFeed(page, { authorId: a.id, sort: 'new', ...readListFilters() });
+    feed = new VirtualFeed(page, { authorId: a.id, sort: 'new', ...readListFilters(), isSelected: (w) => authorSel.ids.has(w.id) });
     curFeed = feed;
+    syncAuthorSelUI();
     markTl(0);
   };
   const showMixes = () => {
     if (curFeed) { curFeed.destroy(); curFeed = null; }
     if (feed) { feed.destroy(); feed = null; }
+    finishAuthorSel();
+    $('#authorMultiBtn')?.classList.add('hidden');
     $('#aTimeline').classList.add('hidden');
-    body.innerHTML = a.mixes.length ? `<div class="mix-row" style="flex-wrap:wrap">${a.mixes.map((m) => `
-      <div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
-      <img src="${m.cover ? 'idy://thumb/' + m.id : ''}" onerror="this.style.display='none'"></div>
-      <div class="mt">${esc(m.title)} · ${m.itemCount}</div></div>`).join('')}</div>` : `<div class="empty"><div class="big">▤</div>暂无合集</div>`;
+    body.innerHTML = a.mixes.length ? `<div class="mix-row" style="flex-wrap:wrap">${a.mixes.map((m) => {
+      const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
+      const cnt = m.source === 'bili' ? `本地 ${m.itemCount}${m.remoteTotal ? ` / B站 ${m.remoteTotal}` : ''} · B站${m.biliKind === 'series' ? '系列' : '合集'}` : `${m.itemCount} 条`;
+      return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
+      ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}</div>
+      <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">${cnt}</div></div>`;
+    }).join('')}</div>` : `<div class="empty"><div class="big">▤</div>暂无合集${a.secUid ? '<div class="muted" style="margin-top:8px">点右上角「同步合集」拉取B站合集并匹配本地视频</div>' : ''}</div>`;
   };
   $$('[data-atab]', page).forEach((t) => t.onclick = () => {
     $$('[data-atab]', page).forEach((x) => x.classList.toggle('on', x === t));
@@ -1543,6 +1781,177 @@ async function renderAuthor(id) {
     markTop();
   });
   showWorks();
+}
+
+// 只采集一个作者时进入的采集列表页：封面/标题、点击在线播放、悬停禁音预览、多选后只下载选中的视频
+function openStagedCard(card) {
+  if (!card || !feed || !feed.items || !feed.items.length) return;
+  const id = card.dataset.work;
+  const it = feed.items.find((x) => x.id === id);
+  if (!it) return;
+  if (it.localId) { openWork(it.localId); return; }
+  const q = feed.items.map((x) => ({
+    ...x, id: x.id, bvid: x.bvid, cid: Number(x.cid) || 0, title: x.title || x.desc || '',
+    desc: x.desc || x.title || '', cover: x.cover || x.coverUrl || '', coverUrl: x.coverUrl || x.cover || '',
+    author: x.authorName || x.author || '', authorName: x.authorName || x.author || '',
+    kind: 'video', online: true, remote: true, durationMs: x.durationMs || 0, createdAt: x.createdAt || 0,
+    plays: x.plays || 0, likes: x.likes || 0,
+  }));
+  playerQueue = q;
+  openPlayer(q.find((x) => x.id === id));
+}
+
+async function renderCollectAuthor(id) {
+  const epoch = ROUTE_EPOCH;
+  const a = await window.idy.author(id).catch(() => null);
+  if (!routeAlive(epoch)) return;
+  if (!a) { toast('UP主不存在'); return location.hash = '#/collect'; }
+  const page = $('#page');
+  const st0 = await window.idy.stagedStats(id).catch(() => null);
+  if (!routeAlive(epoch)) return;
+  if (feed) { feed.destroy(); feed = null; }
+  page.innerHTML = `
+    <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}</div>
+    <div class="author-head">
+      <div class="author-row">${avatarHTML(a.name, 'big-avatar', a.id)}
+        <div style="flex:1"><div class="author-name">${esc(a.name)} · 采集列表</div>
+          <div class="author-sub">仅采集列表：封面/标题可在线预览，点卡片播放；勾选后可只下载选中的视频</div>
+          <div class="author-stats">
+            <span><b id="csTotal">${fmtCount((st0 && st0.count) || 0)}</b><small>已采集作品</small></span>
+            <span><b id="csLocal">${fmtCount((st0 && st0.localCount) || 0)}</b><small>本地视频</small></span>
+          </div>
+        </div>
+        <div class="author-actions">
+          <button class="btn sm ghost" id="csBack">← 返回采集</button>
+          <button class="btn sm ghost" id="csRefresh">刷新</button>
+          <button class="btn sm ghost" id="csMultiBtn">多选</button>
+        </div>
+      </div>
+    </div>
+    <div class="author-tabs"><div class="t on">采集作品 <span id="csCnt">0</span></div></div>
+    <div class="author-selbar hidden" id="csSelBar">
+      <b>已选 <span id="csSelCount">0</span> 条</b>
+      <button data-csa="all">全选</button>
+      <button data-csa="none">清空</button>
+      <button data-csa="download" class="danger" title="只下载勾选的视频；分P视频会下载全部分集">下载选中</button>
+      <span class="asb-sp"></span>
+      <button data-csa="exit">退出多选</button>
+    </div>
+    <div class="empty" id="csEmpty"><div class="big">▶</div>还没有采集到作品<div class="muted" style="margin-top:8px">正在扫描时列表会实时出现；也可以返回采集页重新开始</div></div>
+    <div class="vwrap hidden" id="csWrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`;
+
+  if ($('#csBack')) $('#csBack').onclick = () => { location.hash = '#/collect'; };
+  const csSel = { on: false, ids: new Set(), last: null };
+  let csFeed = null;
+  let stagedRows = [];
+  let sig = '';
+  const syncCsSelUI = () => {
+    const btn = $('#csMultiBtn');
+    if (btn) { btn.textContent = csSel.on ? '退出多选' : '多选'; btn.classList.toggle('active', csSel.on); }
+    const bar = $('#csSelBar');
+    if (bar) {
+      bar.classList.toggle('hidden', !csSel.on);
+      const c = $('#csSelCount');
+      if (c) c.textContent = String(csSel.ids.size);
+      bar.querySelectorAll('[data-csa]').forEach((b) => {
+        if (!['exit', 'all'].includes(b.dataset.csa)) b.disabled = csSel.ids.size === 0;
+      });
+    }
+    const wrap = $('#csWrap');
+    if (wrap) wrap.classList.toggle('multi-mode', csSel.on);
+    if (wrap) $$('.card[data-work]', wrap).forEach((c) => c.classList.toggle('sel', csSel.ids.has(c.dataset.work)));
+  };
+  const finishCsSel = () => { csSel.ids.clear(); csSel.on = false; csSel.last = null; syncCsSelUI(); };
+  const renderStagedRows = () => {
+    const wrap = $('#csWrap'), empty = $('#csEmpty');
+    if (csFeed) { if (feed === csFeed) feed = null; csFeed.destroy(); csFeed = null; }
+    if (!stagedRows.length) {
+      if (empty) empty.classList.remove('hidden');
+      if (wrap) wrap.classList.add('hidden');
+      syncCsSelUI();
+      return;
+    }
+    if (empty) empty.classList.add('hidden');
+    if (wrap) wrap.classList.remove('hidden');
+    const rows = stagedRows;
+    csFeed = new VirtualFeed(page, {
+      fetcher: async (offset, limit) => rows.slice(offset, offset + limit),
+      infinite: true,
+      isSelected: (w) => csSel.ids.has(w.id),
+    });
+    feed = csFeed;
+    syncCsSelUI();
+  };
+  const pumpStaged = async (force = false) => {
+    const st = await window.idy.stagedStats(id).catch(() => null);
+    if (!routeAlive(epoch)) return;
+    if (st) {
+      if ($('#csTotal')) $('#csTotal').textContent = fmtCount(st.count || 0);
+      if ($('#csLocal')) $('#csLocal').textContent = fmtCount(st.localCount || 0);
+      if ($('#csCnt')) $('#csCnt').textContent = String(st.count || 0);
+    }
+    const nextSig = st ? `${st.count}:${st.updatedAt}:${st.localCount}:${st.localUpdatedAt}` : '';
+    if (!force && nextSig === sig) return;
+    sig = nextSig;
+    const rows = st && st.count ? await window.idy.stagedList({ authorId: id, offset: 0, limit: 2000 }).catch(() => []) : [];
+    if (!routeAlive(epoch)) return;
+    stagedRows = rows;
+    const valid = new Set(rows.map((x) => x.id));
+    for (const sid of [...csSel.ids]) if (!valid.has(sid)) csSel.ids.delete(sid);
+    renderStagedRows();
+  };
+  const csAct = async (act) => {
+    if (act === 'exit') { finishCsSel(); return; }
+    if (act === 'none') { csSel.ids.clear(); csSel.last = null; syncCsSelUI(); return; }
+    if (act === 'all') {
+      for (const r of stagedRows) csSel.ids.add(r.id);
+      csSel.on = true; syncCsSelUI();
+      toast(`已全选 ${csSel.ids.size} 条`);
+      return;
+    }
+    if (act === 'download') {
+      const ids = [...csSel.ids];
+      if (!ids.length) return toast('先勾选要下载的视频');
+      if (!confirm(`只下载勾选的 ${ids.length} 条视频？\n\n· 分P视频会下载全部分集\n· 已下载过的会自动跳过\n· 其余未勾选的不会下载`)) return;
+      const r = await window.idy.stagedDownload({ authorId: id, ids }).catch((e) => ({ ok: false, error: e.message }));
+      if (!r || !r.ok) return toast('启动下载失败：' + ((r && r.error) || '未知错误'));
+      toast(`开始下载选中的 ${r.started || ids.length} 条视频（后台进行，可继续预览/勾选）`);
+      finishCsSel();
+    }
+  };
+  if ($('#csSelBar')) $('#csSelBar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-csa]');
+    if (b && !b.disabled) csAct(b.dataset.csa);
+  });
+  if ($('#csMultiBtn')) $('#csMultiBtn').onclick = () => {
+    csSel.on = !csSel.on;
+    if (!csSel.on) { csSel.ids.clear(); csSel.last = null; }
+    syncCsSelUI();
+    toast(csSel.on ? '多选模式：点卡片勾选，再点「下载选中」只下载勾选的视频' : '已退出多选');
+  };
+  if ($('#csRefresh')) $('#csRefresh').onclick = () => { pumpStaged(true); };
+  if ($('#csWrap')) $('#csWrap').addEventListener('click', (e) => {
+    const card = e.target.closest('.card[data-work]');
+    if (!card) return;
+    if (!csSel.on && !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault(); e.stopPropagation();
+    csSel.on = true;
+    const sid = card.dataset.work;
+    if (e.shiftKey && csSel.last) {
+      const list = stagedRows.map((x) => x.id);
+      const ia = list.indexOf(csSel.last), ib = list.indexOf(sid);
+      if (ia >= 0 && ib >= 0) {
+        const [s, t] = ia < ib ? [ia, ib] : [ib, ia];
+        for (let i = s; i <= t; i++) csSel.ids.add(list[i]);
+      } else if (csSel.ids.has(sid)) csSel.ids.delete(sid); else csSel.ids.add(sid);
+    } else if (csSel.ids.has(sid)) csSel.ids.delete(sid);
+    else csSel.ids.add(sid);
+    csSel.last = sid;
+    syncCsSelUI();
+  });
+  await pumpStaged(true);
+  const timer = setInterval(() => { if ($('#csWrap')) pumpStaged(false); }, 2000);
+  onLeave(() => { clearInterval(timer); if (csFeed) { if (feed === csFeed) feed = null; csFeed.destroy(); csFeed = null; } });
 }
 
 async function renderMix(id) {
