@@ -24,6 +24,9 @@
 
   let lastInputAt = 0;
   let lastState = {};
+  let lastPreview = {};
+  let hoverIn = false;
+  let lastHoverAt = 0;
 
   function renderOverlay(html) {
     const box = document.getElementById('ov');
@@ -31,6 +34,34 @@
     box.innerHTML = html || '';
     // 重建后把最新状态补回去，否则进度条会停在初始值 0
     applyState(lastState, true);
+    applyPreview(lastPreview, true);
+  }
+
+  function applyPreview(p, force) {
+    if (!p) return;
+    const box = document.getElementById('vpProgPreview');
+    if (!box) return;
+    if (p.bg !== undefined) {
+      const th = document.getElementById('vpProgThumb');
+      if (th) {
+        th.style.backgroundImage = p.bg || '';
+        th.style.backgroundPosition = p.pos || '';
+        th.style.backgroundSize = p.size || '';
+        th.style.display = p.bg ? '' : 'none';
+      }
+    }
+    if (p.left !== undefined) box.style.left = p.left;
+    if (p.time !== undefined) {
+      const tm = document.getElementById('vpProgTime');
+      if (tm) tm.textContent = p.time;
+    }
+    if (p.show !== undefined) box.classList.toggle('hidden', !p.show);
+  }
+
+  function setPreview(p) {
+    if (!p) return;
+    lastPreview = Object.assign({}, lastPreview, p);
+    applyPreview(p, false);
   }
 
   // 右键菜单：原生画面会盖住主窗口里的 DOM，所以菜单画在浮层窗口这一层
@@ -134,9 +165,32 @@
     post({ type: 'range', id: el.id, value: el.value });
   });
 
+  // 进度条悬停：浮层窗口收不到主窗口 DOM 的 mousemove，这里量出比例回传
+  document.addEventListener('mousemove', (e) => {
+    const t = e.target;
+    const prog = t && t.closest ? t.closest('.vp-progress') : null;
+    if (!prog) {
+      if (hoverIn) { hoverIn = false; post({ type: 'ov-move', inside: false }); }
+      return;
+    }
+    const now = Date.now();
+    if (now - lastHoverAt < 35) return;
+    lastHoverAt = now;
+    const r = prog.getBoundingClientRect();
+    const ratio = r.width > 0 ? Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) : 0;
+    hoverIn = true;
+    post({ type: 'ov-move', inside: true, ratio });
+  });
+  document.addEventListener('mouseleave', () => {
+    if (!hoverIn) return;
+    hoverIn = false;
+    post({ type: 'ov-move', inside: false });
+  });
+
   if (window.surface) {
     window.surface.onOverlay(renderOverlay);
     window.surface.onState(setState);
+    window.surface.onPreview(setPreview);
     window.surface.onCtx(renderCtx);
     // 告诉主窗口"我准备好了"，让它把浮层 HTML 和状态重发一次
     window.surface.ready();

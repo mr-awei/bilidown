@@ -1035,6 +1035,7 @@ function openPlayer(w, keepPos = false, refetched = false, shellOnly = false) {
   closeMore();
   closeVpStreamMenu();
   playerWork = w;
+  if (typeof vpHoverHide === 'function') vpHoverHide(true);
   if (!keepPos) playerQueue = playerQueue.length ? playerQueue : [w];
   $('#player').classList.remove('hidden');
   document.body.classList.add('playing');
@@ -1192,6 +1193,7 @@ function closePlayer() {
   $('#queuePanel').classList.add('hidden');
   document.body.classList.remove('playing', 'mpv-ov');
   playerWork = null;
+  try { if (typeof vpHoverHide === 'function') vpHoverHide(true); } catch { }
   playerQueue = [];
   $('#vid').removeAttribute('src');
   $('#vid').load();

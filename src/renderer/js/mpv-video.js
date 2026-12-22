@@ -296,6 +296,11 @@ function mpvOnInput(e) {
     if (typeof closeCtx === 'function') closeCtx();
     return;
   }
+  // 浮层窗口里鼠标在进度条上移动：换算时间/缩略图预览
+  if (e.type === 'ov-move') {
+    if (typeof vpHoverRatio === 'function') vpHoverRatio(e.inside ? Number(e.ratio) || 0 : -1);
+    return;
+  }
   // 画面窗口里的浮层控件：按 id 回放给主窗口的原件
   if (e.type === 'act') {
     mpvSuppressClickUntil = Date.now() + 350;
@@ -403,6 +408,17 @@ function mpvOverlayHTML() {
     const el = c.querySelector('#' + id);
     if (el) el.textContent = '';
   }
+  // 进度条悬停预览由 surface:preview 通道单独驱动，这里固定成初始态，
+  // 避免悬停改主窗口 DOM 导致浮层 HTML 指纹变化、整层反复重建
+  const pv = c.querySelector('#vpProgPreview');
+  if (pv) {
+    pv.className = 'vp-prog-preview hidden';
+    pv.removeAttribute('style');
+    const th = pv.querySelector('#vpProgThumb');
+    if (th) th.removeAttribute('style');
+    const tm = pv.querySelector('#vpProgTime');
+    if (tm) tm.textContent = '00:00';
+  }
   return c.innerHTML;
 }
 
@@ -414,6 +430,7 @@ function mpvPushOverlay() {
   if (Date.now() - mpvRangeAt < 600) return;
   mpvOvHash = hash;
   window.idy.mpv.overlay(html);
+  if (typeof vpPreviewPush === 'function') vpPreviewPush(true);
 }
 
 function mpvPushState() {

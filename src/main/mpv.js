@@ -904,6 +904,13 @@ class MpvEngine extends EventEmitter {
     try { o.webContents.send('surface:state', state || {}); } catch { }
   }
 
+  // 进度条悬停预览（位置/时间/缩略图）单独走轻量通道，缩略图不用跟着 250ms 状态反复发
+  sendPreview(preview) {
+    const o = this.overlay;
+    if (!o || o.isDestroyed()) return;
+    try { o.webContents.send('surface:preview', preview || {}); } catch { }
+  }
+
   // 右键菜单也要画在浮层窗口这一层，否则会被原生画面盖住
   sendCtx(menu) {
     const o = this.overlay;

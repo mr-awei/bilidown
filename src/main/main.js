@@ -798,6 +798,7 @@ app.whenReady().then(async () => {
   // 中间浮层画到画面窗口里（原生画面之上），进度/时间这类状态单独走轻量通道
   ipcMain.on('mpv:overlay', (_e, html) => { if (mpv) mpv.sendOverlay(html); });
   ipcMain.on('mpv:state', (_e, st) => { if (mpv) mpv.sendState(st); });
+  ipcMain.on('mpv:preview', (_e, p) => { if (mpv) mpv.sendPreview(p); });
   ipcMain.on('mpv:ctx', (_e, menu) => { if (mpv) mpv.sendCtx(menu); });
   // 浮层窗口页面就绪：让渲染层把浮层 HTML/状态重发一次（否则刚创建时会推空）
   ipcMain.on('mpv:ready', () => { if (win && !win.isDestroyed()) win.webContents.send('mpv:ready'); });
@@ -941,6 +942,32 @@ app.whenReady().then(async () => {
         durationMs: d ? (Number(d.duration) || 0) * 1000 : 0,
       };
     } catch (e) { return { ok: false, error: e.message || '获取播放地址失败' }; }
+  });
+  // 在线视频进度条预览：B站官方 storyboard 拼图 + 每帧时间表
+  const onlineShotCache = new Map();
+  rpc('online:videoshot', async (_e, bvid, cid) => {
+    try {
+      const bv = String(bvid || '').trim();
+      if (!/^BV[0-9A-Za-z]+$/.test(bv)) return { ok: false };
+      let c = Number(cid) || 0;
+      if (!c) {
+        const d = await dy.detail(bv).catch(() => null);
+        c = Number(d && d.cid) || 0;
+      }
+      if (!c) return { ok: false };
+      const key = bv + '|' + c;
+      const hit = onlineShotCache.get(key);
+      if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.data;
+      const d = await dy.http('/x/player/videoshot', { bvid: bv, cid: c, index: 1 }).catch(() => null);
+      const images = Array.isArray(d && d.image) ? d.image.map((u) => { const s = String(u || ''); return s.startsWith('//') ? 'https:' + s : s; }).filter(Boolean) : [];
+      const index = Array.isArray(d && d.index) ? d.index.map((n) => Number(n) || 0) : [];
+      const xlen = Number(d && d.img_x_len) || 0, ylen = Number(d && d.img_y_len) || 0;
+      if (!images.length || index.length < 2 || !xlen || !ylen) return { ok: false };
+      const data = { ok: true, images, index, xlen, ylen, xs: Number(d.img_x_size) || 160, ys: Number(d.img_y_size) || 90 };
+      onlineShotCache.set(key, { at: Date.now(), data });
+      if (onlineShotCache.size > 30) onlineShotCache.delete(onlineShotCache.keys().next().value);
+      return data;
+    } catch { return { ok: false }; }
   });
   // 在线首页弹幕：拉 XML 转 ASS 写缓存，播放内核按 file-loaded 时机挂载
   rpc('online:danmaku', async (_e, cid) => {
@@ -1449,7 +1476,7 @@ app.whenReady().then(async () => {
     if (!row || !fs.existsSync(row.abs_path)) return { error: 'no-file' };
     const ff = ffmpegPath();
     if (!ff) return { error: 'no-ffmpeg' };
-    const tmp = path.join(os.tmpdir(), 'idy-prev-' + process.pid + '.jpg');
+    const tmp = path.join(os.tmpdir(), 'idy-prev-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.jpg');
     await new Promise((res) => {
       require('node:child_process').execFile(ff, ['-y', '-v', 'error',
         '-ss', String(Math.max(0, (ms || 0) / 1000)), '-i', row.abs_path,
