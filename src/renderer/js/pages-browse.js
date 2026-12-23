@@ -1837,6 +1837,34 @@ async function renderCollectAuthor(id) {
   const st0 = await window.idy.stagedStats(id).catch(() => null);
   if (!routeAlive(epoch)) return;
   if (feed) { feed.destroy(); feed = null; }
+  const cLocalCols = Array.isArray(a.collections) ? a.collections : [];
+  const cBiliMixes = (a.mixes || []).filter((m) => m.source === 'bili');
+  const cDirMixes = (a.mixes || []).filter((m) => m.source !== 'bili');
+  const cMixCount = cLocalCols.length + cBiliMixes.length + cDirMixes.length;
+  const cLocalCards = cLocalCols.map((c) => `<div class="mix-card" data-col="${c.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">⊞</div>
+    <div class="cov-top"><span class="badge local">本地创建</span></div></div>
+    <div class="mt" title="${esc(c.name)}">${esc(c.name)}</div>
+    <div class="muted" style="font-size:11px;margin-top:3px">本地创建 · 本作者 ${c.authorCount} 条 / 共 ${c.count} 条</div></div>`).join('');
+  const cBiliCards = cBiliMixes.map((m) => {
+    const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
+    const cnt = `本地 ${m.itemCount} 条${m.remoteTotal ? ` / B站 ${m.remoteTotal} 个稿件` : ''} · B站${m.biliKind === 'series' ? '系列' : '合集'}（只读）`;
+    return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
+    ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
+    <div class="cov-top"><span class="badge bili">B站同步</span></div></div>
+    <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">${cnt}</div>
+    <div style="margin-top:6px"><button class="btn sm" data-mixdl="${esc(m.id)}">下载全部视频</button></div></div>`;
+  }).join('');
+  const cDirCards = cDirMixes.map((m) => {
+    const coverSrc = m.cover ? 'idy://thumb/' + m.id : String(m.coverUrl || '');
+    return `<div class="mix-card" data-mix="${m.id}" style="flex:0 0 220px"><div class="cover"><div class="ph">▤</div>
+    ${coverSrc ? `<img src="${esc(coverSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}
+    <div class="cov-top"><span class="badge dir">本地目录</span></div></div>
+    <div class="mt" title="${esc(m.title)}">${esc(m.title)}</div><div class="muted" style="font-size:11px;margin-top:3px">本地目录合集 · ${m.itemCount} 条</div></div>`;
+  }).join('');
+  const cMixSections = [];
+  cMixSections.push(`<div class="set-group-t">本地创建合集 ${cLocalCols.length} <span class="muted" style="font-weight:400;font-size:11px">你在本机手动创建/整理的合集</span></div><div class="mix-row" style="flex-wrap:wrap">${cLocalCards || '<div class="muted">还没有本地创建合集（返回作者主页多选视频后可创建）</div>'}</div>`);
+  cMixSections.push(`<div class="set-group-t">B站同步合集 ${cBiliMixes.length} <span class="muted" style="font-weight:400;font-size:11px">从B站UP主空间同步，只读；按BV号匹配本地视频</span></div><div class="mix-row" style="flex-wrap:wrap">${cBiliCards || `<div class="muted">还没有同步到B站合集${a.secUid ? '（点右上角「同步合集」拉取）' : '（缺MID，无法同步）'}</div>`}</div>`);
+  if (cDirMixes.length) cMixSections.push(`<div class="set-group-t">本地目录合集 ${cDirMixes.length} <span class="muted" style="font-weight:400;font-size:11px">按本地素材文件夹自动识别</span></div><div class="mix-row" style="flex-wrap:wrap">${cDirCards}</div>`);
   page.innerHTML = `
     <div class="banner">${a.avatar ? `<img src="idy://avatar/${a.id}" onerror="this.remove()">` : ''}</div>
     <div class="author-head">
@@ -1846,16 +1874,21 @@ async function renderCollectAuthor(id) {
           <div class="author-stats">
             <span><b id="csTotal">${fmtCount((st0 && st0.count) || 0)}</b><small>已采集作品</small></span>
             <span><b id="csLocal">${fmtCount((st0 && st0.localCount) || 0)}</b><small>本地视频</small></span>
+            <span><b>${cMixCount}</b><small>合集</small></span>
           </div>
         </div>
         <div class="author-actions">
           <button class="btn sm ghost" id="csBack">← 返回采集</button>
           <button class="btn sm ghost" id="csRefresh">刷新</button>
+          ${a.secUid ? '<button class="btn sm ghost" id="csSyncMix" title="拉取B站合集/系列，并按BV号把本地视频匹配进合集">同步合集</button>' : ''}
           <button class="btn sm ghost" id="csMultiBtn">多选</button>
         </div>
       </div>
     </div>
-    <div class="author-tabs"><div class="t on">采集作品 <span id="csCnt">0</span></div></div>
+    <div class="author-tabs">
+      <div class="t on" data-cstab="works">采集作品 <span id="csCnt">${fmtCount((st0 && st0.count) || 0)}</span></div>
+      <div class="t" data-cstab="mixes">合集 ${cMixCount}</div>
+    </div>
     <div class="author-selbar hidden" id="csSelBar">
       <b>已选 <span id="csSelCount">0</span> 条</b>
       <button data-csa="all">全选</button>
@@ -1865,13 +1898,16 @@ async function renderCollectAuthor(id) {
       <button data-csa="exit">退出多选</button>
     </div>
     <div class="empty" id="csEmpty"><div class="big">▶</div>还没有采集到作品<div class="muted" style="margin-top:8px">正在扫描时列表会实时出现；也可以返回采集页重新开始</div></div>
-    <div class="vwrap hidden" id="csWrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>`;
+    <div class="vwrap hidden" id="csWrap"><div class="vspace" id="vspace"><div class="vgrid" id="vgrid"></div></div></div>
+    <div class="pg hidden" id="csMixWrap">${cMixSections.join('')}</div>`;
 
   if ($('#csBack')) $('#csBack').onclick = () => { location.hash = '#/collect'; };
+  $$('#csMixWrap [data-col]', page).forEach((el) => el.onclick = () => { location.hash = '#/col/' + el.dataset.col; });
   const csSel = { on: false, ids: new Set(), last: null };
   let csFeed = null;
   let stagedRows = [];
   let sig = '';
+  let csTab = 'works';
   const syncCsSelUI = () => {
     const btn = $('#csMultiBtn');
     if (btn) { btn.textContent = csSel.on ? '退出多选' : '多选'; btn.classList.toggle('active', csSel.on); }
@@ -1892,6 +1928,7 @@ async function renderCollectAuthor(id) {
   const renderStagedRows = () => {
     const wrap = $('#csWrap'), empty = $('#csEmpty');
     if (csFeed) { if (feed === csFeed) feed = null; csFeed.destroy(); csFeed = null; }
+    if (csTab !== 'works') return;
     if (!stagedRows.length) {
       if (empty) empty.classList.remove('hidden');
       if (wrap) wrap.classList.add('hidden');
@@ -1918,6 +1955,7 @@ async function renderCollectAuthor(id) {
       if ($('#csCnt')) $('#csCnt').textContent = String(st.count || 0);
     }
     const nextSig = st ? `${st.count}:${st.updatedAt}:${st.localCount}:${st.localUpdatedAt}` : '';
+    if (csTab !== 'works') return;
     if (!force && nextSig === sig) return;
     sig = nextSig;
     const rows = st && st.count ? await window.idy.stagedList({ authorId: id, offset: 0, limit: 2000 }).catch(() => []) : [];
@@ -1956,7 +1994,44 @@ async function renderCollectAuthor(id) {
     syncCsSelUI();
     toast(csSel.on ? '多选模式：点卡片勾选，再点「下载选中」只下载勾选的视频' : '已退出多选');
   };
-  if ($('#csRefresh')) $('#csRefresh').onclick = () => { pumpStaged(true); };
+  const showCsTab = (tab) => {
+    if (tab !== 'works' && tab !== 'mixes') return;
+    csTab = tab;
+    $$('[data-cstab]', page).forEach((x) => x.classList.toggle('on', x.dataset.cstab === tab));
+    if (tab === 'mixes') {
+      finishCsSel();
+      if ($('#csMultiBtn')) $('#csMultiBtn').classList.add('hidden');
+      if (csFeed) { if (feed === csFeed) feed = null; csFeed.destroy(); csFeed = null; }
+      if ($('#csWrap')) $('#csWrap').classList.add('hidden');
+      if ($('#csEmpty')) $('#csEmpty').classList.add('hidden');
+      if ($('#csSelBar')) $('#csSelBar').classList.add('hidden');
+      if ($('#csMixWrap')) $('#csMixWrap').classList.remove('hidden');
+    } else {
+      if ($('#csMultiBtn')) $('#csMultiBtn').classList.remove('hidden');
+      if ($('#csMixWrap')) $('#csMixWrap').classList.add('hidden');
+      renderStagedRows();
+      pumpStaged(true);
+    }
+  };
+  $$('[data-cstab]', page).forEach((t) => t.onclick = () => showCsTab(t.dataset.cstab));
+  if ($('#csSyncMix')) $('#csSyncMix').onclick = async () => {
+    const btn = $('#csSyncMix');
+    const idleText = btn.textContent;
+    btn.textContent = '同步中…'; btn.disabled = true;
+    try {
+      const r = await window.idy.colSyncAuthor(a.id).catch((e) => ({ ok: false, error: e.message }));
+      if (!r || r.ok === false || r.error) return toast('同步合集失败：' + ((r && r.error) || '未知错误'));
+      if (r.skipped) return toast(r.skipped === 'missing-sec' ? '没有 MID，无法同步B站合集' : '没有可同步的合集');
+      toast(`已同步 ${r.collections || 0} 个合集，匹配本地视频 ${r.matched || 0} 条`);
+      if (routeAlive(epoch)) renderRoute();
+    } finally {
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = idleText; }
+    }
+  };
+  if ($('#csRefresh')) $('#csRefresh').onclick = () => {
+    if (csTab === 'mixes') renderRoute();
+    else pumpStaged(true);
+  };
   if ($('#csWrap')) $('#csWrap').addEventListener('click', (e) => {
     const card = e.target.closest('.card[data-work]');
     if (!card) return;
