@@ -3896,10 +3896,16 @@ app.whenReady().then(async () => {
             // 全量补漏若为每条已存在视频都拉 pagelist，大作者会像卡在最后几页一样慢十几分钟。
             // 多P本地文件带 _P{n} 后缀，仍走下面分P校验补齐缺失分P。
             let skipDbParts = null, skipDiskSet = null;
-            if (skipExisting) {
-              skipDbParts = localPartSet(it.awemeId);
-              skipDiskSet = diskParts ? diskParts.get(String(it.awemeId)) : null;
-              if (skipDbParts.has(0) || (skipDiskSet && skipDiskSet.has(0))) {
+            const loadLocalParts = () => {
+              if (!skipDbParts) {
+                skipDbParts = localPartSet(it.awemeId);
+                skipDiskSet = diskParts ? diskParts.get(String(it.awemeId)) : null;
+              }
+              return skipDbParts;
+            };
+            if (skipExisting && Number(it.videos) <= 1) {
+              const have = loadLocalParts();
+              if (have.has(0) || (skipDiskSet && skipDiskSet.has(0))) {
                 if (t.id) { try { lib.stageWork(t.id, authorName, it); } catch { } }
                 skipped++; pageExisting++; syncAuthorState(); continue;
               }
@@ -3938,7 +3944,7 @@ app.whenReady().then(async () => {
               : [full];
             let units = allUnits;
             if (skipExisting) {
-              const dbParts = skipDbParts || new Set();
+              const dbParts = loadLocalParts();
               const diskSet = skipDiskSet;
               const hasPart = (n) => {
                 const p = Number(n) || 0;
