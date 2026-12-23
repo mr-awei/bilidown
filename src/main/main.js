@@ -3892,6 +3892,18 @@ app.whenReady().then(async () => {
             const dir = dirFor(authorDirName, it);
             // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
             await riskWait();
+            // 已下载的单P本地文件（无 _P 后缀）直接跳过：空间接口对老视频常不带 videos 字段，
+            // 全量补漏若为每条已存在视频都拉 pagelist，大作者会像卡在最后几页一样慢十几分钟。
+            // 多P本地文件带 _P{n} 后缀，仍走下面分P校验补齐缺失分P。
+            let skipDbParts = null, skipDiskSet = null;
+            if (skipExisting) {
+              skipDbParts = localPartSet(it.awemeId);
+              skipDiskSet = diskParts ? diskParts.get(String(it.awemeId)) : null;
+              if (skipDbParts.has(0) || (skipDiskSet && skipDiskSet.has(0))) {
+                if (t.id) { try { lib.stageWork(t.id, authorName, it); } catch { } }
+                skipped++; pageExisting++; syncAuthorState(); continue;
+              }
+            }
             // 先拿分P列表：多P稿件不管新老记录都要按全部P拆任务；分P接口失败会回退详情 pages
             // 空间列表若明确 videos===1 就不额外打分P接口，减少采集请求量
             const knownSingle = Number(it.videos) === 1;
@@ -3926,8 +3938,8 @@ app.whenReady().then(async () => {
               : [full];
             let units = allUnits;
             if (skipExisting) {
-              const dbParts = localPartSet(it.awemeId);
-              const diskSet = diskParts ? diskParts.get(String(it.awemeId)) : null;
+              const dbParts = skipDbParts || new Set();
+              const diskSet = skipDiskSet;
               const hasPart = (n) => {
                 const p = Number(n) || 0;
                 return dbParts.has(p) || (p === 1 && dbParts.has(0)) || !!(diskSet && (diskSet.has(p) || (p === 1 && diskSet.has(0))));

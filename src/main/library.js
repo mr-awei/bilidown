@@ -1258,7 +1258,7 @@ class Library {
   }
 
   static safeName(s) {
-    return String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return String(s || '').replace(/[\x00-\x1f\x7f\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   }
 
   // 文件名基础名：按模板生成（默认 %ID_%Desc），标题按 descLen 截断、可选去掉 # @ 符号
@@ -1266,7 +1266,7 @@ class Library {
     const tpl = String(opts.tpl || '%ID_%Desc');
     const d = new Date(item.createTime || Date.now());
     const p2 = (n) => String(n).padStart(2, '0');
-    let desc = String(item.desc || item.title || '').replace(/\r?\n/g, ' ').trim();
+    let desc = String(item.desc || item.title || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim();
     if (opts.strip !== false) desc = desc.replace(/[#@]/g, ' ');
     desc = desc.replace(/\s+/g, ' ').trim();
     const len = Math.max(0, Math.min(200, opts.descLen === undefined ? 88 : Number(opts.descLen) || 0));
@@ -1280,7 +1280,7 @@ class Library {
       Digg: item.likes || 0, Comment: item.comments || 0, Collect: item.collects || 0, Share: item.shares || 0,
     };
     let s = tpl.replace(/%(ID|Desc|Author|Date|date|Year|year|Month|Day|Time|Hour|Min|Sec|Ratio|Digg|Comment|Collect|Share)/g, (_, k) => String(map[k]));
-    s = s.replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '');
+    s = s.replace(/[\x00-\x1f\x7f\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '');
     return s.slice(0, 110) || awemeId;
   }
 
