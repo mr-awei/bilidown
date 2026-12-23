@@ -136,7 +136,11 @@ window.idy.onLibraryReloaded((p) => {
     }).catch(() => { });
   }
   // 播放中只刷新后台数据，不重建页面，否则原生画面会闪一下
-  if (!playerWork) renderRoute();
+  // 采集页/单作者采集列表自己有定时刷新；后台 library:reloaded（收藏同步回填、封面补齐、下载落库）时
+  // 重建页面会把用户手动取消勾选的作者全部重置回勾选状态，导致下一次「开始采集」误采。
+  const routeNow = String(location.hash || '').split('?')[0];
+  const selfRefreshing = routeNow === '#/collect' || routeNow.startsWith('#/collect-author/');
+  if (!playerWork && !selfRefreshing) renderRoute();
   if (p && p.reason === 'cache') toast('缓存已清理，正在重新加载');
   else if (p && p.reason === 'reconcile' && p.auto) {
     toast(p.missing ? `已自动隐藏 ${p.missing} 条外部删除或移动的视频` : '文件状态已自动恢复');
