@@ -77,9 +77,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     try {
       if (win && !win.isDestroyed()) {
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
+        // 必须走 showMainWindow：否则从托盘隐藏后再次双击图标，hostMinimized 一直为 true，
+        // 画面窗口永远不显示，表现为有声无画
+        showMainWindow();
       } else if (lib) {
         // 上一次启动可能中途挂了、留下一个没有窗口的进程：这时补一个窗口，而不是装死
         createWindow();
@@ -4570,7 +4570,7 @@ app.whenReady().then(async () => {
   ipcMain.on('mini:close', () => { if (miniWin) miniWin.close(); });
   ipcMain.on('mini:expand', (_e, id) => {
     if (miniWin) miniWin.close();
-    if (win) { win.show(); win.focus(); win.webContents.send('mini:expand', id); }
+    if (win) { showMainWindow(); win.webContents.send('mini:expand', id); }
   });
   ipcMain.on('win:min', () => {
     if (!win) return;
