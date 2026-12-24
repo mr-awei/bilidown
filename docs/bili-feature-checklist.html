@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bilidown 功能核对清单 v0.2.4</title>
+<title>bilidown 功能核对清单 v0.2.6</title>
 <style>
   :root{--ink:#111;--sub:#555;--line:#d9d9d9;--soft:#f6f6f6;--green:#137333;--amber:#9a6700;--red:#b42318}
   *{box-sizing:border-box}
@@ -49,7 +49,7 @@
 <body>
 <header>
   <h1>bilidown 功能核对清单</h1>
-  <div class="sub">对照 v0.2.4 源码整理 · 2026-12-23 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
+  <div class="sub">对照 v0.2.6 源码整理 · 2026-12-24 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
   <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -113,7 +113,7 @@ const FEATURES = [
   { id:'e08', cat:'extra', title:'按 UP 主 / 年 / 季度归档', desc:'默认 <素材根>/<UP主>/<年份>年/第N季度/。', status:'have', note:'按年、按季度开关可关；链接|别名可覆盖一级目录。', src:'main.js dirFor / library.js' },
 
   { id:'l01', cat:'library', title:'本地素材扫描与监听', desc:'视频/图片扫描，按作者/年份/季度/合集聚合；可取消。', status:'part', note:'文件监听 8 秒 debounce + 90 秒冷却，仅 Win/macOS；另有可选 30 分钟定时增量扫描。', src:'library.js scan / main.js armWatcher' },
-  { id:'l02', cat:'library', title:'首页在线推荐 / 本地片库与搜索', desc:'首页默认 B 站官方推荐流（过滤广告、在线播放）；片库/排行/收藏等本地虚拟滚动，搜索视频与 UP 主，支持历史搜索。', status:'have', note:'VirtualFeed 空结果有明确空态；左侧导航为首页/片库/排行/UP主。', src:'feed.js / pages-browse.js' },
+  { id:'l02', cat:'library', title:'首页在线推荐 / 本地视频与搜索', desc:'首页默认 B 站官方推荐流（过滤广告、在线播放）；本地/热门/收藏等本地虚拟滚动，搜索视频与 UP 主，支持历史搜索。', status:'have', note:'VirtualFeed 空结果有明确空态；左侧导航为首页/本地/热门/UP主/统计。', src:'feed.js / pages-browse.js' },
   { id:'l03', cat:'library', title:'B 站风格作品页与播放器', desc:'mpv gpu-next D3D11 + 硬解 + 缓存 + -16 LUFS；作品页元信息/互动/弹幕栏/视频选集/上一个下一个/在B站打开/画质音质/CC/在线弹幕。', status:'have', note:'mpv 使用独立画面窗口 + 透明交互浮层；滚动时画面按视口裁剪；不可用时回退内置 video。', src:'mpv.js / mpv-video.js / timeline.js / player.js' },
   { id:'l04', cat:'library', title:'进度条悬停预览图', desc:'鼠标移到哪个时间点就显示对应时间点缩略图；本地按毫秒 ffmpeg 抽帧（80ms 防抖、新请求取消旧抽帧、80 条缓存），在线由主进程带正确 Referer 拉 B 站 videoshot 雪碧图并转 dataURL；mpv 浮层同步。', status:'have', note:'加载中或拿不到有效图时只显示时间气泡，不再显示黑色空块；移出/拖动/切换作品/关闭播放器隐藏。', src:'ui.js vpHoverRatio / main.js previewJob & online:videoshot / mpv-surface.html' },
   { id:'l05', cat:'library', title:'小窗 / 字幕 / 音轨 / 转码', desc:'独立无边框置顶小窗、字幕/弹幕/音轨切换、转码生成兼容 MP4。', status:'part', note:'在线视频不支持小窗、截帧、GIF；本地作品页评论按钮按需求隐藏。', src:'main.js / timeline.js / mini.html' },
@@ -198,7 +198,7 @@ $('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾
 $('#exportBtn').onclick = async () => {
   const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `[${f.id}] ${f.title}（${STATUS[f.status]}）${f.note ? ' - ' + f.note : ''}`);
   if (!rows.length) return toast('还没有勾选任何功能');
-  const text = `bilidown v0.2.4 勾选清单（${rows.length} 项）\n` + rows.join('\n');
+  const text = `bilidown v0.2.6 勾选清单（${rows.length} 项）\n` + rows.join('\n');
   try { await navigator.clipboard.writeText(text); toast('已复制勾选清单'); }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('已复制勾选清单'); }
 };

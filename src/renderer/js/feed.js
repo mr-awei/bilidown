@@ -43,6 +43,9 @@ function bindListFilterBar(root, onChange) {
 
 // VirtualFeed 虚拟信息流：首页 / 精选 / 收藏页
 // 由 app.js 按原顺序拆出，加载顺序不可调换（见 index.html）。
+// 同一 #page 只允许一个活跃实例：作者页等内部刷新会直接重绘而不经过 renderRoute，
+// 旧实例若不解绑 scroll 监听，滚动时会把旧卡片重新 append 回新 #vgrid，与新卡片同坐标叠字。
+const ACTIVE_FEEDS = new Set();
 class VirtualFeed {
   constructor(pageEl, opt) {
     this.page = pageEl;
@@ -66,8 +69,12 @@ class VirtualFeed {
       if (this.scrollRaf || this.destroyed) return;
       this.scrollRaf = requestAnimationFrame(() => { this.scrollRaf = 0; this.scroll(); });
     };
-    // 复用同一 #vgrid 重新建 feed（首页“换一批”）时先清掉旧卡片，否则旧节点不在新 feed 的 rendered 表里，
-    // 会永久残留并与新卡片叠在同一位置，刷新几次就出现文字/封面重叠花屏
+    // 接管同一 #page 前先彻底销毁旧实例（解绑滚动监听 + 移除旧卡片），
+    // 只清 #vgrid 不够：旧实例仍在滚动时把 rendered 里的旧节点 append 回来
+    for (const old of ACTIVE_FEEDS) {
+      if (old.page === pageEl) old.destroy();
+    }
+    ACTIVE_FEEDS.add(this);
     const oldGrid = pageEl.querySelector('#vgrid');
     if (oldGrid) oldGrid.innerHTML = '';
     pageEl.addEventListener('scroll', this.onScroll, { passive: true });
@@ -75,6 +82,7 @@ class VirtualFeed {
   }
   destroy() {
     this.destroyed = true;
+    ACTIVE_FEEDS.delete(this);
     if (this.scrollRaf) { cancelAnimationFrame(this.scrollRaf); this.scrollRaf = 0; }
     this.page.removeEventListener('scroll', this.onScroll);
     for (const el of this.rendered.values()) { try { el.remove(); } catch { } }
@@ -252,6 +260,17 @@ class VirtualFeed {
         vgrid.appendChild(el);
         this.rendered.set(w.id, el);
       }
+      // 复用节点时同步标题与分P列表：同一 id 的数据可能已更新（如标题修正、新增分P）
+      const rawText = cleanTitleText(w.desc || w.title);
+      const baseText = Number(w.partCount) > 1 ? stripPartSuffix(rawText) : rawText.replace(/\s*_\s*P\d+\s*$/i, '');
+      const text = cleanTitleText(baseText) || '无标题';
+      const descEl = el.querySelector('.card-desc');
+      if (descEl && descEl.dataset.text !== text) {
+        descEl.dataset.text = text;
+        descEl.innerHTML = hy(text);
+      }
+      if (Array.isArray(w.partIds) && w.partIds.length > 1) el.dataset.partIds = w.partIds.join(',');
+      else delete el.dataset.partIds;
       const row = Math.floor(i / this.cols), col = i % this.cols;
       el.style.width = this.cellW + 'px';
       el.style.left = (col * (this.cellW + this.gap)) + 'px';

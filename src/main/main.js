@@ -1186,7 +1186,7 @@ app.whenReady().then(async () => {
   });
 
   // ---------- 存储分析 ----------
-  rpc('storage:stats', () => lib.storageStats());
+  rpc('storage:stats', (_e, force) => lib.storageStats(!!force));
   // 查重要跑几万次文件读取，必须登记成任务、给出进度、允许取消，否则界面像卡死
   rpc('storage:duplicates', async (e) => {
     const task = taskStart('dedup', '检测重复文件', { cancelable: true });

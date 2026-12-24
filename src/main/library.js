@@ -930,7 +930,7 @@ class Library {
     return null;
   }
 
-  listWorks({ offset = 0, limit = 40, sort = 'new', authorId = null, kind = null, mixId = null, res = null, dur = null, year = null } = {}) {
+  listWorks({ offset = 0, limit = 40, sort = 'new', authorId = null, kind = null, mixId = null, res = null, dur = null, year = null, groupParts = true } = {}) {
     const where = ["w.status='ok'"];
     const args = [];
     if (authorId) { where.push('w.author_id=?'); args.push(authorId); }
@@ -942,15 +942,38 @@ class Library {
       : sort === 'hot'
         ? '(COALESCE(w.dy_plays,0) + COALESCE(w.dy_likes,0) * 5 + COALESCE(w.dy_collects,0) * 8) DESC, COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, w.id'
         : (sort === 'old' ? 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) ASC, w.id' : 'COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, w.id');
-    const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`)
-      .all(...args, limit, offset);
-    return rows.map((w) => ({ ...mapWork(w), pinned: !!(w.dy_top || w.pin_at > 0), dyTop: !!w.dy_top, userPin: !!w.pin_at }));
+    let rows;
+    if (groupParts) {
+      // 在分页前按稿件聚合：同一 BV 的多个本地分P只出一张卡片（取最小分P作代表），
+      // 避免同一视频占多个卡片，也避免分P被分页边界拆到两页。
+      const key = partGroupKeySql('w');
+      const pno = workPartNoSql('w');
+      rows = this.db.prepare(`WITH filtered AS (SELECT w.* FROM work w WHERE ${where.join(' AND ')}),
+        groups AS (SELECT ${key} AS gkey, COUNT(*) AS part_count, GROUP_CONCAT(w.id) AS part_ids FROM filtered w GROUP BY gkey),
+        ranked AS (SELECT w.*, g.part_count AS part_count, g.part_ids AS part_ids,
+          ROW_NUMBER() OVER (PARTITION BY ${key}
+            ORDER BY (CASE WHEN ${pno}>0 THEN 0 ELSE 1 END), ${pno}, w.id) AS rn
+          FROM filtered w JOIN groups g ON g.gkey=${key})
+        SELECT w.* FROM ranked w WHERE w.rn=1 ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset);
+    } else {
+      rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`)
+        .all(...args, limit, offset);
+    }
+    return rows.map((w) => {
+      const out = { ...mapWork(w), pinned: !!(w.dy_top || w.pin_at > 0), dyTop: !!w.dy_top, userPin: !!w.pin_at };
+      if (Number(w.part_count) > 1) {
+        out.partCount = Number(w.part_count);
+        out.partIds = String(w.part_ids || '').split(',').filter(Boolean);
+      }
+      return out;
+    });
   }
 
   listFeatured(limit = 40, offset = 0) {
     const rows = this.db.prepare(`
       WITH ranked AS (
-        SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.author_id ORDER BY COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC) rn
+        SELECT w.*, ROW_NUMBER() OVER (PARTITION BY w.author_id, ${partGroupKeySql('w')}
+          ORDER BY COALESCE(NULLIF(w.dy_create_time,0),w.created_at) DESC, ${workPartNoSql('w')}, w.id) rn
         FROM work w WHERE w.status='ok'
       )
       SELECT * FROM ranked WHERE rn<=4 ORDER BY COALESCE(NULLIF(dy_create_time,0),created_at) DESC LIMIT ? OFFSET ?`).all(limit, offset);
@@ -977,9 +1000,21 @@ class Library {
         FROM work w WHERE ${where.join(' AND ')})
         SELECT w.id AS id, ${wt} AS wt FROM ranked w LEFT JOIN watch h ON h.work_id=w.id WHERE w.rn<=4`).all(...fargs, ...wtArgs);
     } else {
-      rows = this.db.prepare(`SELECT w.id AS id, ${wt} AS wt FROM work w LEFT JOIN watch h ON h.work_id=w.id
+      rows = this.db.prepare(`SELECT w.id AS id, w.douyin_id AS douyin_id, w.filename AS filename, ${wt} AS wt FROM work w LEFT JOIN watch h ON h.work_id=w.id
         WHERE ${where.join(' AND ')}`).all(...wtArgs, ...fargs);
     }
+    // 首页推荐按稿件去重：同一 BV 的多个分P只留最小分P，避免重复封面/标题刷屏
+    const byBv = new Map();
+    for (const r of rows) {
+      const k = r.douyin_id || ('row:' + r.id);
+      const prev = byBv.get(k);
+      const pn = workPartNo(r);
+      if (!prev || (pn > 0 && (!prev._pn || pn < prev._pn))) {
+        r._pn = pn;
+        byBv.set(k, r);
+      }
+    }
+    rows = [...byBv.values()];
     const keyed = rows.map((r) => [Math.pow(Math.random(), 1 / Math.max(r.wt, 0.001)), r.id]);
     keyed.sort((a, b) => b[0] - a[0]);
     const feedId = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -1154,7 +1189,7 @@ class Library {
       const run = (matchSql, matchArgs) => {
         const where = `${matchSql} AND w.status='ok' ${kind ? 'AND w.kind=?' : ''} ${scope} ${onlySql}`;
         const args = [...matchArgs, ...(kind ? [kind] : []), ...scArgs];
-        const total = this.db.prepare(`SELECT COUNT(*) n FROM work w WHERE ${where}`).get(...args).n;
+        const total = this.db.prepare(`SELECT COUNT(DISTINCT ${partGroupKeySql('w')}) n FROM work w WHERE ${where}`).get(...args).n;
         const rows = this.db.prepare(`SELECT w.* FROM work w WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
           .all(...args, Math.max(1, limit), Math.max(0, offset));
         return { total, rows };
@@ -1178,7 +1213,7 @@ class Library {
       const collections = authorId ? [] : this.db.prepare(`SELECT c.id,c.name,c.kind,(SELECT COUNT(*) FROM collection_item i WHERE i.collection_id=c.id) n
         FROM collection c WHERE c.name LIKE ? LIMIT 12`).all(like)
         .map((c) => ({ id: c.id, name: c.name, kind: c.kind, count: c.n }));
-      return { total, items: rows.map(mapWork), authors, collections, offset, limit };
+      return { total, items: collapseWorkParts(rows.map(mapWork)), authors, collections, offset, limit };
     } catch (e) {
       return { total: 0, items: [], error: e.message, authors: [], collections: [] };
     }
@@ -3415,19 +3450,60 @@ class Library {
     };
   }
 
-  // ---------- 存储分析 ----------
-  // 同一份结果 60 秒内复用，反复打开存储页不再重扫整库
-  storageStats() {
+  // ---------- 存储分析 / 数据统计 ----------
+  // 同一份结果 60 秒内复用，反复打开存储页/统计页不再重扫整库
+  async storageStats(force = false) {
     const now = Date.now();
-    if (this.storageCache && now - this.storageCache.at < 60000) return this.storageCache.data;
-    const byKind = this.db.prepare(`SELECT kind, COUNT(*) n, COALESCE(SUM(size),0) bytes
+    if (!force && this.storageCache && now - this.storageCache.at < 60000) return this.storageCache.data;
+    const db = this.db;
+    const byKind = db.prepare(`SELECT kind, COUNT(*) n, COALESCE(SUM(size),0) bytes, COALESCE(SUM(duration_ms),0) durationMs
       FROM work WHERE status='ok' GROUP BY kind ORDER BY bytes DESC`).all();
-    const byAuthor = this.db.prepare(`SELECT author_name name, COUNT(*) n, COALESCE(SUM(size),0) bytes
-      FROM work WHERE status='ok' GROUP BY author_name ORDER BY bytes DESC LIMIT 20`).all();
-    const biggest = this.db.prepare(`SELECT id, author_name, title, kind, size FROM work
-      WHERE status='ok' ORDER BY size DESC LIMIT 20`).all();
-    const total = this.db.prepare("SELECT COUNT(*) n, COALESCE(SUM(size),0) bytes FROM work WHERE status='ok'").get();
-    const data = { total, byKind, byAuthor, biggest };
+    // 按 author_id 聚合（同名UP主不混账），名称取 author 表最新昵称
+    const authorSql = `SELECT w.author_id id, COALESCE(a.name, w.author_name) name, COUNT(*) n,
+        COALESCE(SUM(w.size),0) bytes, COALESCE(SUM(w.duration_ms),0) durationMs
+      FROM work w LEFT JOIN author a ON a.id=w.author_id
+      WHERE w.status='ok' GROUP BY w.author_id`;
+    const authorAll = db.prepare(authorSql).all();
+    const byAuthor = [...authorAll].sort((x, y) => y.bytes - x.bytes).slice(0, 20);
+    const byDuration = [...authorAll].sort((x, y) => y.durationMs - x.durationMs).slice(0, 20);
+    const byCount = [...authorAll].sort((x, y) => y.n - x.n).slice(0, 20);
+    const biggest = db.prepare(`SELECT id, author_id, author_name, title, kind, size, duration_ms AS durationMs
+      FROM work WHERE status='ok' ORDER BY size DESC LIMIT 20`).all();
+    const byDurationWork = db.prepare(`SELECT id, author_id, author_name, title, kind, size, duration_ms AS durationMs
+      FROM work WHERE status='ok' ORDER BY duration_ms DESC LIMIT 20`).all();
+    const total = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(size),0) bytes, COALESCE(SUM(duration_ms),0) durationMs
+      FROM work WHERE status='ok'`).get();
+    const byResolution = db.prepare(`SELECT CASE
+        WHEN COALESCE(width,0)=0 OR COALESCE(height,0)=0 THEN '未知'
+        WHEN width>=3840 OR height>=2160 THEN '4K 及以上'
+        WHEN width>=2560 OR height>=1440 THEN '2K'
+        WHEN width>=1920 OR height>=1080 THEN '1080P'
+        WHEN width>=1280 OR height>=720 THEN '720P'
+        ELSE '低于 720P' END bucket, COUNT(*) n, COALESCE(SUM(size),0) bytes
+      FROM work WHERE status='ok' GROUP BY bucket ORDER BY bytes DESC`).all();
+    const byYear = db.prepare(`SELECT COALESCE(NULLIF(year,0),0) year, COUNT(*) n, COALESCE(SUM(size),0) bytes
+      FROM work WHERE status='ok' GROUP BY year ORDER BY year DESC`).all();
+    const byMonth = db.prepare(`SELECT strftime('%Y-%m', created_at/1000, 'unixepoch', 'localtime') month,
+        COUNT(*) n, COALESCE(SUM(size),0) bytes
+      FROM work WHERE status='ok' AND created_at>0 GROUP BY month ORDER BY month DESC LIMIT 12`).all().reverse();
+    const watch = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(pos_ms),0) posMs, COALESCE(SUM(finished),0) finished FROM watch`).get();
+    const trash = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(size),0) bytes FROM work WHERE status='trash'`).get();
+    const cache = await this.cacheStats();
+    const fileSize = (p) => { try { return fs.statSync(p).size; } catch { return 0; } };
+    const dbBytes = fileSize(this.dbPath);
+    const walBytes = fileSize(this.dbPath + '-wal');
+    const app = { cache, dbBytes, walBytes, total: cache.total + dbBytes + walBytes };
+    let disk = null;
+    try {
+      if (this.sourceRoot && fs.existsSync(this.sourceRoot)) {
+        const st = fs.statfsSync(this.sourceRoot);
+        const free = Number(st.bavail) * Number(st.bsize);
+        const capacity = Number(st.blocks) * Number(st.bsize);
+        const used = Math.max(0, capacity - Number(st.bfree) * Number(st.bsize));
+        disk = { dir: this.sourceRoot, free, total: capacity, used };
+      }
+    } catch { disk = null; }
+    const data = { total, byKind, byAuthor, byDuration, byCount, biggest, byDurationWork, byResolution, byYear, byMonth, watch, trash, app, disk };
     this.storageCache = { at: now, data };
     return data;
   }
@@ -4119,6 +4195,45 @@ function workPartNo(w) {
   m = /\sP(\d+)(?=\s|$)/i.exec(String((w && (w.title || w.dy_desc)) || ''));
   return m ? Number(m[1]) || 0 : 0;
 }
+// 列表按稿件聚合用的 SQL 片段：无 BV 的本地文件各自独立，有 BV 的按 BV 归组
+function partGroupKeySql(a) {
+  return `CASE WHEN COALESCE(${a}.douyin_id,'')<>'' THEN ${a}.douyin_id ELSE 'row:'||${a}.id END`;
+}
+function workPartNoSql(a) {
+  const at = `(CASE WHEN instr(lower(${a}.filename),'_p')>0 THEN CAST(substr(${a}.filename,instr(lower(${a}.filename),'_p')+2) AS INTEGER) ELSE 0 END)`;
+  return `COALESCE(NULLIF(${at},0),999)`;
+}
+// 已查出的作品列表按稿件折叠多P，供搜索/分批列表复用
+function collapseWorkParts(rows) {
+  const out = [];
+  const index = new Map();
+  for (const r of (Array.isArray(rows) ? rows : [])) {
+    const key = r.douyinId ? String(r.douyinId) : '';
+    if (!key) { out.push(r); continue; }
+    const prev = index.get(key);
+    if (!prev) {
+      const copy = { ...r };
+      index.set(key, copy);
+      out.push(copy);
+    } else {
+      const ids = prev.partIds || (prev.partIds = [prev.id]);
+      ids.push(r.id);
+      const pn = Number(r.partNo) || 0;
+      const pp = Number(prev.partNo) || 0;
+      if (pn > 0 && (!pp || pn < pp)) {
+        Object.assign(prev, r, { partIds: ids });
+      }
+    }
+  }
+  for (const r of out) {
+    if (r.partIds && r.partIds.length > 1) {
+      r.partCount = r.partIds.length;
+      r.partIds = [...new Set(r.partIds)];
+      r.partCount = r.partIds.length;
+    } else delete r.partIds;
+  }
+  return out;
+}
 
 function mapWork(w) {
   return {
@@ -4141,4 +4256,4 @@ function mapWork(w) {
   };
 }
 
-module.exports = { Library, SOURCE_ROOT, DEFAULT_SOURCE_ROOT, parseName, cleanTitle, idOf, isInside };
+module.exports = { Library, SOURCE_ROOT, DEFAULT_SOURCE_ROOT, parseName, cleanTitle, idOf, isInside, collapseWorkParts };

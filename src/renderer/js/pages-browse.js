@@ -1597,7 +1597,7 @@ async function renderAuthor(id) {
       toast(`已全选 ${authorSel.ids.size} 条`);
       return;
     }
-    const ids = [...authorSel.ids];
+    const ids = expandPartIds([...authorSel.ids]);
     if (!ids.length) return toast('先勾选视频');
     if (act === 'newcol') {
       const name = await askText(`创建本地合集（将加入 ${ids.length} 条视频）`, { placeholder: '合集名称', hint: '只保存在本机，不会同步到B站；与B站同步合集分开显示' });

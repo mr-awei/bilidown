@@ -450,7 +450,7 @@ html[data-theme="light"]{--bg:#ffffff;--nav:#ffffff;--panel:#f6f7f8;--panel2:#f1
 .cov-bot{left:8px;right:8px;bottom:6px;gap:10px;font-size:12px;text-shadow:0 1px 2px rgba(0,0,0,.65)}
 .cov-bot .dur{margin-left:auto;background:none;padding:0;font-size:12px}
 .cstat{display:inline-flex;align-items:center;gap:3px}
-.card-info{padding:8px 2px 0}
+.card-info{padding:8px 2px 0;background:var(--bg)}
 .card-desc{color:#18191c;font-size:14px;font-weight:500;line-height:1.42;min-height:40px}
 .card-author{gap:5px;margin-top:6px;font-size:12px;color:#9499a0}
 .card-author .up{font-size:10px;line-height:14px;border:1px solid #9499a0;border-radius:3px;padding:0 3px;color:#9499a0}
@@ -459,6 +459,7 @@ html[data-theme="light"]{--bg:#ffffff;--nav:#ffffff;--panel:#f6f7f8;--panel2:#f1
 .badge.mix{background:rgba(0,0,0,.45);color:#fff}
 .badge.pin{background:#fb7299;color:#fff}
 .badge.album{background:#00aeec;color:#fff}
+.badge.part{background:rgba(0,170,236,.88);color:#fff}
 
 /* 作者主页：横幅 + 大圆头像 + 数据列 + 粉色标签页 */
 .banner{height:190px;background:#e3e5e7}

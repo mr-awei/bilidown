@@ -446,6 +446,117 @@ async function renderStorage() {
   $('#nearStopBtn').onclick = () => window.idy.nearDupCancel();
 }
 
+/* ---------- 数据统计 ---------- */
+async function renderStats(force = false) {
+  const epoch = ROUTE_EPOCH;
+  const s = await window.idy.storageStats(!!force).catch(() => null);
+  if (!routeAlive(epoch)) return;
+  if (!s) { $('#page').innerHTML = `<div class="empty"><div class="big">!</div>数据统计读取失败</div>`; return; }
+  const span = (ms) => {
+    ms = Number(ms || 0);
+    if (!ms) return '0 分钟';
+    const h = ms / 3600000;
+    if (h >= 1) return (h >= 100 ? Math.round(h) : h.toFixed(1).replace(/\.0$/, '')) + ' 小时';
+    return Math.max(1, Math.round(ms / 60000)) + ' 分钟';
+  };
+  const barPct = (v, max) => Math.max(2, Math.round((Number(v) || 0) / Math.max(1, Number(max) || 0) * 100));
+  const totalBytes = Number(s.total.bytes) || 0;
+  const videoN = Number(s.total.n) || 0;
+  const totalDur = Number(s.total.durationMs) || 0;
+  const app = s.app || { cache: {}, dbBytes: 0, walBytes: 0, total: 0 };
+  const appBytes = Number(app.total) || 0;
+  const allBytes = totalBytes + appBytes;
+  const avgBytes = videoN ? totalBytes / videoN : 0;
+  const avgDur = videoN ? totalDur / videoN : 0;
+  const disk = s.disk;
+  const free = disk ? Number(disk.free) || 0 : 0;
+  const estN = disk && avgBytes > 0 ? Math.floor(free / avgBytes) : 0;
+  const estMs = estN * avgDur;
+  const cache = app.cache || {};
+  const trash = s.trash || { n: 0, bytes: 0 };
+  const watch = s.watch || { n: 0, posMs: 0, finished: 0 };
+  const authorRow = (a, val, max, valText) => `<div class="bar-row" style="grid-template-columns:140px 1fr 150px">
+      <span ${a.id ? `data-author="${esc(a.id)}"` : ''} title="${esc(a.name || '未知UP主')}" style="cursor:${a.id ? 'pointer' : 'default'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name || '未知UP主')}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${barPct(val, max)}%"></div></div>
+      <span style="text-align:right">${valText}</span></div>`;
+  const distRow = (label, val, max, valText) => `<div class="bar-row" style="grid-template-columns:100px 1fr 150px">
+      <span>${esc(label)}</span><div class="bar-track"><div class="bar-fill" style="width:${barPct(val, max)}%"></div></div>
+      <span style="text-align:right">${valText}</span></div>`;
+  const topList = (items, valFn) => items.length
+    ? items.slice(0, 10).map((w) => `<div class="hc-row" style="padding:7px 0">
+        <span class="k" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(w.title || '')}">${esc(w.title || '无标题')}<span class="muted" style="margin-left:6px;font-size:11px">${esc(w.author_name || '')}</span></span>
+        <span class="v" style="flex:0 0 auto;text-align:right">${valFn(w)}</span>
+        <button class="btn sm ghost" data-work="${esc(w.id)}">播放</button></div>`).join('')
+    : '<div class="muted">暂无</div>';
+
+  const maxByBytes = Math.max(1, ...(s.byAuthor || []).map((a) => a.bytes || 0));
+  const maxByDur = Math.max(1, ...(s.byDuration || []).map((a) => a.durationMs || 0));
+  const maxByCount = Math.max(1, ...(s.byCount || []).map((a) => a.n || 0));
+  const resList = (s.byResolution || []);
+  const maxRes = Math.max(1, ...resList.map((r) => r.bytes || 0));
+  const years = (s.byYear || []).filter((y) => y.year > 0).slice(0, 10);
+  const maxYear = Math.max(1, ...years.map((y) => y.bytes || 0));
+  const months = s.byMonth || [];
+  const maxMonth = Math.max(1, ...months.map((m) => m.bytes || 0));
+  const kinds = (s.byKind || []).map((k) => ({ ...k, label: k.kind === 'video' ? '视频' : (k.kind === 'audio' ? '音频' : (k.kind || '其他')) }));
+  const maxKind = Math.max(1, ...kinds.map((k) => k.bytes || 0));
+
+  $('#page').innerHTML = pageShell('数据统计', '存储占用 / 磁盘剩余 / 作者与内容排行', '<button class="btn sm ghost" id="stRefresh">刷新</button>') +
+    `<div class="pg">
+      <div class="stat-grid-lg">
+        <div class="cell"><b>${fmtBytes(allBytes)}</b><span>软件总占用 · 素材 ${fmtBytes(totalBytes)} + 应用数据 ${fmtBytes(appBytes)}</span></div>
+        <div class="cell"><b>${disk ? fmtBytes(free) : '--'}</b><span>${disk ? `素材盘剩余 · 盘总 ${fmtBytes(disk.total)}，已用 ${Math.round(disk.used / Math.max(1, disk.total) * 100)}%` : '素材盘不可读（目录不存在或未连接）'}</span></div>
+        <div class="cell"><b>${disk ? fmtBytes(free) : '--'}</b><span>可无损新增存储 · 不删现有文件，按平均每条 ${fmtBytes(avgBytes)} 约可再存 ${fmtCount(estN)} 条（${span(estMs)}）</span></div>
+        <div class="cell"><b>${fmtCount(videoN)} 条</b><span>本地视频 · 总时长 ${span(totalDur)}，平均 ${span(avgDur)}/条</span></div>
+      </div>
+      <div class="panel">
+        <div class="panel-hd"><span class="t">存储构成</span><span class="s">素材目录：${esc(disk ? disk.dir : (STATE.sourceRoot || '未设置'))}</span></div>
+        <div class="panel-bd" style="padding-top:2px">
+          ${disk ? `<div class="bar-row" style="grid-template-columns:110px 1fr 210px"><span>素材盘容量</span><div class="bar-track"><div class="bar-fill" style="width:${barPct(disk.used, disk.total)}%"></div></div><span style="text-align:right">已用 ${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}</span></div>` : ''}
+          <div class="hc-row"><span class="k">本地视频素材</span><span class="v">${fmtBytes(totalBytes)} · ${fmtCount(videoN)} 条 · 占软件总占用 ${allBytes ? Math.round(totalBytes / allBytes * 100) : 0}%</span></div>
+          <div class="hc-row"><span class="k">缩略图缓存</span><span class="v">${fmtBytes((cache.thumbs || {}).bytes)} · ${fmtCount((cache.thumbs || {}).count || 0)} 个文件</span></div>
+          <div class="hc-row"><span class="k">头像缓存</span><span class="v">${fmtBytes((cache.avatars || {}).bytes)} · ${fmtCount((cache.avatars || {}).count || 0)} 个文件</span></div>
+          <div class="hc-row"><span class="k">转码缓存</span><span class="v">${fmtBytes((cache.transcode || {}).bytes)} · ${fmtCount((cache.transcode || {}).count || 0)} 个文件</span></div>
+          <div class="hc-row"><span class="k">数据库（含 WAL）</span><span class="v">${fmtBytes((app.dbBytes || 0) + (app.walBytes || 0))}</span></div>
+          <div class="hc-row"><span class="k">回收站记录</span><span class="v muted">${fmtCount(trash.n || 0)} 条 · ${fmtBytes(trash.bytes || 0)}（只改索引，不占额外空间）</span></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="panel"><div class="panel-hd"><span class="t">占用存储最多的UP主</span><span class="s">前 10 位</span></div>
+          <div class="bars" style="padding:10px 18px 16px">${(s.byAuthor || []).slice(0, 10).map((a) => authorRow(a, a.bytes, maxByBytes, `${fmtBytes(a.bytes)} · ${fmtCount(a.n)} 条`)).join('') || '<div class="muted">暂无</div>'}</div></div>
+        <div class="panel"><div class="panel-hd"><span class="t">视频时长最多的UP主</span><span class="s">前 10 位</span></div>
+          <div class="bars" style="padding:10px 18px 16px">${(s.byDuration || []).slice(0, 10).map((a) => authorRow(a, a.durationMs, maxByDur, `${span(a.durationMs)} · ${fmtCount(a.n)} 条`)).join('') || '<div class="muted">暂无</div>'}</div></div>
+        <div class="panel"><div class="panel-hd"><span class="t">作品数最多的UP主</span><span class="s">前 10 位</span></div>
+          <div class="bars" style="padding:10px 18px 16px">${(s.byCount || []).slice(0, 10).map((a) => authorRow(a, a.n, maxByCount, `${fmtCount(a.n)} 条 · ${fmtBytes(a.bytes)}`)).join('') || '<div class="muted">暂无</div>'}</div></div>
+        <div class="panel"><div class="panel-hd"><span class="t">清晰度分布</span><span class="s">按占用空间</span></div>
+          <div class="bars" style="padding:10px 18px 16px">${resList.map((r) => distRow(r.bucket, r.bytes, maxRes, `${fmtBytes(r.bytes)} · ${fmtCount(r.n)} 条`)).join('') || '<div class="muted">暂无</div>'}</div></div>
+      </div>
+      <div class="grid-2">
+        <div class="panel"><div class="panel-hd"><span class="t">年份分布</span><span class="s">按发布年份 · 占用空间</span></div>
+          <div class="bars" style="padding:10px 18px 16px">${years.map((y) => distRow(y.year + ' 年', y.bytes, maxYear, `${fmtBytes(y.bytes)} · ${fmtCount(y.n)} 条`)).join('') || '<div class="muted">暂无年份数据</div>'}</div></div>
+        <div class="panel"><div class="panel-hd"><span class="t">最近入库</span><span class="s">近 12 个月 · 占用空间</span></div>
+          <div class="bars" style="padding:10px 18px 16px">${months.map((m) => distRow(m.month, m.bytes, maxMonth, `${fmtBytes(m.bytes)} · ${fmtCount(m.n)} 条`)).join('') || '<div class="muted">暂无入库记录</div>'}</div></div>
+      </div>
+      <div class="panel"><div class="panel-hd"><span class="t">类型分布</span></div>
+        <div class="bars" style="padding:10px 18px 16px">${kinds.map((k) => distRow(k.label, k.bytes, maxKind, `${fmtBytes(k.bytes)} · ${fmtCount(k.n)} 条 · ${span(k.durationMs)}`)).join('') || '<div class="muted">暂无</div>'}</div></div>
+      <div class="grid-2">
+        <div class="panel"><div class="panel-hd"><span class="t">时长最长的视频</span><span class="s">前 10 条</span></div>
+          <div class="panel-bd" style="padding-top:2px">${topList(s.byDurationWork || [], (w) => `${span(w.durationMs)} · ${fmtBytes(w.size)}`)}</div></div>
+        <div class="panel"><div class="panel-hd"><span class="t">体积最大的视频</span><span class="s">前 10 条</span></div>
+          <div class="panel-bd" style="padding-top:2px">${topList(s.biggest || [], (w) => `${fmtBytes(w.size)} · ${span(w.durationMs)}`)}</div></div>
+      </div>
+      <div class="panel"><div class="panel-hd"><span class="t">观看统计</span></div>
+        <div class="panel-bd" style="padding-top:2px">
+          <div class="hc-row"><span class="k">已观看时长</span><span class="v">${span(watch.posMs)}</span></div>
+          <div class="hc-row"><span class="k">看过视频</span><span class="v">${fmtCount(watch.n)} 条</span></div>
+          <div class="hc-row"><span class="k">已看完</span><span class="v">${fmtCount(watch.finished)} 条 · 看完率 ${watch.n ? Math.round((watch.finished / watch.n) * 100) : 0}%</span></div>
+        </div>
+      </div>
+      <div class="muted" style="font-size:11px;margin:4px 0 12px">统计范围：本地素材索引（status=ok）与应用数据目录；磁盘剩余取素材根目录所在分区实时值，缓存类数据 60 秒内复用。</div>
+    </div>`;
+  $('#stRefresh').onclick = () => renderStats(true);
+}
+
 /* ---------- 数据体检 ---------- */
 async function renderHealth() {
   const epoch = ROUTE_EPOCH;

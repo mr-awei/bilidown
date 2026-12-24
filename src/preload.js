@@ -75,7 +75,7 @@ contextBridge.exposeInMainWorld('idy', {
   setSecOnly: (id, sec) => ipcRenderer.invoke('author:setSecOnly', id, sec),
   dyFillAvatars: () => ipcRenderer.invoke('repair:fillAvatars'),
   openVideo: (id) => ipcRenderer.invoke('pins:openVideo', id),
-  storageStats: () => ipcRenderer.invoke('storage:stats'),
+  storageStats: (force) => ipcRenderer.invoke('storage:stats', !!force),
   storageDuplicates: () => ipcRenderer.invoke('storage:duplicates'),
   nearDupStats: () => ipcRenderer.invoke('storage:nearDupStats'),
   nearDup: () => ipcRenderer.invoke('storage:nearDup'),

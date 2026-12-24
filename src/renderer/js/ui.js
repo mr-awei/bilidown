@@ -215,7 +215,7 @@ function selRangeTo(id) {
 }
 async function selAction(act) {
   const epoch = ROUTE_EPOCH;
-  const ids = [...SEL.ids];
+  const ids = expandPartIds([...SEL.ids]);
   if (act === 'clear') { SEL.ids.clear(); SEL.on = false; lastSelId = null; selBar(); paintSel(); return; }
   if (!ids.length) return toast('先选视频');
   if (act === 'pin' || act === 'unpin') {

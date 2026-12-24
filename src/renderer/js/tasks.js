@@ -169,7 +169,7 @@ async function renderRoute() {
   ROUTE_EPOCH = token;
   const hash = location.hash || '#/home';
   const route = hash.split('?')[0];
-  if (route === '#/featured') { location.hash = '#/home'; return; }   // 精选并入片库，旧入口/托盘跳转统一回片库
+  if (route === '#/featured') { location.hash = '#/home'; return; }   // 精选并入本地视频，旧入口/托盘跳转统一回本地视频
   HY = '';
   const si = $('#searchInput');
   if (si) si.placeholder = '搜索你感兴趣的视频';
@@ -177,7 +177,7 @@ async function renderRoute() {
     : (route.startsWith('#/col/') || route.startsWith('#/mix/')) ? '#/collections' : route;
   $$('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.route === railRoute));
   // 左侧导航直达的一级页不需要返回；只有详情/子页才显示
-  const TOP_ROUTES = ['#/', '#/bhome', '#/home', '#/hot', '#/fav', '#/collections', '#/history', '#/authors', '#/me', '#/collect', '#/trash', '#/settings'];
+  const TOP_ROUTES = ['#/', '#/bhome', '#/home', '#/hot', '#/fav', '#/collections', '#/history', '#/authors', '#/stats', '#/me', '#/collect', '#/trash', '#/settings'];
   const rb = $('#railBack');
   if (rb) rb.classList.toggle('hidden', TOP_ROUTES.includes(route));
   $$('.top-tab').forEach((r) => r.classList.toggle('active', r.dataset.route === route));
@@ -208,6 +208,7 @@ async function renderRoute() {
   else if (route === '#/source') fn = renderSource;
   else if (route === '#/repair') fn = renderRepair;
   else if (route === '#/storage') fn = renderStorage;
+  else if (route === '#/stats') fn = renderStats;
   else if (route === '#/health') fn = renderHealth;
   else if (route === '#/trash') fn = renderTrash;
   else if (route === '#/dashboard') fn = renderDashboard;

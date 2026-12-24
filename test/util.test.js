@@ -6,7 +6,7 @@ const path = require('node:path');
 
 process.env.BILIDOWN_DATA_DIR = process.env.BILIDOWN_DATA_DIR || path.join(__dirname, '..', 'data');
 
-const { Library, parseName, cleanTitle, idOf, isInside } = require('../src/main/library');
+const { Library, parseName, cleanTitle, idOf, isInside, collapseWorkParts } = require('../src/main/library');
 const { isTopOf } = require('../src/main/bilibili');
 
 test('parseName 识别稿件 ID 与标题', () => {
@@ -47,4 +47,79 @@ test('标题中的控制字符不能进入文件名', () => {
   assert.equal(/[\x00-\x1f\x7f]/.test(base), false);
   assert.equal(/[\x00-\x1f\x7f]/.test(safe), false);
   assert.equal(base, 'BV1fv411A7FR_好不容易逛个超市，跳个舞吧！ Ring Ring Ring 听到你说嗨！');
+});
+
+test('collapseWorkParts 按稿件合并分P并保留最小分P作代表', () => {
+  const rows = [
+    { id: 'p2', douyinId: 'BV1', partNo: 2, title: 'T_P2' },
+    { id: 'solo', douyinId: '', partNo: 0, title: 'Solo' },
+    { id: 'p1', douyinId: 'BV1', partNo: 1, title: 'T_P1' },
+    { id: 'p3', douyinId: 'BV1', partNo: 3, title: 'T_P3' },
+  ];
+  const out = collapseWorkParts(rows);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].id, 'p1');
+  assert.equal(out[0].partCount, 3);
+  assert.deepEqual(out[0].partIds, ['p2', 'p1', 'p3']);
+  assert.equal(out[1].id, 'solo');
+  assert.equal(out[1].partIds, undefined);
+});
+
+test('listWorks 分页前按稿件聚合，同一视频的多分P只出现一张卡片', () => {
+  const dir = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'bili-parts-'));
+  const lib = new Library(dir);
+  const base = {
+    author_id: 'a1', author_name: 'UP', kind: 'video', rel_path: 'UP/1.mp4', abs_path: 'F:/UP/1.mp4',
+    created_at: 1000, status: 'ok',
+  };
+  const ins = lib.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,filename,rel_path,abs_path,created_at,status)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+  for (const [id, pno] of [['p1', 1], ['p2', 2], ['p3', 3], ['s1', 0]]) {
+    ins.run(id, base.author_id, base.author_name, pno ? 'BV1' : '', base.kind,
+      pno ? `标题 P${pno} 分P名_P${pno}` : '单P', `BV1_标题 P${pno} 分P名_P${pno}.mp4`,
+      base.rel_path, base.abs_path, base.created_at, base.status);
+  }
+  const all = lib.listWorks({ limit: 1, offset: 0 });
+  assert.equal(all.length, 1);
+  assert.equal(all[0].partCount, 3);
+  assert.equal(all[0].partIds.length, 3);
+  const second = lib.listWorks({ limit: 1, offset: 1 });
+  assert.equal(second.length, 1);
+  assert.equal(second[0].id, 's1');
+  lib.db.close();
+  require('node:fs').rmSync(dir, { recursive: true, force: true });
+});
+
+test('storageStats 汇总总占用、磁盘剩余、作者存储与时长排行', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-stats-'));
+  const dataDir = path.join(root, 'data');
+  const sourceRoot = path.join(root, 'lib');
+  fs.mkdirSync(dataDir); fs.mkdirSync(sourceRoot);
+  const lib = new Library(dataDir, { sourceRoot });
+  lib.db.prepare('INSERT INTO author(id,name,dir_rel) VALUES(?,?,?)').run('a1', '甲', '甲');
+  lib.db.prepare('INSERT INTO author(id,name,dir_rel) VALUES(?,?,?)').run('a2', '乙', '乙');
+  const ins = lib.db.prepare(`INSERT INTO work(id,author_id,author_name,kind,title,rel_path,abs_path,size,duration_ms,width,height,year,created_at,status)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  ins.run('w1', 'a1', '旧名甲', 'video', '大文件', '甲/1.mp4', 'x', 4000, 7200000, 3840, 2160, 2025, 1766500000000, 'ok');
+  ins.run('w2', 'a1', '旧名甲', 'video', '短', '甲/2.mp4', 'x', 1000, 60000, 1920, 1080, 2025, 1766500000000, 'ok');
+  ins.run('w3', 'a2', '乙', 'video', '长', '乙/1.mp4', 'x', 2000, 9000000, 1280, 720, 2024, 1766500000000, 'ok');
+  ins.run('w4', 'a2', '乙', 'video', '回收站', '乙/2.mp4', 'x', 9999, 1000, 1920, 1080, 2024, 1766500000000, 'trash');
+  const s = await lib.storageStats(true);
+  assert.equal(s.total.n, 3);
+  assert.equal(s.total.bytes, 7000);
+  assert.equal(s.total.durationMs, 16260000);
+  assert.equal(s.byAuthor[0].id, 'a1');
+  assert.equal(s.byAuthor[0].name, '甲');          // 取 author 表最新昵称
+  assert.equal(s.byAuthor[0].bytes, 5000);
+  assert.equal(s.byDuration[0].id, 'a2');          // 乙时长最多
+  assert.equal(s.byDuration[0].durationMs, 9000000);
+  assert.equal(s.byCount[0].n, 2);
+  assert.equal(s.byResolution.find((r) => r.bucket === '4K 及以上').n, 1);
+  assert.equal(s.trash.n, 1);
+  assert.ok(s.disk && s.disk.total > 0 && s.disk.free >= 0);
+  assert.ok(s.app && s.app.total >= 0 && s.app.cache);
+  lib.db.close();
+  fs.rmSync(root, { recursive: true, force: true });
 });

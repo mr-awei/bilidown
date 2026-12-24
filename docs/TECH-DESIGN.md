@@ -1,6 +1,6 @@
 # bilidown 技术设计
 
-- 版本：v0.2.4（2026-12-23）
+- 版本：v0.2.6（2026-12-24）
 - 对应代码：`E:\bilidown` `main` 分支
 - 目标：说明当前实际架构、模块边界、数据流与已知技术债，作为维护和排查依据。
 
@@ -35,7 +35,7 @@ src/
    └─ js/
       core.js           全局状态、$ / esc / toast / fmt、路由返回栈、roving 工具
       feed.js           首页在线推荐（B 站官方推荐流）、本地信息流、VirtualFeed 虚拟滚动
-      pages-browse.js   采集页（含模式、采集列表页 `#/collect-author/:id`）、片库/排行/收藏/搜索/我的/B 站列表/UP 主库与主页（右键菜单、多选批量、合集分区）等
+      pages-browse.js   采集页（含模式、采集列表页 `#/collect-author/:id`）、本地/热门/收藏/搜索/我的/B 站列表/UP 主库与主页（右键菜单、多选批量、合集分区）等
       pages-lib.js      设置（6 分组）、存储/导出、看板等页面
       admin.js          合集、统计、回收站、日志、修复、存储、体检、弹窗与评论抽屉
       tasks.js          任务抽屉、任务进度订阅
@@ -210,7 +210,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 ## 10. 渲染层架构
 
 - **加载模型**：12 个普通脚本共享全局词法作用域，加载顺序固定在 `index.html`：`core → feed → pages-browse → pages-lib → admin → tasks → player → timeline → ui → keys → mpv-video → boot`，不可随意调序。
-- **路由**：hash 路由（`#/bhome` 默认首页、`#/home` 片库、`#/hot` 排行、`#/fav`、`#/collections`、`#/history`、`#/authors`、`#/me`、`#/collect`、`#/collect-author/:id` 单作者采集列表、`#/trash`、`#/settings` 等），`ROUTE_PARENT` 为二级页提供返回锚点（`#/collect-author → #/collect`），`ROUTE_EPOCH` 在切页时递增，`routeAlive(epoch)` 用于异步逻辑防串页；`NAV_TRAIL` 保存内部返回栈，不依赖 `history.length`。
+- **路由**：hash 路由（`#/bhome` 默认首页、`#/home` 本地、`#/hot` 热门、`#/stats` 数据统计、`#/fav`、`#/collections`、`#/history`、`#/authors`、`#/me`、`#/collect`、`#/collect-author/:id` 单作者采集列表、`#/trash`、`#/settings` 等），`ROUTE_PARENT` 为二级页提供返回锚点（`#/collect-author → #/collect`），`ROUTE_EPOCH` 在切页时递增，`routeAlive(epoch)` 用于异步逻辑防串页；`NAV_TRAIL` 保存内部返回栈，不依赖 `history.length`。
 - **列表与菜单**：`VirtualFeed` 卡片支持 `data-staged/data-bvid/data-cid/data-local-id`，仅采集列表悬停时通过 `onlineStream(bvid,cid,{qn:32})` 取 progressive 地址做静音循环预览；`pages-browse.js` 的 `showAuthorContextMenu` 被 UP 主库卡片与作者主页头部复用；作者主页多选批量菜单中的彻底删除必须通过输入「确认删除」二次确认后才调用 `work:deleteDisk`。
 - **多选卡片**：`cardHTML` 在所有卡片封面内渲染 `.card-check` 圆形选择框，默认隐藏，卡片悬停或容器 `.multi-mode` 时显示；作者主页与 `#csWrap` 采集列表的点击处理识别 `.card-check`，点击直接切换选中并自动进入多选。多选模式只在 `.card.sel` 上加 outline，不修改 `.card` 的 `position`，避免破坏 `.vgrid>.card{position:absolute}` 虚拟列表定位导致错位。
 - **合集一键下载交互**：`pages-browse.js` 提供 `downloadBiliMix(id)`（确认后调 `window.idy.mixDownload(id)` 并 toast，不自动跳页）；详情页头部按钮与作者/合集页 B站同步合集卡片统一带 `data-mixdl`，`ui.js` 全局点击代理优先拦截 `[data-mixdl]` 并阻止冒泡，避免触发卡片 `[data-mix]` 跳转。

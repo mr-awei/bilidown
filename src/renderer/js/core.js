@@ -6,6 +6,29 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// B 站标题可能夹带 \b / \r 等 C0 控制字符，直接进 innerHTML 会渲染成 □ 或干扰排版；
+// 列表标题只作单行展示，统一替换为空格并压掉连续空白
+function cleanTitleText(s) {
+  return String(s ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// 多P稿件聚合后只显示主标题：去掉文件名里的 _P{n} 与标题里的 " P{n} 分P名" 后缀
+function stripPartSuffix(s) {
+  return String(s ?? '')
+    .replace(/\s*_\s*P\d+\s*$/i, '')
+    .replace(/\s+P\d+(?:\s+.*)?$/i, '')
+    .trim();
+}
+// 多选批量操作展开到同一稿件的所有本地分P，避免只处理代表分P
+function expandPartIds(ids) {
+  const out = new Set();
+  for (const id of (Array.isArray(ids) ? ids : [])) {
+    out.add(id);
+    const el = document.querySelector(`.card[data-work="${String(id).replace(/["\\]/g, '')}"]`);
+    const more = el && el.dataset.partIds;
+    if (more) for (const p of String(more).split(',')) if (p) out.add(p);
+  }
+  return [...out];
+}
 
 let STATE = { stats: {}, scanning: false, sourceRoot: '', dataDir: '', autoplay: true };
 let AUTOPLAY = true;
@@ -223,9 +246,15 @@ function hy(s) {
   return e.replace(new RegExp(q, 'gi'), (m) => `<mark class="hl">${m}</mark>`);
 }
 function cardHTML(w) {
-  const badge = (w.mixId ? '<span class="badge mix">合集</span>' : '') + (w.staged ? `<span class="badge ${w.localId ? 'local' : 'staged'}">${w.localId ? '已下载' : '未下载'}</span>` : '');
+  const multiParts = Number(w.partCount) > 1 && Array.isArray(w.partIds) && w.partIds.length > 1;
+  const badge = (w.mixId ? '<span class="badge mix">合集</span>' : '')
+    + (multiParts ? `<span class="badge part">${w.partIds.length} 分P</span>` : '')
+    + (w.staged ? `<span class="badge ${w.localId ? 'local' : 'staged'}">${w.localId ? '已下载' : '未下载'}</span>` : '');
   const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
-  const text = w.desc || w.title || '无标题';
+  const rawText = cleanTitleText(w.desc || w.title);
+  // _P{n} 是本地文件后缀，任何卡片都不该显示；多P聚合时再去掉 " P{n} 分P名"
+  const baseText = multiParts ? stripPartSuffix(rawText) : rawText.replace(/\s*_\s*P\d+\s*$/i, '');
+  const text = cleanTitleText(baseText) || '无标题';
   const plays = w.plays > 0 ? `<span class="cstat"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7L8 5Z"/></svg>${fmtCount(w.plays)}</span>` : '';
   const likes = w.likes > 0 ? `<span class="cstat lk"><svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M12 20s-7-4.4-7-9.3c0-2.5 2-4.4 4.3-4.4 1.4 0 2.4.7 2.7 1.5.3-.8 1.3-1.5 2.7-1.5 2.3 0 4.3 1.9 4.3 4.4 0 4.9-7 9.3-7 9.3Z"/></svg>${fmtCount(w.likes)}</span>` : '';
   const coverSrc = /^https?:\/\//i.test(String(w.cover || '')) ? w.cover : (/^idy:/.test(String(w.cover || '')) ? w.cover : 'idy://thumb/' + w.id);
@@ -233,7 +262,7 @@ function cardHTML(w) {
     ? `<span class="up-author" data-bili-mid="${w.biliMid || ''}">${hy(w.author || '未知UP主')}</span>`
     : `<span class="up-author" data-author="${w.authorId}">${hy(w.author)}</span>`;
   const durEl = w.durationMs > 0 ? `<span class="dur">${fmtDur(w.durationMs)}</span>` : '';
-  return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || w.bvid || ''}"${w.staged ? ` data-staged="1" data-bvid="${esc(w.bvid || '')}" data-cid="${Number(w.cid) || 0}" data-local-id="${esc(w.localId || '')}"` : ''}>
+  return `<div class="card" data-work="${w.id}" data-kind="${w.kind || 'video'}" data-dy="${w.dyId || w.bvid || ''}"${multiParts ? ` data-part-ids="${esc(w.partIds.join(','))}"` : ''}${w.staged ? ` data-staged="1" data-bvid="${esc(w.bvid || '')}" data-cid="${Number(w.cid) || 0}" data-local-id="${esc(w.localId || '')}"` : ''}>
     <div class="cover">
       <div class="ph">▶</div>
       <img src="${esc(coverSrc)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.previousElementSibling.style.display='none'" onerror="this.style.display='none'">
@@ -242,7 +271,7 @@ function cardHTML(w) {
       <button class="card-check" type="button" title="选择" aria-label="选择"></button>
     </div>
     <div class="card-info">
-      <div class="card-desc">${hy(text)}</div>
+      <div class="card-desc" data-text="${esc(text)}">${hy(text)}</div>
       <div class="card-author"><span class="up">UP</span>${authorEl}<span class="date">· ${fmtDate(w.createdAt)}</span></div>
     </div>
   </div>`;
