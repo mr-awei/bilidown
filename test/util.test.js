@@ -123,3 +123,30 @@ test('storageStats 汇总总占用、磁盘剩余、作者存储与时长排行'
   lib.db.close();
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('storageStats 无损空间：缓存可删统计 + 码率过剩视频降档估算', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-slim-'));
+  const dataDir = path.join(root, 'data');
+  const sourceRoot = path.join(root, 'lib');
+  fs.mkdirSync(dataDir); fs.mkdirSync(sourceRoot);
+  const lib = new Library(dataDir, { sourceRoot });
+  fs.writeFileSync(path.join(dataDir, 'cache', 'thumbs', 'w1.jpg'), Buffer.alloc(1024));
+  const ins = lib.db.prepare(`INSERT INTO work(id,author_id,author_name,kind,title,rel_path,abs_path,size,duration_ms,width,height,status)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+  // 4K 100MB / 60s ≈ 13.3Mbps，明显过剩 → 可换 1080P 高码率(≈37.5MB)
+  ins.run('w1', 'a1', 'UP', 'video', '4K过剩', 'a/1.mp4', 'x', 100 * 1024 * 1024, 60000, 3840, 2160, 'ok');
+  // 1080P 1MB / 3600s 码率极低 → 不列入
+  ins.run('w2', 'a1', 'UP', 'video', '1080P正常', 'a/2.mp4', 'x', 1024 * 1024, 3600000, 1920, 1080, 'ok');
+  const s = await lib.storageStats(true);
+  assert.equal(s.slim.cache.thumbs, 1024);
+  assert.ok(s.slim.cacheTotal >= 1024);
+  assert.equal(s.slim.downgradeCount, 1);
+  const d = s.slim.downgrade[0];
+  assert.equal(d.id, 'w1');
+  assert.equal(d.target, '1080P 高码率');
+  assert.ok(d.save > 60 * 1024 * 1024 && s.slim.downgradeTotal === d.save);
+  lib.db.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});

@@ -3503,7 +3503,45 @@ class Library {
         disk = { dir: this.sourceRoot, free, total: capacity, used };
       }
     } catch { disk = null; }
-    const data = { total, byKind, byAuthor, byDuration, byCount, biggest, byDurationWork, byResolution, byYear, byMonth, watch, trash, app, disk };
+    // 无损腾挪：可删缓存（能重建、不动视频）+ 码率/分辨率过剩视频的降档替换估算
+    const slimCache = {
+      thumbs: (cache.thumbs || {}).bytes || 0,
+      avatars: (cache.avatars || {}).bytes || 0,
+      transcode: (cache.transcode || {}).bytes || 0,
+      wal: walBytes
+    };
+    const slimCacheTotal = slimCache.thumbs + slimCache.avatars + slimCache.transcode + slimCache.wal;
+    // 人眼几乎无差的降档规则（B站常见码率档估算）：
+    //   4K/2K → 1080P 高码率(≈5000kbps)；1080P 且 >4000kbps → 1080P 标准(≈2500kbps)；720P 且 >2500kbps → 720P 标准(≈1500kbps)
+    // 仅列出预计可省 ≥20MB 且 ≥15% 的视频；实际可下载档位以B站为准
+    const downgrade = [];
+    const rows = db.prepare(`SELECT id, author_id, author_name, title, width, height, size, duration_ms AS durationMs
+      FROM work WHERE status='ok' AND size>0 AND duration_ms>0 AND width>0 AND height>0`).all();
+    for (const r of rows) {
+      const durSec = r.durationMs / 1000;
+      const kbps = r.size * 8 / durSec / 1000;
+      let target = '', targetKbps = 0;
+      if (r.width >= 2500 || r.height >= 1440) { target = '1080P 高码率'; targetKbps = 5000; }
+      else if (r.width >= 1900 || r.height >= 1080) { if (kbps > 4000) { target = '1080P 标准'; targetKbps = 2500; } }
+      else if (r.width >= 1200 || r.height >= 720) { if (kbps > 2500) { target = '720P 标准'; targetKbps = 1500; } }
+      if (!target) continue;
+      const targetBytes = Math.round(durSec * targetKbps * 1000 / 8);
+      const save = r.size - targetBytes;
+      if (save < 20 * 1024 * 1024 || save / r.size < 0.15) continue;
+      downgrade.push({
+        id: r.id, authorId: r.author_id, authorName: r.author_name, title: r.title,
+        width: r.width, height: r.height, size: r.size, durationMs: r.durationMs,
+        kbps: Math.round(kbps), target, targetBytes, save
+      });
+    }
+    downgrade.sort((a, b) => b.save - a.save);
+    const downgradeTotal = downgrade.reduce((n, d) => n + d.save, 0);
+    const slim = {
+      cache: slimCache, cacheTotal: slimCacheTotal,
+      downgrade: downgrade.slice(0, 100), downgradeCount: downgrade.length,
+      downgradeTotal
+    };
+    const data = { total, byKind, byAuthor, byDuration, byCount, biggest, byDurationWork, byResolution, byYear, byMonth, watch, trash, app, disk, slim };
     this.storageCache = { at: now, data };
     return data;
   }
