@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bilidown 功能核对清单 v0.2.6</title>
+<title>bilidown 功能核对清单 v0.2.7</title>
 <style>
   :root{--ink:#111;--sub:#555;--line:#d9d9d9;--soft:#f6f6f6;--green:#137333;--amber:#9a6700;--red:#b42318}
   *{box-sizing:border-box}
@@ -49,7 +49,7 @@
 <body>
 <header>
   <h1>bilidown 功能核对清单</h1>
-  <div class="sub">对照 v0.2.6 源码整理 · 2026-12-24 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
+  <div class="sub">对照 v0.2.7 源码整理 · 2026-12-24 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
   <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -124,12 +124,13 @@ const FEATURES = [
   { id:'l10', cat:'library', title:'作者主页多选批量菜单', desc:'作者主页多选支持点选/Ctrl/Shift 连选与全选；卡片悬停出现圆形选择框，点选择框自动进入多选；批量创建/加入本地合集、收藏、标记看过、转码、按UP主归档、移入回收站、从磁盘彻底删除、导出 CSV。', status:'have', note:'彻底删除必须先手动输入或粘贴精确「确认删除」，空/错/取消均不删文件；确认后校验素材根目录越界，删视频及旁挂字幕/弹幕/封面/NFO/章节与关联索引。', src:'pages-browse.js 作者多选 / library.js deleteWorksFromDisk / main.js work:deleteDisk' },
   { id:'l11', cat:'library', title:'B站合集 / 系列同步与归属', desc:'拉取 UP 主空间全部合集/系列及 BV 列表，落成本地 source=bili 合集并按 BV 匹配本地视频；作者页「同步合集」与启动后后台自动回填（采集中每 30 秒让路重试）。', status:'have', note:'只重建 B站来源合集，不覆盖本地创建/本地目录合集归属；本地合集页显示「本地 X 条 / B站 Y 个稿件」；多 P 可能使本地条数多于稿件数。', src:'bilibili.js collections / library.js syncAuthorCollections & syncAllAuthorCollections / main.js tryCollectionBackfill' },
   { id:'l12', cat:'library', title:'多选卡片悬停选择框与布局修复', desc:'作者主页与单作者采集列表卡片悬停/多选时显示圆形选择框，点选择框自动进入多选；多选模式不再改卡片 position，虚拟列表卡片不再错位成阶梯状。', status:'have', note:'loadWorksPage 调 IPC 前剔除 isSelected 回调，修复 An object could not be cloned 导致作者/合集页信息流加载失败。', src:'core.js loadWorksPage / pages-browse.js card-check / style.css .card-check / ui.js' },
+  { id:'l13', cat:'library', title:'数据统计页（#/stats）', desc:'左侧栏「统计」：软件总占用（素材 + 应用数据）、素材盘剩余空间、可无损腾出空间、存储构成、作者存储/时长/作品数 Top 10、清晰度/年份/最近 12 个月入库/类型分布、时长最长/体积最大视频、观看统计。', status:'have', note:'左侧导航「本地」「热门」替代原片库/排行；统计 60 秒缓存，可强制刷新；作者按 author_id 聚合不混同名。', src:'admin.js renderStats / library.js storageStats / main.js storage:stats' },
 
   { id:'m01', cat:'manage', title:'UP 主管理', desc:'新增/别名/隐藏/屏蔽/移出采集/恢复、资料刷新、置顶同步、订阅更新。', status:'have', note:'移出采集不删除已有视频与文件；可在显示已删除中恢复。', src:'main.js / library.js' },
   { id:'m02', cat:'manage', title:'MID 绑定核验与审计', desc:'人工改绑 MID 需联网核验 + 本地视频详情反查，拒绝指错作者。', status:'have', note:'author_audit 留痕；重复 MID 拒绝绑定。', src:'main.js bindAuthorSec / library.js auditAuthor' },
   { id:'m03', cat:'manage', title:'任务中心', desc:'扫描、同步、采集、追更、置顶、缩略图、查重、备份、归档、转码、迁移任务进度与取消。', status:'have', note:'只保留最近 30 条已结束任务。', src:'main.js 任务系统 / tasks.js' },
   { id:'m04', cat:'manage', title:'体检与修复中心', desc:'数据库/素材根/失效路径/缺失文件/重复索引/封面/观看记录/回收站检查与修复。', status:'have', note:'修复操作写日志；高危操作二次确认。', src:'library.js health / admin.js' },
-  { id:'m05', cat:'manage', title:'存储分析与重复检测', desc:'按 UP 主/类型统计；精确重复（大小+哈希）与近似重复视频指纹，可取消。', status:'have', note:'显示可释放空间。', src:'main.js storage / library.js' },
+  { id:'m05', cat:'manage', title:'存储分析、可无损腾出空间与重复检测', desc:'按 UP 主/类型统计；精确重复（大小+哈希）与近似重复视频指纹，可取消；可无损腾出空间 = 可删缓存（缩略图/头像/转码残留/WAL）+ 精确重复副本 + B站真实码率降档视频（人眼 60 ppd 判据，按观看条件计算）。', status:'have', note:'降档不估算码率：逐条 playurl 取真实 DASH bandwidth 与音轨码率，缓存 stream_probe 7 天；目标清晰度 PPD ≥ 60 且真实可省 ≥20 MB 且 ≥15% 才列出；支持进度/取消/续查/强制刷新。', src:'main.js slim:plan / library.js computeSlimPlan & visionMetrics / admin.js renderStats / library.js duplicateGroups' },
   { id:'m06', cat:'manage', title:'备份与恢复', desc:'手动备份、列表、检查、整库/按表恢复；自动备份默认开启。', status:'have', note:'默认 24 小时、保留 10 份，仅空闲时执行。', src:'library.js backup / main.js armAutoBackup' },
   { id:'m07', cat:'manage', title:'CSV 导出与数据迁移', desc:'导出视频/UP 主/观看 CSV；数据目录可迁移并重启。', status:'have', note:'迁移目标相同会拒绝；需确认。', src:'main.js export:csv / datadir:migrate' },
   { id:'m08', cat:'manage', title:'UP 主右键菜单', desc:'UP 主库卡片与作者主页头部右键：打开本地保存目录、查看剩余空间、修改保存位置（迁移目录）、打开UP主主页、打开B站主页、关注/取消关注、刷新B站数据（含合集）、改自定义名称/补MID、从关注列表移除（保留视频可恢复）、复制名称/MID/主页链接。', status:'have', note:'关注列表移除只改隐藏状态，不删视频和磁盘文件。', src:'pages-browse.js showAuthorContextMenu / main.js author:update 等' },
@@ -198,7 +199,7 @@ $('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾
 $('#exportBtn').onclick = async () => {
   const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `[${f.id}] ${f.title}（${STATUS[f.status]}）${f.note ? ' - ' + f.note : ''}`);
   if (!rows.length) return toast('还没有勾选任何功能');
-  const text = `bilidown v0.2.6 勾选清单（${rows.length} 项）\n` + rows.join('\n');
+  const text = `bilidown v0.2.7 勾选清单（${rows.length} 项）\n` + rows.join('\n');
   try { await navigator.clipboard.writeText(text); toast('已复制勾选清单'); }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('已复制勾选清单'); }
 };

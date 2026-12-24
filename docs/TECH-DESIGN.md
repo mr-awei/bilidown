@@ -1,6 +1,6 @@
 # bilidown 技术设计
 
-- 版本：v0.2.6（2026-12-24）
+- 版本：v0.2.7（2026-12-24）
 - 对应代码：`E:\bilidown` `main` 分支
 - 目标：说明当前实际架构、模块边界、数据流与已知技术债，作为维护和排查依据。
 
@@ -24,7 +24,7 @@ src/
 │  ├─ components.js / components-config.js  组件检查/修复（mpv 等）
 │  ├─ config.js         data/config.json 读写
 │  └─ log.js            日志落盘/读取
-├─ preload.js           contextBridge 暴露 window.idy API（212 个 IPC 通道）
+├─ preload.js           contextBridge 暴露 window.idy API（214 个 IPC 通道）
 ├─ mini-preload.js      小窗页面 preload
 ├─ mpv-surface-preload.js  画面/浮层窗口 preload（overlay/state/preview/ctx/input）
 └─ renderer/
@@ -46,12 +46,12 @@ src/
       mpv-video.js      接管 #vid 的媒体适配层，对接 mpv 引擎与浮层事件/预览
       boot.js           启动、导航、事件订阅、状态刷新
 tools/                  lint、CDP、e2e、扫描、mpv 检查、冒烟、图标与开发辅助脚本
-test/                   node:test 单元测试（5 项）
+test/                   node:test 单元测试（15 项）
 build/                  icon.ico / icon.png
 vendor/mpv/             内置 mpv.exe 与 fonts.conf
 ```
 
-当前静态检查基线：**40 个源码文件 / 212 个 IPC 通道 / 12 个渲染层脚本**。
+当前静态检查基线：**41 个源码文件 / 214 个 IPC 通道 / 12 个渲染层脚本**。
 
 ## 3. 主进程启动与进程模型
 
@@ -126,6 +126,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - `comment`、`fav`、`watch`（播放进度/完成状态）、`like_state`：本地状态。
 - `scan_run`：扫描历史；自动裁剪保留最近 50 次、观看记录最多 3000 条、回收站超过 30 天记录。
 - `work_fp`：近似重复视频指纹缓存（大小/修改时间/抽帧数/哈希）。
+- `stream_probe`：降档核算缓存（`work_id` 主键、`bvid`、`cid`、`at`、`ok`、`error`、`streams` JSON 为 B站 playurl 真实返回的 `{id,width,height,bandwidth,codecs}` 数组、`audio_bw` 最高音轨码率），有效期 7 天，支持取消后续查/强制刷新。
 
 旧库通过 `ensureColumns()` 逐步补列，不重建表。
 
@@ -154,6 +155,8 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - 体检：数据库完整性、素材根存在性、路径失效、缺失文件、重复索引、无封面/无缩略图、观看记录/回收站；返回分项状态与修复建议。
 - 修复：按 UP 主补全/绑定 MID、刷新资料、清理孤儿索引、重新生成缩略图/封面；操作留日志。
 - 存储分析：按作者/类型汇总占用；精确重复按大小+哈希；近似重复按 4 帧 9×8 灰度差分指纹计算相似度；支持取消。
+- 数据统计（`storage:stats`，60 秒缓存，`force` 可绕过）：返回 `total`（条数/字节/总时长）、`byKind`/`byAuthor`/`byDuration`/`byCount`（按 `author_id` 聚合防同名混账）、`biggest`/`byDurationWork`、`byResolution`、`byYear`、`byMonth`（近 12 个月入库）、`watch`、`trash`、`app`（缓存/DB/WAL）、`disk`（`statfsSync` 素材根所在分区 `bavail*bsize` 剩余、`blocks*bsize` 总量）、`slim.cache`（可删缓存字节，不含估算降档）。
+- 无损降档核算（`slim:plan` / `slim:cancel`，广播 `slim:progress`，preload `slimPlan`/`slimCancel`/`onSlimProgress`）：`Library.slimCandidates()` 取有 BV 号、分辨率 ≥1080 且（≥1440 或画质档 ≥112 或码率 >3500kbps）的本地视频；对未缓存/强制刷新项逐条 `dy.detail` 取 cid（多 P 按 `_P{n}` 选页）→ `dy.playUrl(bvid,cid,127)` 取真实 `videos[].bandwidth/codecs` 与最高音轨 `bandwidth` 写入 `stream_probe`（间隔 260–500ms，可取消续查）。`computeSlimPlan(works, probes, {screenIn, distCm})`：`visionMetrics` 以 16:9 屏幕高 = 对角线×9/√337 求垂直视角与各分辨率 PPD（极限 60 ppd）；每档清晰度取 AVC 优先代表流；降分辨率仅选高度更低且目标 PPD ≥ 60 的最低码率档，同分辨率降码率仅当前档 ≥112（非 4K/8K）且 B站标准 1080P 真实码率 < 本地 70%；目标体积 =（目标视频码率 + 最高音轨码率）× 时长 ÷ 8；过滤省 <20 MB 或 <15% 的条目。观看条件持久化在渲染层 `localStorage['idy-slim-view']`，页面加载先以 `probe:false` 只读缓存快速出结果。
 - 回收站：只改 `work.status`/索引，不删磁盘文件；30 天后自动清记录；可恢复或清空。
 - 彻底删除：`Library.deleteWorksFromDisk(ids)` 校验源文件位于素材根目录 `isInside`，删除视频及同名旁挂（md/nfo/chapters.txt/ass/srt/lrc/txt/json/xml/jpg/jpeg/png/webp、`.danmaku.*` 等）与缩略图，清理 `collection_item/fav/watch/like_state/comment/work` 关联并取消作者置顶；越界或不存在记录写入 `skipped` 不删，返回 `deleted/files/skipped`。
 
@@ -248,8 +251,8 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 - `npm run dist`：electron-builder 打包 `release/win-unpacked` 与 `bilidown-<version>-win-x64-setup.exe`（NSIS：非一键、可选安装目录、桌面/开始菜单快捷方式；`artifactName` 固定命名格式）。
 - `package.json` 的 `files` 包含 `src/**/*`、`package.json`、`build/icon.png`、`build/icon.ico`；`extraResources` 将 `vendor/mpv/{mpv.exe,fonts.conf}` 放入 `resources/mpv`。**ffmpeg 不随包内置**，依赖本机环境。
 - 便携包：压缩 `release/win-unpacked` 内容为 `bilidown-<version>-win-x64-portable.zip`；发布目录同步生成 `SHA256SUMS.txt`，清理旧版本安装包/便携包/`.blockmap`/`builder-debug.yml`/临时 `win-unpacked`（若需要便携包，打包后压缩再清理）。
-- 静态检查 `node tools/lint.js`：扫描 40 个源码文件、212 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
-- 单元测试 `npm test`：`node --test`，5 项（含 `isInside` 防越界等）。
+- 静态检查 `node tools/lint.js`：扫描 41 个源码文件、214 个 IPC 通道、12 个渲染脚本，检查 JS 语法与 IPC 引用匹配。
+- 单元测试 `npm test`：`node --test`，15 项（`isInside` 防越界、标题控制字符、多 P 聚合分页、storageStats 汇总、visionMetrics 60 ppd 换算、computeSlimPlan 真实码率降档等）。
 - 端到端辅助：`tools/cdp.js`（通过远程调试端口执行页面表达式）、`tools/e2e-download.js`、`tools/player-smoke.js`、`tools/mpv-check.js`。
 - 发布流程：更新版本号与 CHANGELOG/文档 → 提交 → 打 `vX.Y.Z` tag → 推送到 `gitee` 与 `github` 双仓库 → 构建安装包/便携包/SHA256 → 清理旧产物 → 发布 Release 附件。
 
