@@ -242,6 +242,11 @@ class Library {
         UNIQUE(author_id, bvid)
       );
       CREATE INDEX IF NOT EXISTS ix_staged_author_time ON staged_work(author_id, create_time DESC);
+      -- 降档核算缓存：B站 playurl 当前账号实际返回的 DASH 视频流（真实 bandwidth）与音轨码率
+      CREATE TABLE IF NOT EXISTS stream_probe(
+        work_id TEXT PRIMARY KEY, bvid TEXT, cid INTEGER DEFAULT 0, at INTEGER,
+        ok INTEGER DEFAULT 0, error TEXT, streams TEXT, audio_bw INTEGER DEFAULT 0
+      );
     `);
 
     this.ensureColumns('author', [
@@ -3503,7 +3508,7 @@ class Library {
         disk = { dir: this.sourceRoot, free, total: capacity, used };
       }
     } catch { disk = null; }
-    // 无损腾挪：可删缓存（能重建、不动视频）+ 码率/分辨率过剩视频的降档替换估算
+    // 无损腾挪（可删部分）：都是能重建的缓存，不动视频
     const slimCache = {
       thumbs: (cache.thumbs || {}).bytes || 0,
       avatars: (cache.avatars || {}).bytes || 0,
@@ -3511,39 +3516,21 @@ class Library {
       wal: walBytes
     };
     const slimCacheTotal = slimCache.thumbs + slimCache.avatars + slimCache.transcode + slimCache.wal;
-    // 人眼几乎无差的降档规则（B站常见码率档估算）：
-    //   4K/2K → 1080P 高码率(≈5000kbps)；1080P 且 >4000kbps → 1080P 标准(≈2500kbps)；720P 且 >2500kbps → 720P 标准(≈1500kbps)
-    // 仅列出预计可省 ≥20MB 且 ≥15% 的视频；实际可下载档位以B站为准
-    const downgrade = [];
-    const rows = db.prepare(`SELECT id, author_id, author_name, title, width, height, size, duration_ms AS durationMs
-      FROM work WHERE status='ok' AND size>0 AND duration_ms>0 AND width>0 AND height>0`).all();
-    for (const r of rows) {
-      const durSec = r.durationMs / 1000;
-      const kbps = r.size * 8 / durSec / 1000;
-      let target = '', targetKbps = 0;
-      if (r.width >= 2500 || r.height >= 1440) { target = '1080P 高码率'; targetKbps = 5000; }
-      else if (r.width >= 1900 || r.height >= 1080) { if (kbps > 4000) { target = '1080P 标准'; targetKbps = 2500; } }
-      else if (r.width >= 1200 || r.height >= 720) { if (kbps > 2500) { target = '720P 标准'; targetKbps = 1500; } }
-      if (!target) continue;
-      const targetBytes = Math.round(durSec * targetKbps * 1000 / 8);
-      const save = r.size - targetBytes;
-      if (save < 20 * 1024 * 1024 || save / r.size < 0.15) continue;
-      downgrade.push({
-        id: r.id, authorId: r.author_id, authorName: r.author_name, title: r.title,
-        width: r.width, height: r.height, size: r.size, durationMs: r.durationMs,
-        kbps: Math.round(kbps), target, targetBytes, save
-      });
-    }
-    downgrade.sort((a, b) => b.save - a.save);
-    const downgradeTotal = downgrade.reduce((n, d) => n + d.save, 0);
-    const slim = {
-      cache: slimCache, cacheTotal: slimCacheTotal,
-      downgrade: downgrade.slice(0, 100), downgradeCount: downgrade.length,
-      downgradeTotal
-    };
+    // 降档替换不使用估算：由 main.js 的 slim:plan 拉取 B站 playurl 真实带宽，再按人眼视觉指标计算
+    const slim = { cache: slimCache, cacheTotal: slimCacheTotal };
     const data = { total, byKind, byAuthor, byDuration, byCount, biggest, byDurationWork, byResolution, byYear, byMonth, watch, trash, app, disk, slim };
     this.storageCache = { at: now, data };
     return data;
+  }
+
+  // 降档探测候选：有 BV 号、分辨率/码率较高，可能降档省空间的本地视频
+  slimCandidates() {
+    return this.db.prepare(`SELECT id, author_id AS authorId, author_name AS authorName, title, douyin_id AS bvid,
+        filename, size, duration_ms AS durationMs, width, height, quality_id AS qualityId
+      FROM work WHERE status='ok' AND kind='video' AND COALESCE(douyin_id,'') GLOB 'BV[0-9A-Za-z]*'
+        AND size>0 AND duration_ms>0 AND height>=1080`).all()
+      .filter((r) => r.height >= 1440 || (Number(r.qualityId) || 0) >= 112
+        || (r.size * 8 / (r.durationMs / 1000) / 1000) > 3500);
   }
 
   // 精确查重（第一层）：同体积分组 → 头/中/尾各抽 64KB 做 sha1 快速筛 → 命中再整文件 sha1 确认
@@ -4294,4 +4281,92 @@ function mapWork(w) {
   };
 }
 
-module.exports = { Library, SOURCE_ROOT, DEFAULT_SOURCE_ROOT, parseName, cleanTitle, idOf, isInside, collapseWorkParts };
+// ===== 无损降档核算：人眼视觉生理 + B站真实流码率 =====
+// 视力基准：20/20 标准视力分辨极限为 1 弧分/像素 → 60 像素/度（60 ppd）。
+//   ITU-R BT.500 / BT.2022 以「相邻两像素在眼节点张 1 弧分」定义设计观看距离（1080P ≈ 3.1H，4K ≈ 1.5H）；
+//   Nature Communications 2025 实测 20/20 对应 60 ppd（年轻人群平均约 94 ppd），这里取更保守的 60 ppd。
+// 对比敏感度：CSF（Barten 模型）峰值在 2–4 cpd、高频约 60 cpd 截止，超过该空间频率的像素细节人眼感知不到。
+const VISUAL_LIMIT_PPD = 60;
+const SLIM_QN_LABEL = { 127: '8K', 126: '杜比视界', 125: 'HDR', 120: '4K', 116: '1080P60', 112: '1080P+ 高码率', 100: '智能修复', 80: '1080P', 74: '720P60', 64: '720P', 32: '480P', 16: '360P' };
+function visionMetrics(screenIn, distCm) {
+  const s = Math.max(3, Math.min(200, Number(screenIn) || 27));
+  const d = Math.max(20, Math.min(2000, Number(distCm) || 110));
+  // 16:9 屏幕高度 = 对角线 × 9 / √(16²+9²)
+  const hCm = s * 2.54 * 9 / Math.sqrt(16 * 16 + 9 * 9);
+  const vFov = 2 * Math.atan(hCm / (2 * d)) * 180 / Math.PI;
+  const ppd = (px) => Math.round((Number(px) / vFov) * 10) / 10;
+  return {
+    screenIn: s, distCm: d, screenHeightCm: Math.round(hCm * 10) / 10,
+    vFovDeg: Math.round(vFov * 100) / 100, limitPpd: VISUAL_LIMIT_PPD,
+    ppdAt: { 2160: ppd(2160), 1440: ppd(1440), 1080: ppd(1080), 720: ppd(720), 480: ppd(480) }
+  };
+}
+function codecRank(codecs) {
+  const s = String(codecs || '').toLowerCase();
+  if (/^avc/.test(s)) return 0;
+  if (/^(hev|hvc)/.test(s)) return 1;
+  if (/^av01/.test(s)) return 2;
+  return 3;
+}
+// works：本地候选行；probes：work_id → { ok, streams:[{id,width,height,bandwidth,codecs}], audioBandwidth }（B站真实流）
+function computeSlimPlan(works, probes, opt = {}) {
+  const vis = visionMetrics(opt.screenIn, opt.distCm);
+  const MIN_SAVE = 20 * 1024 * 1024, MIN_RATIO = 0.15;
+  const items = [];
+  let noPpd = 0;
+  for (const w of (Array.isArray(works) ? works : [])) {
+    const p = probes && typeof probes.get === 'function' ? probes.get(w.id) : (probes && probes[w.id]);
+    if (!p || !p.ok || !Array.isArray(p.streams) || !p.streams.length) continue;
+    const curH = Number(w.height) || 0, curSize = Number(w.size) || 0, durMs = Number(w.durationMs) || 0;
+    if (!curH || !curSize || !durMs) continue;
+    const curKbps = curSize * 8 / (durMs / 1000) / 1000;
+    const curQn = Number(w.qualityId) || 0;
+    // 每档清晰度只留一路代表流：优先 AVC，其次 HEVC / AV1（与客户端默认播放一致），同编码取低码率
+    const byQn = new Map();
+    for (const s of p.streams) {
+      const qn = Number(s.id) || 0, bw = Number(s.bandwidth) || 0, h = Number(s.height) || 0;
+      if (!qn || !bw || !h) continue;
+      const prev = byQn.get(qn);
+      const rank = codecRank(s.codecs);
+      if (!prev || rank < prev.rank || (rank === prev.rank && bw < prev.bw)) byQn.set(qn, { qn, h, bw, codec: s.codecs || '', rank });
+    }
+    const audioBw = Number(p.audioBandwidth) || 0;
+    const sizeOf = (bw) => Math.round((bw + audioBw) * (durMs / 1000) / 8);
+    // 1) 降分辨率：目标档在所选观看条件下的像素密度 ≥ 60 ppd（落在人眼分辨极限之外）
+    let picked = null;
+    for (const t of byQn.values()) {
+      if (t.h >= curH) continue;
+      const ppd = t.h / vis.vFovDeg;
+      if (ppd < VISUAL_LIMIT_PPD) continue;
+      if (!picked || t.bw < picked.bw) picked = { ...t, ppd, reason: 'resolution' };
+    }
+    // 2) 同分辨率降码率档：当前为大会员高码率档（1080P+ / 1080P60）→ B站标准 1080P
+    if (!picked && curQn >= 112 && curQn !== 120 && curQn !== 127) {
+      const std = byQn.get(80);
+      if (std && std.h === curH && std.bw < curKbps * 1000 * 0.7) picked = { ...std, ppd: curH / vis.vFovDeg, reason: 'bitrate' };
+    }
+    if (!picked) {
+      for (const t of byQn.values()) if (t.h < curH) { noPpd++; break; }
+      continue;
+    }
+    const targetBytes = sizeOf(picked.bw);
+    const save = curSize - targetBytes;
+    if (save < MIN_SAVE || save / curSize < MIN_RATIO) continue;
+    items.push({
+      id: w.id, authorId: w.authorId || '', authorName: w.authorName || '', title: w.title || '',
+      width: w.width || 0, height: curH, size: curSize, durationMs: durMs,
+      currentKbps: Math.round(curKbps), currentQn: curQn,
+      currentLabel: SLIM_QN_LABEL[curQn] || Library.qualityLabel(curQn, w.width, curH) || (curH + 'P'),
+      targetQn: picked.qn, targetLabel: SLIM_QN_LABEL[picked.qn] || Library.qualityLabel(picked.qn, 0, picked.h) || (picked.h + 'P'),
+      targetHeight: picked.h, targetCodec: picked.codec,
+      targetBandwidth: picked.bw, audioBandwidth: audioBw,
+      targetKbps: Math.round(picked.bw / 1000),
+      targetBytes, save, targetPpd: Math.round(picked.ppd * 10) / 10, reason: picked.reason
+    });
+  }
+  items.sort((a, b) => b.save - a.save);
+  const totalSave = items.reduce((n, d) => n + d.save, 0);
+  return { vision: vis, count: items.length, totalSave, skippedPoorPpd: noPpd, items: items.slice(0, 100) };
+}
+
+module.exports = { Library, SOURCE_ROOT, DEFAULT_SOURCE_ROOT, parseName, cleanTitle, idOf, isInside, collapseWorkParts, visionMetrics, computeSlimPlan, VISUAL_LIMIT_PPD };

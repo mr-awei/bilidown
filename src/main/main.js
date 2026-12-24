@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
-const { Library } = require('./library');
+const { Library, computeSlimPlan } = require('./library');
 const { Config } = require('./config');
 const { init: initLog, logError, logActivity, readRecent, stats: logStats, clear: logClear } = require('./log');
 const dy = require('./bilibili').default;
@@ -1187,6 +1187,73 @@ app.whenReady().then(async () => {
 
   // ---------- 存储分析 ----------
   rpc('storage:stats', (_e, force) => lib.storageStats(!!force));
+  // 无损降档核算：拉取 B站 playurl 当前账号真实返回的 DASH 流 bandwidth，按人眼视觉指标（60 ppd）筛选
+  // 缓存 7 天；可按观看条件（屏幕英寸 / 观看距离 cm）反复重算，无需重新请求
+  let slimRunning = false, slimStop = false;
+  const slimSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  rpc('slim:plan', async (e, opt) => {
+    if (slimRunning) return { ok: false, error: '已有核算任务在进行中，请稍候' };
+    const o = opt && typeof opt === 'object' ? opt : {};
+    const screenIn = Number(o.screenIn) || 27, distCm = Number(o.distCm) || 110;
+    const doProbe = !!o.probe, force = !!o.force;
+    const works = lib.slimCandidates();
+    const probes = new Map();
+    const TTL = 7 * 86400000;
+    const now = Date.now();
+    for (const r of lib.db.prepare('SELECT * FROM stream_probe').all()) {
+      if (!r.ok || !r.streams || now - (r.at || 0) > TTL) continue;
+      try { probes.set(r.work_id, { ok: true, streams: JSON.parse(r.streams), audioBandwidth: Number(r.audio_bw) || 0 }); } catch { }
+    }
+    const todo = works.filter((w) => !probes.has(w.id) || force);
+    let done = 0, failed = 0, canceled = false;
+    if (doProbe && todo.length) {
+      slimRunning = true; slimStop = false;
+      const total = todo.length;
+      const send = (extra) => { try { if (e.sender && !e.sender.isDestroyed()) e.sender.send('slim:progress', { done, total, ...extra }); } catch { } };
+      send({ phase: 'probe', title: '' });
+      try {
+        for (const w of todo) {
+          if (slimStop) { canceled = true; break; }
+          const bvid = String(w.bvid || '');
+          let cid = 0, streams = [], audioBw = 0, err = '';
+          try {
+            const d = await dy.detail(bvid);
+            if (!d) throw new Error('无法获取稿件信息（可能需要登录）');
+            cid = Number(d.cid) || 0;
+            const pn = (() => { const m = /_P(\d+)(?=\D|$)/i.exec(String(w.filename || '')); return m ? Number(m[1]) || 0 : 0; })();
+            if (pn > 1 && Array.isArray(d.pages)) {
+              const pg = d.pages.find((x) => Number(x.page) === pn);
+              if (pg && pg.cid) cid = Number(pg.cid);
+            }
+            if (!cid) throw new Error('缺少分P信息');
+            const play = await dy.playUrl(bvid, cid, 127, {});
+            streams = (play.videos || [])
+              .filter((x) => x && x.id && x.bandwidth > 0)
+              .map((x) => ({ id: Number(x.id) || 0, width: Number(x.width) || 0, height: Number(x.height) || 0, bandwidth: Number(x.bandwidth) || 0, codecs: String(x.codecs || '') }));
+            audioBw = Math.max(0, ...(play.audios || []).map((a) => Number(a && a.bandwidth) || 0));
+            if (!streams.length) throw new Error('B站未返回可用清晰度（未登录时只给到 720P，4K / 1080P+ 需登录或大会员）');
+          } catch (err2) {
+            err = (err2 && err2.message) || '获取失败';
+            failed++;
+          }
+          const ok = streams.length > 0;
+          try {
+            lib.db.prepare(`INSERT INTO stream_probe(work_id,bvid,cid,at,ok,error,streams,audio_bw) VALUES(?,?,?,?,?,?,?,?)
+              ON CONFLICT(work_id) DO UPDATE SET bvid=excluded.bvid,cid=excluded.cid,at=excluded.at,ok=excluded.ok,error=excluded.error,streams=excluded.streams,audio_bw=excluded.audio_bw`)
+              .run(w.id, bvid, cid, Date.now(), ok ? 1 : 0, err, JSON.stringify(streams), audioBw);
+          } catch { }
+          if (ok) probes.set(w.id, { ok: true, streams, audioBandwidth: audioBw });
+          done++;
+          send({ phase: 'probe', title: w.title || '', failed });
+          await slimSleep(260 + Math.round(Math.random() * 240));
+        }
+      } finally { slimRunning = false; }
+    }
+    const plan = computeSlimPlan(works, probes, { screenIn, distCm });
+    const pending = works.filter((w) => !probes.has(w.id)).length;
+    return { ok: true, probeRan: doProbe && todo.length > 0, canceled, probeTotal: todo.length, probed: done, failed, pending, candidateTotal: works.length, cached: works.length - pending, ...plan };
+  });
+  rpc('slim:cancel', () => { slimStop = true; return true; });
   // 查重要跑几万次文件读取，必须登记成任务、给出进度、允许取消，否则界面像卡死
   rpc('storage:duplicates', async (e) => {
     const task = taskStart('dedup', '检测重复文件', { cancelable: true });

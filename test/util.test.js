@@ -6,7 +6,7 @@ const path = require('node:path');
 
 process.env.BILIDOWN_DATA_DIR = process.env.BILIDOWN_DATA_DIR || path.join(__dirname, '..', 'data');
 
-const { Library, parseName, cleanTitle, idOf, isInside, collapseWorkParts } = require('../src/main/library');
+const { Library, parseName, cleanTitle, idOf, isInside, collapseWorkParts, visionMetrics, computeSlimPlan } = require('../src/main/library');
 const { isTopOf } = require('../src/main/bilibili');
 
 test('parseName 识别稿件 ID 与标题', () => {
@@ -124,7 +124,7 @@ test('storageStats 汇总总占用、磁盘剩余、作者存储与时长排行'
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test('storageStats 无损空间：缓存可删统计 + 码率过剩视频降档估算', async () => {
+test('storageStats 无损空间：缓存可删统计', async () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-slim-'));
@@ -133,20 +133,67 @@ test('storageStats 无损空间：缓存可删统计 + 码率过剩视频降档�
   fs.mkdirSync(dataDir); fs.mkdirSync(sourceRoot);
   const lib = new Library(dataDir, { sourceRoot });
   fs.writeFileSync(path.join(dataDir, 'cache', 'thumbs', 'w1.jpg'), Buffer.alloc(1024));
-  const ins = lib.db.prepare(`INSERT INTO work(id,author_id,author_name,kind,title,rel_path,abs_path,size,duration_ms,width,height,status)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
-  // 4K 100MB / 60s ≈ 13.3Mbps，明显过剩 → 可换 1080P 高码率(≈37.5MB)
-  ins.run('w1', 'a1', 'UP', 'video', '4K过剩', 'a/1.mp4', 'x', 100 * 1024 * 1024, 60000, 3840, 2160, 'ok');
-  // 1080P 1MB / 3600s 码率极低 → 不列入
-  ins.run('w2', 'a1', 'UP', 'video', '1080P正常', 'a/2.mp4', 'x', 1024 * 1024, 3600000, 1920, 1080, 'ok');
   const s = await lib.storageStats(true);
   assert.equal(s.slim.cache.thumbs, 1024);
   assert.ok(s.slim.cacheTotal >= 1024);
-  assert.equal(s.slim.downgradeCount, 1);
-  const d = s.slim.downgrade[0];
-  assert.equal(d.id, 'w1');
-  assert.equal(d.target, '1080P 高码率');
-  assert.ok(d.save > 60 * 1024 * 1024 && s.slim.downgradeTotal === d.save);
+  assert.equal(s.slim.downgrade, undefined); // 降档不再用估算，改走 slim:plan 的 B站真实流
   lib.db.close();
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('visionMetrics：人眼 60 ppd 极限与观看距离换算', () => {
+  // 27 英寸 16:9 屏幕高 ≈ 33.6cm，110cm 观看距离：垂直视角 ≈ 17.4°，1080P ≈ 62 ppd ≥ 60，4K ≈ 124 ppd
+  const v = visionMetrics(27, 110);
+  assert.ok(Math.abs(v.screenHeightCm - 33.6) < 0.2);
+  assert.ok(v.ppdAt['1080'] >= 60 && v.ppdAt['1080'] < 66);
+  assert.ok(v.ppdAt['2160'] > 115);
+  // 27 英寸 @ 60cm：1080P 只有 ~34 ppd，低于 60 ppd，不应推荐 4K→1080P
+  const close = visionMetrics(27, 60);
+  assert.ok(close.ppdAt['1080'] < 60 && close.ppdAt['2160'] > 60);
+  // 55 英寸电视 @ 350cm：720P ≥ 60 ppd，480P < 60 ppd
+  const tv = visionMetrics(55, 350);
+  assert.ok(tv.ppdAt['720'] >= 60 && tv.ppdAt['480'] < 60);
+});
+
+test('computeSlimPlan：按 B站真实流带宽与人眼 ppd 计算降档，而不是估算码率', () => {
+  const MB = 1024 * 1024;
+  const works = [
+    { id: 'w1', title: '4K 视频', height: 2160, width: 3840, size: 120 * MB, durationMs: 300000, qualityId: 120, authorName: 'UP' },
+    { id: 'w2', title: '1080P 高码率', height: 1080, width: 1920, size: 100 * MB, durationMs: 300000, qualityId: 112, authorName: 'UP' },
+  ];
+  const probes = new Map([
+    ['w1', { ok: true, audioBandwidth: 128000, streams: [
+      { id: 120, height: 2160, width: 3840, bandwidth: 24000000, codecs: 'avc1.640033' },
+      { id: 80, height: 1080, width: 1920, bandwidth: 1800000, codecs: 'avc1.640028' },
+      { id: 64, height: 720, width: 1280, bandwidth: 800000, codecs: 'avc1.64001f' },
+      { id: 80, height: 1080, width: 1920, bandwidth: 1200000, codecs: 'av01.0.08M.08' }, // 同档 AV1 更低码率，不选（优先 AVC）
+    ] }],
+    ['w2', { ok: true, audioBandwidth: 128000, streams: [
+      { id: 112, height: 1080, width: 1920, bandwidth: 5500000, codecs: 'avc1.640028' },
+      { id: 80, height: 1080, width: 1920, bandwidth: 1600000, codecs: 'avc1.640028' },
+    ] }],
+  ]);
+  // 27″ @ 110cm：1080P ≈ 62 ppd ≥ 60；720P ≈ 41 ppd < 60 → w1 只降到 1080P
+  const plan = computeSlimPlan(works, probes, { screenIn: 27, distCm: 110 });
+  assert.equal(plan.count, 2);
+  const d1 = plan.items.find((x) => x.id === 'w1');
+  assert.equal(d1.targetQn, 80);
+  assert.equal(d1.targetBandwidth, 1800000); // 取 B站真实流码率 1.8Mbps，不是估算
+  assert.equal(d1.targetBytes, Math.round((1800000 + 128000) * 300 / 8));
+  assert.equal(d1.save, 120 * MB - d1.targetBytes);
+  assert.equal(d1.reason, 'resolution');
+  assert.ok(d1.targetPpd >= 60);
+  const d2 = plan.items.find((x) => x.id === 'w2');
+  assert.equal(d2.reason, 'bitrate');
+  assert.equal(d2.targetQn, 80);
+  assert.equal(d2.targetBytes, Math.round((1600000 + 128000) * 300 / 8));
+  // 同样数据，27″ @ 60cm：1080P ≈ 34 ppd < 60 → 4K 不再推荐降分辨率；w2 同分辨率降码率不受分辨率影响
+  const near = computeSlimPlan(works, probes, { screenIn: 27, distCm: 60 });
+  assert.equal(near.items.some((x) => x.id === 'w1'), false);
+  assert.equal(near.skippedPoorPpd, 1);
+  // 55″ @ 350cm：720P ≈ 64 ppd ≥ 60 → 4K 可直接降到 B站真实 720P 流，省更多
+  const tv = computeSlimPlan(works, probes, { screenIn: 55, distCm: 350 });
+  const d1tv = tv.items.find((x) => x.id === 'w1');
+  assert.equal(d1tv.targetQn, 64);
+  assert.equal(d1tv.targetBandwidth, 800000);
 });

@@ -447,11 +447,69 @@ async function renderStorage() {
 }
 
 /* ---------- 数据统计 ---------- */
+const SLIM_VIEW_KEY = 'idy-slim-view';
+const SLIM_PRESETS = [
+  { key: 'phone', label: '手机 6.7″ @ 30cm', screenIn: 6.7, distCm: 30 },
+  { key: 'laptop', label: '笔记本 14″ @ 70cm', screenIn: 14, distCm: 70 },
+  { key: 'monitor', label: '显示器 27″ @ 110cm（1080P 设计观看距离 3.1H）', screenIn: 27, distCm: 110 },
+  { key: 'tv', label: '电视 55″ @ 350cm', screenIn: 55, distCm: 350 }
+];
+function loadSlimView() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SLIM_VIEW_KEY) || '{}');
+    return { screenIn: Number(o.screenIn) || 27, distCm: Number(o.distCm) || 110 };
+  } catch { return { screenIn: 27, distCm: 110 }; }
+}
+function saveSlimView(v) {
+  try { localStorage.setItem(SLIM_VIEW_KEY, JSON.stringify({ screenIn: v.screenIn, distCm: v.distCm })); } catch { }
+}
+// 降档列表（B站真实码率 + 人眼 60 ppd 判据）
+function slimDownHTML(plan, view, prog, busy) {
+  const mbps = (kbps) => (Number(kbps || 0) / 1000).toFixed(2) + ' Mbps';
+  const vision = plan && plan.vision;
+  const pending = plan ? Number(plan.pending) || 0 : 0;
+  const items = plan && Array.isArray(plan.items) ? plan.items : [];
+  const preset = SLIM_PRESETS.find((p) => Math.abs(p.screenIn - view.screenIn) < 0.01 && Math.abs(p.distCm - view.distCm) < 0.01);
+  const rows = items.slice(0, 15).map((d) => `<div class="hc-row" style="padding:8px 0">
+      <span class="k" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(d.title || '')}">${esc(d.title || '无标题')}<span class="muted" style="margin-left:6px;font-size:11px">${esc(d.authorName || '')}</span></span>
+      <span class="v" style="flex:0 0 auto;text-align:right;font-size:12px">本地 ${d.width}×${d.height} · ${mbps(d.currentKbps)} · ${fmtBytes(d.size)} → B站「${esc(d.targetLabel)}」真实码率 ${mbps(d.targetKbps)} + 音频 ${mbps(d.audioBandwidth)} ≈ ${fmtBytes(d.targetBytes)} <b style="color:var(--ok,#3ecf8e)">省 ${fmtBytes(d.save)}</b> · ${d.reason === 'bitrate' ? `同分辨率降码率档（目标 ${d.targetPpd} ppd）` : `目标 ${d.targetPpd} ppd ≥ 60 ✓`}</span>
+      <button class="btn sm ghost" data-work="${esc(d.id)}">播放</button></div>`).join('');
+  const head = plan
+    ? `共 ${fmtCount(plan.count)} 条 · 按 B站真实码率可省 ${fmtBytes(plan.totalSave)}`
+    : '尚未核算';
+  const status = busy
+    ? (prog && prog.total ? `正在向 B站查询真实清晰度与码率：${prog.done}/${prog.total}${prog.title ? ' · ' + esc(String(prog.title).slice(0, 30)) : ''}` : '正在向 B站查询真实清晰度与码率…')
+    : (plan ? `候选 ${fmtCount(plan.candidateTotal)} 条，已缓存 B站真实流 ${fmtCount(plan.cached)} 条${pending ? `，还有 ${fmtCount(pending)} 条未查询` : ''}${plan.failed ? ` · 失败 ${plan.failed} 条` : ''}${plan.canceled ? ' · 已取消（已查到的已保存，可继续）' : ''}` : '');
+  return `<div class="set-group-t">可降档替换（人眼几乎分辨不出）<span class="muted" style="font-weight:400;font-size:11px">${head}</span></div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0 8px;font-size:12px">
+      <span class="muted">观看条件</span>
+      <select id="slimPreset" class="sel sm" style="height:26px">
+        <option value="">自定义</option>
+        ${SLIM_PRESETS.map((p) => `<option value="${p.key}"${preset && preset.key === p.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
+      </select>
+      <span class="muted">屏幕</span><input id="slimIn" type="number" min="3" max="200" step="0.1" value="${Number(view.screenIn)}" style="width:62px;height:26px"> <span class="muted">英寸</span>
+      <span class="muted">距离</span><input id="slimDist" type="number" min="20" max="2000" step="1" value="${Number(view.distCm)}" style="width:66px;height:26px"> <span class="muted">cm</span>
+      <button class="btn sm" id="slimProbeBtn"${busy ? ' disabled' : ''}>${busy ? '核算中…' : (pending ? `查询 B站真实码率并核算（${fmtCount(pending)} 条）` : '用 B站真实码率重算')}</button>
+      ${busy ? '<button class="btn sm ghost" id="slimCancelBtn">取消</button>' : ''}
+      ${plan && plan.cached > 0 && !busy ? '<button class="btn sm ghost" id="slimForceBtn">强制刷新 B站码率</button>' : ''}
+    </div>
+    ${status ? `<div class="muted" style="font-size:11px;padding:0 0 6px" id="slimStatus">${status}</div>` : ''}
+    ${vision ? `<div class="muted" style="font-size:11px;padding:0 0 8px;line-height:1.7">当前观看条件：屏幕高 ${vision.screenHeightCm} cm，垂直视角 ${vision.vFovDeg}° → 像素密度：4K ${vision.ppdAt['2160']} ppd · 2K ${vision.ppdAt['1440']} ppd · 1080P ${vision.ppdAt['1080']} ppd · 720P ${vision.ppdAt['720']} ppd · 人眼极限 ${vision.limitPpd} ppd（20/20 标准视力 = 1 弧分/像素，60 ppd）。${plan.count ? '' : (pending ? '还有候选视频未查询 B站真实档位，点上方按钮核算。' : '当前观看条件下没有满足 60 ppd 的可降档视频（降档会看出变糊，不推荐）。')}</div>` : ''}
+    ${rows}
+    ${plan && plan.count > 15 ? `<div class="muted" style="font-size:12px;padding:8px 0 4px">仅列出可省空间最多的前 15 条（共 ${fmtCount(plan.count)} 条）</div>` : ''}
+    <div class="muted" style="font-size:11px;line-height:1.7;padding:10px 0 4px;border-top:1px dashed var(--line,#2a2f3a);margin-top:6px">
+      <b>依据（非估算）</b>：① 码率取 B站 playurl 接口在当前登录态下实际返回的 DASH 流 <code>bandwidth</code>（每档清晰度取 AVC 优先的真实流，音频取实际音轨码率），目标体积 =（目标视频码率 + 音频码率）× 时长 ÷ 8；② 是否「人眼分辨不出」按视觉生理计算：20/20 视力分辨极限为 1 弧分/像素 = 60 像素/度（ppd），ITU-R BT.500 / BT.2022 以相邻像素在眼节点张 1 弧分定义设计观看距离（1080P ≈ 3.1H，4K ≈ 1.5H），Nature Communications 2025 实测 20/20 对应 60 ppd（年轻人群平均约 94 ppd，这里取更保守的 60 ppd）；Barten CSF 对比敏感度峰值在 2–4 cpd、高频约 60 cpd 截止。目标档在所选屏幕与距离下 PPD ≥ 60 即落在视网膜分辨极限之外；PPD 不足 60 的档位一律不推荐（会看出变糊）。同分辨率降码率档仅在当前为 1080P+/1080P60 大会员档且 B站标准 1080P 真实码率低于本地 70% 时列出。仅列出预计可省 ≥20 MB 且 ≥15% 的视频。
+    </div>`;
+}
+
 async function renderStats(force = false) {
   const epoch = ROUTE_EPOCH;
   const s = await window.idy.storageStats(!!force).catch(() => null);
+  if (!s || !routeAlive(epoch)) { if (!s && routeAlive(epoch)) $('#page').innerHTML = `<div class="empty"><div class="big">!</div>数据统计读取失败</div>`; return; }
+  const view = loadSlimView();
+  let plan = await window.idy.slimPlan({ screenIn: view.screenIn, distCm: view.distCm, probe: false }).catch(() => null);
   if (!routeAlive(epoch)) return;
-  if (!s) { $('#page').innerHTML = `<div class="empty"><div class="big">!</div>数据统计读取失败</div>`; return; }
+  if (plan && !plan.ok) plan = null;
   const span = (ms) => {
     ms = Number(ms || 0);
     if (!ms) return '0 分钟';
@@ -498,19 +556,23 @@ async function renderStats(force = false) {
   const maxMonth = Math.max(1, ...months.map((m) => m.bytes || 0));
   const kinds = (s.byKind || []).map((k) => ({ ...k, label: k.kind === 'video' ? '视频' : (k.kind === 'audio' ? '音频' : (k.kind || '其他')) }));
   const maxKind = Math.max(1, ...kinds.map((k) => k.bytes || 0));
-  const slim = s.slim || { cache: {}, cacheTotal: 0, downgrade: [], downgradeCount: 0, downgradeTotal: 0 };
+  const slim = s.slim || { cache: {}, cacheTotal: 0 };
   const slimCache = slim.cache || {};
   const slimCacheTotal = Number(slim.cacheTotal) || 0;
-  const slimTotal = slimCacheTotal + (Number(slim.downgradeTotal) || 0);
-  const mbps = (kbps) => (Number(kbps || 0) / 1000).toFixed(1) + ' Mbps';
+  const planSave = plan ? Number(plan.totalSave) || 0 : 0;
+  const slimTotal = slimCacheTotal + planSave;
   let reclaimTotal = slimTotal;
+  let curView = { screenIn: view.screenIn, distCm: view.distCm };
+  let curPlan = plan;
+  let slimBusy = false, slimProg = null, slimErr = '';
+  let dupBytes = 0;
 
   $('#page').innerHTML = pageShell('数据统计', '存储占用 / 磁盘剩余 / 无损空间 / 作者与内容排行', '<button class="btn sm ghost" id="stRefresh">刷新</button>') +
     `<div class="pg">
       <div class="stat-grid-lg">
         <div class="cell"><b>${fmtBytes(allBytes)}</b><span>软件总占用 · 素材 ${fmtBytes(totalBytes)} + 应用数据 ${fmtBytes(appBytes)}</span></div>
         <div class="cell"><b>${disk ? fmtBytes(free) : '--'}</b><span>${disk ? `素材盘剩余 · 盘总 ${fmtBytes(disk.total)}，已用 ${Math.round(disk.used / Math.max(1, disk.total) * 100)}%；加上无损腾挪可达 ${fmtBytes(free + slimTotal)}` : '素材盘不可读（目录不存在或未连接）'}</span></div>
-        <div class="cell"><b id="stSlimTotal">${fmtBytes(slimTotal)}</b><span id="stSlimSub">可无损腾出空间 · 可删缓存 ${fmtBytes(slimCacheTotal)} + 降档替换省 ${fmtBytes(slim.downgradeTotal)}（${fmtCount(slim.downgradeCount)} 条视频），观感几乎无差</span></div>
+        <div class="cell"><b id="stSlimTotal">${fmtBytes(slimTotal)}</b><span id="stSlimSub">可无损腾出空间 · 可删缓存 ${fmtBytes(slimCacheTotal)} + B站真实码率降档省 ${fmtBytes(planSave)}（${fmtCount(plan ? plan.count : 0)} 条），观感几乎无差</span></div>
         <div class="cell"><b>${fmtCount(videoN)} 条</b><span>本地视频 · 总时长 ${span(totalDur)}，平均 ${span(avgDur)}/条</span></div>
       </div>
       <div class="panel">
@@ -534,14 +596,7 @@ async function renderStats(force = false) {
           <div class="hc-row"><span class="k">转码残留</span><span class="v">${fmtBytes(slimCache.transcode)} · ${fmtCount((cache.transcode || {}).count || 0)} 个文件 · 下载/转码临时文件（有任务进行中时不要清）</span></div>
           <div class="hc-row"><span class="k">数据库 WAL</span><span class="v">${fmtBytes(slimCache.wal)} · 执行数据库维护后自动回收</span></div>
           <div class="hc-row"><span class="k">精确重复文件</span><span class="v" id="slimDupRow">未检测 · 同内容多份副本只留一份，画面完全一致</span><span class="acts"><button class="btn sm ghost" id="slimDupBtn">检测重复</button></span></div>
-          <div class="set-group-t">可降档替换（人眼几乎分辨不出）<span class="muted" style="font-weight:400;font-size:11px">共 ${fmtCount(slim.downgradeCount)} 条 · 预计省 ${fmtBytes(slim.downgradeTotal)}</span></div>
-          ${(slim.downgrade || []).length ? `
-          <div class="muted" style="font-size:11px;padding:2px 0 4px">按当前码率估算：4K/2K → 1080P 高码率（≈5 Mbps）；1080P 码率 &gt;4 Mbps → 1080P 标准（≈2.5 Mbps）；720P 码率 &gt;2.5 Mbps → 720P 标准（≈1.5 Mbps）。仅列出预计可省 ≥20 MB 且 ≥15% 的视频，换成低档后观感几乎无差；实际可下载清晰度以 B 站为准。</div>
-          ${(slim.downgrade || []).slice(0, 15).map((d) => `<div class="hc-row" style="padding:8px 0">
-            <span class="k" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(d.title || '')}">${esc(d.title || '无标题')}<span class="muted" style="margin-left:6px;font-size:11px">${esc(d.authorName || '')}</span></span>
-            <span class="v" style="flex:0 0 auto;text-align:right;font-size:12px">${d.width}×${d.height} · ${mbps(d.kbps)} · ${fmtBytes(d.size)} → 建议 ${esc(d.target)} ≈ ${fmtBytes(d.targetBytes)} <b style="color:var(--ok,#3ecf8e)">省 ${fmtBytes(d.save)}</b></span>
-            <button class="btn sm ghost" data-work="${esc(d.id)}">播放</button></div>`).join('')}
-          ${slim.downgradeCount > 15 ? `<div class="muted" style="font-size:12px;padding:8px 0 4px">仅列出可省空间最多的前 15 条（共 ${fmtCount(slim.downgradeCount)} 条）</div>` : ''}` : '<div class="muted" style="padding:8px 0">没有码率/分辨率明显过剩的视频：现有清晰度都物有所值，降档省不了多少。</div>'}
+          <div id="slimDown">${slimDownHTML(plan, view, null, false)}</div>
         </div>
       </div>
       <div class="grid-2">
@@ -578,13 +633,65 @@ async function renderStats(force = false) {
       <div class="muted" style="font-size:11px;margin:4px 0 12px">统计范围：本地素材索引（status=ok）与应用数据目录；磁盘剩余取素材根目录所在分区实时值，缓存类数据 60 秒内复用。</div>
     </div>`;
   $('#stRefresh').onclick = () => renderStats(true);
-  // 精确重复文件：按需检测，检测结果并入「可无损腾出空间」
-  const repaintSlim = (dupBytes = 0) => {
-    reclaimTotal = slimTotal + dupBytes;
+  // 可无损腾出空间 = 可删缓存 + 重复副本 + B站真实码率降档（人眼 60 ppd 判据）
+  const repaintCards = () => {
+    reclaimTotal = slimCacheTotal + (curPlan ? Number(curPlan.totalSave) || 0 : 0) + dupBytes;
     const el = $('#stSlimTotal'), sub = $('#stSlimSub');
     if (el) el.textContent = fmtBytes(reclaimTotal);
-    if (sub) sub.textContent = `可无损腾出空间 · 可删缓存 ${fmtBytes(slimCacheTotal)} + 降档替换省 ${fmtBytes(slim.downgradeTotal)}${dupBytes ? ' + 重复副本 ' + fmtBytes(dupBytes) : ''}，观感几乎无差`;
+    if (sub) sub.textContent = `可无损腾出空间 · 可删缓存 ${fmtBytes(slimCacheTotal)} + B站真实码率降档省 ${fmtBytes(curPlan ? Number(curPlan.totalSave) || 0 : 0)}（${fmtCount(curPlan ? curPlan.count : 0)} 条）${dupBytes ? ' + 重复副本 ' + fmtBytes(dupBytes) : ''}，观感几乎无差`;
   };
+  const paintSlim = () => {
+    const box = $('#slimDown');
+    if (!box) return;
+    box.innerHTML = slimDownHTML(curPlan, curView, slimProg, slimBusy);
+    bindSlim();
+    repaintCards();
+  };
+  const runPlan = async (probe, force) => {
+    if (slimBusy) return;
+    slimBusy = true; slimProg = null;
+    paintSlim();
+    const r = await window.idy.slimPlan({ screenIn: curView.screenIn, distCm: curView.distCm, probe: !!probe, force: !!force }).catch(() => null);
+    if (!routeAlive(epoch) || !$('#slimDown')) return;
+    slimBusy = false;
+    if (r && r.ok) curPlan = r;
+    else toast((r && r.error) || '核算失败');
+    paintSlim();
+  };
+  function bindSlim() {
+    const box = $('#slimDown');
+    if (!box) return;
+    const presetSel = $('#slimPreset', box), inIn = $('#slimIn', box), inDist = $('#slimDist', box);
+    const applyView = () => {
+      curView = {
+        screenIn: Math.min(200, Math.max(3, Number(inIn && inIn.value) || 27)),
+        distCm: Math.min(2000, Math.max(20, Number(inDist && inDist.value) || 110))
+      };
+      saveSlimView(curView);
+      runPlan(false, false);
+    };
+    if (presetSel) presetSel.onchange = () => {
+      const p = SLIM_PRESETS.find((x) => x.key === presetSel.value);
+      if (!p) return;
+      curView = { screenIn: p.screenIn, distCm: p.distCm };
+      saveSlimView(curView);
+      runPlan(false, false);
+    };
+    if (inIn) inIn.onchange = applyView;
+    if (inDist) inDist.onchange = applyView;
+    const probeBtn = $('#slimProbeBtn', box);
+    if (probeBtn) probeBtn.onclick = () => runPlan(true, false);
+    const forceBtn = $('#slimForceBtn', box);
+    if (forceBtn) forceBtn.onclick = () => runPlan(true, true);
+    const cancelBtn = $('#slimCancelBtn', box);
+    if (cancelBtn) cancelBtn.onclick = () => window.idy.slimCancel();
+  }
+  onLeave(window.idy.onSlimProgress((p) => {
+    if (!slimBusy || !p) return;
+    slimProg = p;
+    const st = $('#slimStatus');
+    if (st) st.textContent = `正在向 B站查询真实清晰度与码率：${p.done}/${p.total}${p.title ? ' · ' + String(p.title).slice(0, 30) : ''}`;
+  }));
   onLeave(window.idy.onDedup((p) => {
     const row = $('#slimDupRow');
     if (row && row.dataset.busy === '1') row.textContent = `检测中 ${p.percent || 0}% · 已比对 ${p.done}/${p.total}`;
@@ -598,10 +705,11 @@ async function renderStats(force = false) {
     if (!routeAlive(epoch) || !$('#slimDupRow')) return;
     row.dataset.busy = '';
     dupBtn.disabled = false; dupBtn.textContent = '重新检测';
-    const dupBytes = (Array.isArray(dups) ? dups : []).reduce((n, g) => n + g.size * (g.items.length - 1), 0);
+    dupBytes = (Array.isArray(dups) ? dups : []).reduce((n, g) => n + g.size * (g.items.length - 1), 0);
     row.textContent = dups.length ? `${dups.length} 组重复 · 可删多余副本 ${fmtBytes(dupBytes)}（每组保留一份，画面完全一致）` : '没有发现整文件完全一致的重复文件';
-    repaintSlim(dupBytes);
+    repaintCards();
   };
+  bindSlim();
 }
 
 /* ---------- 数据体检 ---------- */
