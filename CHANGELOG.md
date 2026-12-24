@@ -2,6 +2,18 @@
 
 本文件只记录已经合入 `main` 的变更；对应当前代码与界面。
 
+## v0.2.8 — 2026-12-24
+
+### 修复
+
+- 修复托盘隐藏后再次双击桌面图标唤醒主窗口时，`second-instance` 只调用 `win.show()` 未复位 `mpv.hostMinimized`，导致 mpv 画面窗口一直隐藏、播放时只有声音没有画面的问题；第二实例唤醒与迷你窗口展开主窗口统一改走 `showMainWindow()`，复位 `hostMinimized` 并重新执行 `applyMpvRect()`。
+- 按当前源码修正 `docs/TECH-DESIGN.md` 中过期的 mpv 启动参数说明（补齐 gpu-next 高质量渲染、512MiB 缓存、audio-exclusive、音频/窗口参数，移除不存在的 loudnorm 滤镜描述）。
+
+### 文档、测试与发版
+
+- 同步更新 `README.md`、`docs/PRD.md`、`docs/TECH-DESIGN.md`、`docs/bili-feature-checklist.html`：补充托盘恢复/第二实例唤醒必须恢复 mpv 画面与浮层的约束及 v0.2.8 验收项。
+- `npm run lint` 41 个文件 / 214 个 IPC 通道 / 12 个渲染脚本通过，`npm test` 15 项通过；版本号升至 `0.2.8`，清理旧 v0.2.7 产物并重新生成安装包、便携 zip 与 `SHA256SUMS.txt`。
+
 ## v0.2.7 — 2026-12-24
 
 ### 导航与数据统计

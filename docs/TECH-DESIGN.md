@@ -1,6 +1,6 @@
 # bilidown 技术设计
 
-- 版本：v0.2.7（2026-12-24）
+- 版本：v0.2.8（2026-12-24）
 - 对应代码：`E:\bilidown` `main` 分支
 - 目标：说明当前实际架构、模块边界、数据流与已知技术债，作为维护和排查依据。
 
@@ -55,7 +55,7 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ## 3. 主进程启动与进程模型
 
-1. `app.requestSingleInstanceLock()` 保证单实例；第二次启动会唤醒已有窗口，若无窗口则补建。
+1. `app.requestSingleInstanceLock()` 保证单实例；第二次启动会通过 `showMainWindow()` 唤醒已有窗口（复位 `mpv.hostMinimized` 并调用 `applyMpvRect()` 恢复画面/浮层），若无窗口则补建。
 2. 数据目录 `DATA_DIR` 优先级：`BILIDOWN_DATA_DIR` → `userData/location.json` 中迁移后的 `dataDir` → 开发模式 `E:\bilidown\data` → 生产 `app.getPath('userData')/data`。
 3. `app.whenReady()`：初始化日志、`Config`、`Library`、`ComponentManager`、`Bilibili` 实例、注册 `idy://` 协议与 IPC、设置网络/自动扫描/自动备份/文件监听、创建主窗口与托盘。
 4. 主窗口：无边框（`frame:false`）、默认 `1440×900`、最小 `1080×680`；`contextIsolation:true`、`nodeIntegration:false`、`sandbox:false`、`spellcheck:false`；窗口位置/大小写入 `config.json`。
@@ -188,9 +188,10 @@ vendor/mpv/             内置 mpv.exe 与 fonts.conf
 
 ### 9.1 mpv 引擎（`src/main/mpv.js`）
 
-- 进程：`spawn(mpv.exe, [...])`，参数含 `--no-config --idle=yes --hwdec=auto-safe --vo=gpu-next --gpu-api=d3d11 --gpu-context=d3d11 --d3d11-flip=yes --target-colorspace-hint=auto --cache=yes --demuxer-max-bytes=256MiB --demuxer-readahead-secs=20 --osc=no --osd-level=0 --audio-client-name=bilidown --af=lavfi=[loudnorm=I=-16:LRA=11:TP=-1.5]`，通过 `--input-ipc-server=\\.\pipe\idy-mpv-<pid>-<ts>` 通信。
+- 进程：`spawn(mpv.exe, [...])`，参数含 `--no-config --idle=yes --force-window=yes --keep-open=no --keepaspect-window=yes --background-color=#000000 --hwdec=auto-safe --vo=gpu-next --gpu-api=d3d11 --gpu-context=d3d11 --d3d11-flip=yes --profile=high-quality --dscale=ewa_lanczossharp --cscale=ewa_lanczossharp --deband=yes --target-colorspace-hint=auto --hdr-compute-peak=yes --video-sync=display-resample --cache=yes --demuxer-max-bytes=512MiB --demuxer-readahead-secs=60 --osc=no --osd-level=0 --input-default-bindings=no --input-vo-keyboard=no --no-window-dragging --title=bilidown 播放器 --audio-client-name=bilidown --audio-exclusive=yes --audio-channels=auto-safe --audio-pitch-correction=yes --volume-max=100 --http-header-fields=Referer: https://www.bilibili.com/ --no-border`，通过 `--input-ipc-server=\\.\pipe\idy-mpv-<pid>-<ts>` 通信。
 - 画面窗口：`surface` 透明 `BrowserWindow`（`show:true` 先停在屏外，`focusable:false`），`--wid` 指向该窗口 HWND；启动后按渲染层上报的 CSS 矩形换算屏幕坐标贴位，并随播放器滚动/缩放裁剪在播放器视口内，避免画面越出程序界面。
 - 交互浮层：`overlay` 独立透明窗口压在 surface 之上，接收鼠标/滚轮/右键/悬停；它不能使用 `hide()/show()`（会破坏透明渲染子窗口），改为屏外停靠与 `moveTop()` 恢复。
+- 主窗口显隐/最小化/恢复：`setHostMinimized(true/false)` 控制 surface 隐藏与浮层停靠；所有从托盘或后台恢复主窗口的入口（托盘菜单/点击、第二实例唤醒、迷你窗口展开）必须走 `showMainWindow()` 统一复位 `hostMinimized` 并调用 `applyMpvRect()`，否则 surface 保持隐藏会造成“有声无画”。
 - mpv 自身吞鼠标事件：通过临时 `input.conf` 将左键/右键/滚轮映射为 `script-message idy-input ...`，经 IPC 转回主窗口渲染层。
 - 主窗口移动/缩放/最大化/全屏/最小化/恢复时同步 surface/overlay 矩形与显隐；主窗口 focus 时重新抬升 overlay。
 - 调试：`BILIDOWN_MPV_DEBUG=1` 输出 mpv 日志到系统临时目录。

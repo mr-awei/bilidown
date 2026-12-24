@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bilidown 功能核对清单 v0.2.7</title>
+<title>bilidown 功能核对清单 v0.2.8</title>
 <style>
   :root{--ink:#111;--sub:#555;--line:#d9d9d9;--soft:#f6f6f6;--green:#137333;--amber:#9a6700;--red:#b42318}
   *{box-sizing:border-box}
@@ -49,7 +49,7 @@
 <body>
 <header>
   <h1>bilidown 功能核对清单</h1>
-  <div class="sub">对照 v0.2.7 源码整理 · 2026-12-24 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
+  <div class="sub">对照 v0.2.8 源码整理 · 2026-12-24 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
   <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -137,7 +137,7 @@ const FEATURES = [
 
   { id:'s01', cat:'system', title:'B 站扫码登录与账号显示', desc:'二维码登录、Cookie 持久化、左下角用户头像、退出登录。', status:'have', note:'登录态保存在独立持久会话分区。', src:'bilibili.js / pages-browse.js' },
   { id:'s02', cat:'system', title:'代理 / 限速 / UA', desc:'HTTP/HTTPS 代理（可带基础认证）、限速、自定义 UA。', status:'part', note:'不支持 SOCKS 代理。', src:'bilibili.js ProxyHttpsAgent' },
-  { id:'s03', cat:'system', title:'托盘常驻与后台运行', desc:'关闭窗口默认隐藏到托盘，采集/下载/监听/备份继续；托盘菜单跳转页面或退出。', status:'have', note:'可在设置关闭关闭到托盘。', src:'main.js createTray / close 事件' },
+  { id:'s03', cat:'system', title:'托盘常驻与后台运行', desc:'关闭窗口默认隐藏到托盘，采集/下载/监听/备份继续；托盘菜单跳转页面或退出；托盘隐藏后再次双击图标唤醒会同步恢复 mpv 画面与浮层。', status:'have', note:'可在设置关闭关闭到托盘；第二实例唤醒与迷你窗口展开主窗口统一走 showMainWindow()（v0.2.8 修复有声无画）。', src:'main.js createTray / hideMainToTray / showMainWindow / second-instance' },
   { id:'s04', cat:'system', title:'主题 / 密度 / 快捷键', desc:'浅色深色主题、列表密度、快捷键面板可自定义并即时保存。', status:'have', note:'输入框聚焦与弹窗打开时快捷键不穿透；Esc 分层关闭。', src:'keys.js / core.js' },
   { id:'s05', cat:'system', title:'弹窗健壮性', desc:'候选/输入/评论/时间线支持 Esc 关闭，防重入挂起，异步切页不串提示。', status:'have', note:'采集总结弹窗需手动确认，Esc 不关闭。', src:'admin.js / keys.js / pages-*.js' },
   { id:'s06', cat:'system', title:'日志与错误处理', desc:'运行日志、错误日志落盘；主进程异常写日志不弹默认崩溃框。', status:'have', note:'历史/扫描记录启动自动裁剪（扫描 50 次、观看 3000 条、回收站 30 天）。', src:'log.js / main.js / library.js' },
@@ -199,7 +199,7 @@ $('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾
 $('#exportBtn').onclick = async () => {
   const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `[${f.id}] ${f.title}（${STATUS[f.status]}）${f.note ? ' - ' + f.note : ''}`);
   if (!rows.length) return toast('还没有勾选任何功能');
-  const text = `bilidown v0.2.7 勾选清单（${rows.length} 项）\n` + rows.join('\n');
+  const text = `bilidown v0.2.8 勾选清单（${rows.length} 项）\n` + rows.join('\n');
   try { await navigator.clipboard.writeText(text); toast('已复制勾选清单'); }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('已复制勾选清单'); }
 };
