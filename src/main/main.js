@@ -33,7 +33,8 @@ function dataDirOverride() {
   } catch { }
   return '';
 }
-const DATA_DIR = process.env.BILIDOWN_DATA_DIR || dataDirOverride() || (isDev ? path.join(__dirname, '..', '..', 'data') : path.join(app.getPath('userData'), 'data'));
+// 数据/缓存统一放应用 userData（Windows 默认 %APPDATA%\bilidown\data），与源码目录位置解耦；项目挪盘不迁移缓存
+const DATA_DIR = process.env.BILIDOWN_DATA_DIR || dataDirOverride() || path.join(app.getPath('userData'), 'data');
 // 自动修复的组件放在可写数据目录；mpv 启动候选路径会读这个变量。
 process.env.BILIDOWN_COMPONENT_DIR = path.join(DATA_DIR, 'components');
 

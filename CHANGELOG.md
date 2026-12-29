@@ -2,14 +2,20 @@
 
 本文件只记录已经合入 `main` 的变更；对应当前代码与界面。
 
-## 未发版
+## v0.2.9 — 2026-12-29
 
-### 新功能与优化
+### 新功能与修复
 
-- 采集页明确两种采集模型：「开始采集」改名「增量更新」（只追最新，连续 N 页被采集顺序覆盖即停）；「全量补漏」新增可选“是否包含之前主动不下载的视频”。
-- 新增 `collect_decision` 表与 `collect_decision` 辅助：单条/采集列表勾选/合集/重试手动下载记为 `manual`，本地已有但从未被顺序采集扫过的视频不计入“已覆盖”，避免增量更新误判追平；采集列表未勾选且未下载的条目记为主动不下载（`skip`），卡片显示「主动跳过」徽标，增量默认跳过。
-- 新增 `test/util.test.js` 中 `collect_decision` 单元测试；`npm run lint` 与 `npm test`（16 项）通过。
+- 采集页明确两种采集模型：「开始采集」改名「增量更新」（只追最新，连续 N 页被采集顺序覆盖即停，默认 2 页可配 1–10）；「全量补漏」新增弹窗可选“是否包含之前主动不下载的视频”，取消/Esc 不启动采集。
+- 新增 `collect_decision` 表与辅助方法：单条/采集列表勾选/合集/重试手动下载记为 `manual`，本地已有但从未被顺序采集扫过的视频不计入“已覆盖”，避免增量更新误判追平；采集列表未勾选且未下载的条目记为主动不下载（`skip`），卡片显示「主动跳过」徽标，增量默认跳过；本地已有永不记跳过，选中/全量补漏包含时清除 `skip`。
 - 参考 Bili23-Downloader / yt-dlp 对齐空间投稿接口参数（`order_avoided/platform/tid/keyword/special_type/index`），每页 18→40 条减少翻页请求；对 B 站 `pn>100` 硬分页上限提前终止并给出明确原因，不再误当风控熔断。
+- 修复从源码目录 `npm start` 时仍读写源码仓库 `data/` 的问题：`DATA_DIR` 统一为 `BILIDOWN_DATA_DIR` → `userData/location.json` → `app.getPath('userData')/data`（Windows `%APPDATA%\bilidown\data`），源码运行与安装版一致，项目代码挪盘不迁移缓存；并更新 `tools/player-smoke.js` 数据源优先只读复制 `%APPDATA%\bilidown\data`。
+
+### 文档、测试与发版
+
+- 按当前实现重写 `README.md`、`docs/PRD.md`、`docs/TECH-DESIGN.md`、`docs/bili-feature-checklist.html`：补充两种采集模型/`collect_decision`/空间接口参数与 100 页上限说明，代码路径改为 `D:\Programs\bilidown`，数据目录统一为 `%APPDATA%\bilidown\data`，测试基线更新为 18 项。
+- 新增 `collect_decision` 单元测试（总计 18 项），`npm run lint` 41 个源码文件 / 214 个 IPC 通道 / 12 个渲染脚本通过，`npm test` 18/18 通过；更新 `tools/player-smoke.js` 适配当前返回键位置与浮层交互后 `npm run smoke` 全部通过，`npm run mpv:check` 全部通过；隔离 Electron UI 冒烟全部通过。
+- 版本号升至 `0.2.9`，清理旧 v0.2.8 安装包/便携包，重新生成安装包、便携 zip 与 `SHA256SUMS.txt`。
 
 ## v0.2.8 — 2026-12-24
 

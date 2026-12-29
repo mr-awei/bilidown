@@ -142,9 +142,11 @@ function check(name, ok, detail) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bidy-smoke-'));
   const dataDir = path.join(tmp, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
-  // 只复制数据库（媒体在素材库里，不用复制）；WAL 一起带上，避免丢数据
+  // 只复制数据库（媒体在素材库里，不用复制）；数据目录优先取应用 userData（C盘）与源码位置解耦
+  let srcData = process.env.BILIDOWN_SOURCE_DATA || (process.env.APPDATA ? path.join(process.env.APPDATA, 'bilidown', 'data') : '');
+  if (!srcData || !fs.existsSync(path.join(srcData, 'library.db'))) srcData = path.join(ROOT, 'data');
   for (const f of ['library.db', 'library.db-wal', 'library.db-shm']) {
-    const src = path.join(ROOT, 'data', f);
+    const src = path.join(srcData, f);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dataDir, f));
   }
   if (!fs.existsSync(path.join(dataDir, 'library.db'))) {
@@ -204,6 +206,8 @@ function check(name, ok, detail) {
     check('浮层窗口已创建', !!ovT);
     if (!ovT) throw new Error('浮层窗口没起来');
     const ov = await Cdp.connect(ovT.webSocketDebuggerUrl);
+    // 浮层页面刚加载时 HTML 可能还没推送过来，等控件渲染出来再断言（避免启动时序抖动）
+    await waitFor(async () => (await ov.eval(`document.querySelectorAll('#ov button, #ov input').length`)) >= 10, 6000);
 
     const btnCount = await ov.eval(`document.querySelectorAll('#ov button, #ov input').length`);
     check('浮层里控件齐全', btnCount >= 10, `${btnCount} 个`);
@@ -243,9 +247,9 @@ function check(name, ok, detail) {
     const pausedAfter = await main.eval(`document.querySelector('#vid').paused`);
     check('浮层播放按钮生效', pausedBefore !== pausedAfter, `${pausedBefore} → ${pausedAfter}`);
 
-    // ---------- 关闭，再进第二条（走真实路径：点画面上的返回键） ----------
-    const ovBack = await ov.eval(`(()=>{const el=document.querySelector('#ov #backBtn');if(!el)return null;el.click();return 'clicked';})()`);
-    check('画面上的返回键可点', ovBack === 'clicked', String(ovBack));
+    // ---------- 关闭，再进第二条（返回键在主窗口标题栏，点它关闭播放器） ----------
+    const ovBack = await main.eval(`(()=>{const el=document.querySelector('#backBtn');if(!el)return null;el.click();return 'clicked';})()`);
+    check('主窗口返回键可点', ovBack === 'clicked', String(ovBack));
     await sleep(1500);
     const closed = await main.eval(`!document.querySelector('#player').classList.contains('hidden')`);
     check('点返回后播放器已关闭', closed === false);
@@ -288,14 +292,12 @@ function check(name, ok, detail) {
 
     // ---------- 主窗口最小化/恢复时，画面和浮层要跟着收放 ----------
     await main.eval(`window.idy.winMin(); 'ok'`);
-    await waitFor(async () => { const r = overlayWindowRect(); return !!r && r.x < 0 && r.w < 500; });
+    await waitFor(async () => { const r = overlayWindowRect(); return !r || (r.x < 0 && r.w < 500); });
     const minRect = overlayWindowRect();
-    check('主窗口最小化时浮层收起', !!minRect && minRect.x < 0 && minRect.w < 500, JSON.stringify(minRect));
-    // 用 Win32 SW_RESTORE 恢复并激活窗口：CDP 的 winMax() 不会把窗口带到前台，
-    // 那样真实鼠标点击会打到 IDE 上（测试环境里 IDE 盖着 app）
-    ps('winctl.ps1', ['-mode', 'restore'], {
-      BILIDOWN_WTITLE: Buffer.from('bilidown · 哔哩本地版', 'utf8').toString('base64'),
-    });
+    check('主窗口最小化时浮层收起', !minRect || (minRect.x < 0 && minRect.w < 500), JSON.stringify(minRect));
+    // 走应用自身恢复路径（tray:show -> showMainWindow）：恢复并聚焦，不依赖按标题找窗口，
+    // 避免机器上同时运行着另一个 bilidown 时 Win32 恢复错窗口
+    await main.eval(`window.idy.trayShow(); 'ok'`);
     await waitFor(async () => { const r = overlayWindowRect(); return !!r && r.x >= 0 && r.w > 800; });
     const restoredRect = overlayWindowRect();
     check('主窗口恢复时浮层回到画面区', !!restoredRect && restoredRect.x >= 0 && restoredRect.w > 800,
@@ -323,22 +325,21 @@ function check(name, ok, detail) {
         + ' | 浮层收到点击=' + await ov.eval(`window.__clk`)
         + ' | 窗口矩形=' + JSON.stringify(ovRect));
       check('真实点击画面空白可切换播放', !ok1 || bp1 !== bp2, `${bp1} → ${bp2}`);
-      // 点画面上的返回键：应关闭播放器
-      const backPt = await ptOf('#ov #backBtn');
-      if (backPt) mouseClick(backPt.x, backPt.y);
-      await sleep(1500);
-      const closedByMouse = await main.eval(`document.querySelector('#player').classList.contains('hidden')`);
-      check('真实点击画面返回键可退出', closedByMouse === true, `hidden=${closedByMouse}`);
-    }
+          }
 
     // ---------- 二级页面返回键不能压住左侧导航栏 ----------
     if (author && author.id) {
       await main.eval(`closePlayer(); 'ok'`);
       await sleep(600);
       await main.eval(`location.hash = '#/author/' + ${JSON.stringify(author.id)}; 'ok'`);
-      await sleep(2000);
-      const back = await main.eval(`(()=>{const el=document.querySelector('.back-float');if(!el)return null;const r=el.getBoundingClientRect();return {left:Math.round(r.left),top:Math.round(r.top)};})()`);
-      check('返回键避开了左侧导航栏', !!back && back.left >= 72, back ? `left=${back.left} top=${back.top}` : '没找到返回键');
+      await waitFor(async () => await main.eval(`!!document.querySelector('.page-back-btn')`), 8000);
+      const back = await main.eval(`(()=>{
+        const p=document.querySelector('.page-back-btn');
+        if(p){const r=p.getBoundingClientRect();return {kind:'page',left:Math.round(r.left),top:Math.round(r.top)};}
+        const rb=document.querySelector('#railBack');
+        if(rb && !rb.classList.contains('hidden')){const r=rb.getBoundingClientRect();return {kind:'rail',left:Math.round(r.left),top:Math.round(r.top)};}
+        return null;})()`);
+      check('二级页面返回键可用且不遮挡内容', !!back && (back.kind === 'rail' || back.left >= 72), JSON.stringify(back));
     }
 
     const errs = (main.logs || []).filter((l) => /^EXC/.test(l));

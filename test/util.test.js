@@ -235,3 +235,86 @@ test('collect_decision 区分手动跳下载与主动不下载，并支持清除
   lib.db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('collect_decision 边界：重复勾选升级 manual、取消勾选重记 skip、本地已有永不 skip、作者隔离与重开持久化', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-dec2-'));
+  let lib = new Library(dir);
+  const ins = lib.db.prepare(`INSERT INTO staged_work(id,author_id,author_name,bvid,title,updated_at) VALUES(?,?,?,?,?,?)`);
+  for (const [a, ids] of [['a1', ['b1', 'b2', 'b3', 'b4']], ['a2', ['b1']]]) {
+    for (const bv of ids) ins.run(`stg:${a}:${bv}`, a, 'UP' + a, bv, bv, Date.now());
+  }
+  const insWork = lib.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,rel_path,abs_path,status) VALUES(?,?,?,?,?,?,?,?,?)`);
+  insWork.run('w-b3-a1', 'a1', 'UPa1', 'b3', 'video', '3', 'a/3.mp4', 'x', 'ok');
+  insWork.run('w-b1-a2', 'a2', 'UPa2', 'b1', 'video', '1', 'a/1.mp4', 'x', 'ok');
+
+  // a1：选了 b1/b3（b3 本地已有），b2/b4 未选 → b2/b4 skip；b1 manual；b3 local 不记 skip
+  assert.deepEqual(lib.markStagedSelection('a1', ['b1', 'b3']), { manual: 1, skipped: 2 });
+  // a2：不选任何项 → b1 本地已有，不记 skip
+  assert.deepEqual(lib.markStagedSelection('a2', []), { manual: 0, skipped: 0 });
+  assert.equal(lib.collectDecisionMap('a2').get('b1'), undefined);
+
+  let m = lib.collectDecisionMap('a1');
+  assert.ok(m.get('b1').manualAt > 0 && m.get('b1').skipAt === 0);
+  assert.ok(m.get('b2').skipAt > 0 && m.get('b2').manualAt === 0);
+  assert.ok(m.get('b4').skipAt > 0 && m.get('b4').manualAt === 0);
+  assert.equal(m.has('b3'), false); // 本地已有不写决策记录
+
+  // 全量补漏「包含主动不下载」：清 skip 后 b2 变回无决策，后续可重新纳入
+  lib.clearCollectSkip('a1', 'b2');
+  assert.equal(lib.collectDecisionMap('a1').get('b2').skipAt, 0);
+
+  // 再次未勾选：b2 重新 skip；手动 markCollectManual 升级为 manual 并清 skip
+  assert.equal(lib.markStagedSelection('a1', ['b1']).skipped, 2); // b2、b4
+  lib.markCollectManual('a1', 'b2');
+  m = lib.collectDecisionMap('a1');
+  assert.ok(m.get('b2').manualAt > 0 && m.get('b2').skipAt === 0);
+
+  // clearSkip 不清 manual_at
+  lib.markStagedSelection('a1', ['b1']); // b2 有 manual 但未勾选，重新 skip？
+  lib.clearCollectSkip('a1', 'b2');
+  assert.ok(lib.collectDecisionMap('a1').get('b2').manualAt > 0);
+  assert.equal(lib.collectDecisionMap('a1').get('b2').skipAt, 0);
+
+  // stagedList 带 manual/skipped 标记，本地 b3 有 localId/localCount
+  const list = lib.stagedList({ authorId: 'a1', limit: 10 });
+  const by = Object.fromEntries(list.map((x) => [x.bvid, x]));
+  assert.equal(by.b1.manual, true);
+  assert.equal(by.b2.manual, true);
+  assert.equal(by.b2.skipped, false);
+  assert.equal(by.b4.skipped, true);
+  assert.ok(by.b3.localId);
+  assert.equal(by.b3.localCount, 1);
+  assert.ok(lib.stagedStats('a1').decidedAt > 0);
+  assert.equal(lib.stagedStats('a2').decidedAt, 0);
+
+  // 关闭重开数据库：表与决策持久化
+  lib.db.close();
+  lib = new Library(dir);
+  const m2 = lib.collectDecisionMap('a1');
+  assert.ok(m2.get('b1').manualAt > 0);
+  assert.ok(m2.get('b4').skipAt > 0);
+  lib.db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('collect_decision 选中的本地已有项会清除历史 skip', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-dec3-'));
+  const lib = new Library(dir);
+  lib.db.prepare(`INSERT INTO staged_work(id,author_id,author_name,bvid,title,updated_at) VALUES(?,?,?,?,?,?)`)
+    .run('s1', 'a1', 'UP', 'b1', '1', 1);
+  lib.markStagedSelection('a1', []); // 未选 → skip
+  assert.ok(lib.collectDecisionMap('a1').get('b1').skipAt > 0);
+  // 文件稍后下载完成入库，再次勾选它（本地已有）→ 清 skip
+  lib.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,rel_path,abs_path,status) VALUES(?,?,?,?,?,?,?,?,?)`)
+    .run('w1', 'a1', 'UP', 'b1', 'video', '1', 'a/1.mp4', 'x', 'ok');
+  assert.deepEqual(lib.markStagedSelection('a1', ['b1']), { manual: 0, skipped: 0 });
+  assert.equal(lib.collectDecisionMap('a1').get('b1').skipAt, 0);
+  lib.db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

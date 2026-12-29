@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>bilidown 功能核对清单 v0.2.8</title>
+<title>bilidown 功能核对清单 v0.2.9</title>
 <style>
   :root{--ink:#111;--sub:#555;--line:#d9d9d9;--soft:#f6f6f6;--green:#137333;--amber:#9a6700;--red:#b42318}
   *{box-sizing:border-box}
@@ -49,7 +49,7 @@
 <body>
 <header>
   <h1>bilidown 功能核对清单</h1>
-  <div class="sub">对照 v0.2.8 源码整理 · 2026-12-24 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
+  <div class="sub">对照 v0.2.9 源码整理 · 2026-12-29 · 白底黑字 · 勾选记录只保存在本机浏览器</div>
   <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -62,7 +62,7 @@
   <div class="progress"><i id="bar"></i></div>
   <div class="legend">状态：<b>支持</b> / <b>有边界</b> / <b>未支持</b>；卡片左侧方框是个人核对勾选，不改变功能状态。</div>
   <div id="list"></div>
-  <footer>依据：E:\bilidown 的 main.js、bilibili.js、library.js、mpv.js、preload.js、renderer/js 与 package.json。仅描述当前版本；旧版文档中的旧音频/歌单、历史素材包、SOCKS 代理等已删除或从未实现的内容不再列入支持项。</footer>
+  <footer>依据：D:\Programs\bilidown 的 main.js、bilibili.js、library.js、mpv.js、preload.js、renderer/js 与 package.json。仅描述当前版本；旧版文档中的旧音频/歌单、历史素材包、SOCKS 代理等已删除或从未实现的内容不再列入支持项。</footer>
 </main>
 <div id="toast"></div>
 <script>
@@ -79,7 +79,7 @@ const STATUS = { have: '支持', part: '有边界', miss: '未支持' };
 const FEATURES = [
   { id:'c01', cat:'collect', title:'单视频 / 多 P 下载与分集切换', desc:'BV、av、视频链接、分享文本；?p=N 指定分 P，不带 p 或 p=all 下载全部分 P；作品页「视频选集」卡片可切换本地/在线分 P。', status:'have', note:'已下载分 P 优先切本地，缺失分 P 在线兜底；探流选择分 P 后下载也只下对应分 P。', src:'main.js parseTarget / library.js workParts / timeline.js switchPlayerPart' },
   { id:'c02', cat:'collect', title:'b23 短链 / 批量文本', desc:'每行一条链接、BV/av/MID 或 b23 短链；支持 链接|别名 指定目录。', status:'have', note:'短链先重定向再重新解析；无法识别逐条报错。', src:'main.js resolveShort / collectBatch' },
-  { id:'c03', cat:'collect', title:'UP 主投稿批量采集', desc:'按 MID/空间链接采集，支持增量与全量补漏、并发池与风控熔断；采集页每次下载完成后实时刷新该 UP 主本地可播放数量。', status:'have', note:'默认增量连续 2 页已存在停止；全量补漏从头翻到末页；本地数只统计可播放文件。', src:'main.js runCollect / collect:author / playableAuthorCount' },
+  { id:'c03', cat:'collect', title:'UP 主投稿批量采集', desc:'按 MID/空间链接采集，支持增量与全量补漏、并发池与风控熔断；采集页每次下载完成后实时刷新该 UP 主本地可播放数量。', status:'have', note:'默认增量连续 2 页已存在停止；全量补漏从头翻到末页；本地数只统计可播放文件。', src:'main.js runCollect / collect:author / playableAuthorCount / collect_decision' },
   { id:'c11', cat:'collect', title:'联合投稿 STAFF 放行', desc:'目标 UP 主不是主投稿人但出现在稿件 staff 参投名单时照常下载。', status:'have', note:'空间条目 MID 不一致时请求详情核对 staff 并带入门禁。', src:'main.js 联合投稿分支 / library.js _downloadAweme' },
   { id:'c04', cat:'collect', title:'合集 / 系列', desc:'space.bilibili.com/<MID>/lists/<sid>（season/series）与旧 collectiondetail 链接。', status:'have', note:'结合 MID 与 sid 解析列表。', src:'bilibili.js resource / collection' },
   { id:'c05', cat:'collect', title:'收藏夹（含他人收藏夹）', desc:'?fid=、medialist/detail/ml、/list/ml、space.bilibili.com/<MID>/favlist。', status:'have', note:'favlist 返回该 UP 主全部公开收藏夹。', src:'bilibili.js resource / favlist' },
@@ -89,7 +89,8 @@ const FEATURES = [
   { id:'c09', cat:'collect', title:'动态 / 图文动态里的视频', desc:'bilibili.com/opus/<id> 与 t.bilibili.com/<id>。', status:'have', note:'只处理其中可识别的视频内容，不遍历互动分支树。', src:'main.js / bilibili.js resource' },
   { id:'c10', cat:'collect', title:'日期 / 时长 / 数据筛选', desc:'最大新视频数、日期区间、最大时长、最低播放量、最低点赞数、排除词、跳过置顶。', status:'have', note:'0 或空值表示不限。', src:'main.js COLLECT_DEF / filterReason' },
   { id:'c12', cat:'collect', title:'边采集边下载 / 仅采集两种模式', desc:'采集页「模式」可选「边采集边下载」（默认）或「仅采集」；仅采集只把封面、标题、BV、cid、时长、发布时间、播放量写入 staged_work，不下载文件。', status:'have', note:'采集中模式下拉禁用；两种模式都会沉淀列表元数据，供后续勾选下载。', src:'main.js collectMode / library.js stageWork / pages-browse.js #colMode' },
-  { id:'c13', cat:'collect', title:'单作者采集列表与勾选下载', desc:'只采一个作者时自动进入 #/collect-author/:id；封面标题网格、点击在线播放、悬停静音预览、实时采集数/本地数；卡片悬停出现选择框，多选后只下载选中项，分 P 下全部分 P，已下载跳过。', status:'have', note:'单次最多勾选 2000 条；已有采集任务运行时拒绝另起下载任务。', src:'pages-browse.js renderCollectAuthor / main.js staged:list & staged:download' },
+  { id:'c13', cat:'collect', title:'单作者采集列表与勾选下载', desc:'只采一个作者时自动进入 #/collect-author/:id；封面标题网格、点击在线播放、悬停静音预览、实时采集数/本地数；卡片悬停出现选择框，多选后只下载选中项，分 P 下全部分 P，已下载跳过。', status:'have', note:'单次最多勾选 2000 条；已有采集任务运行时拒绝另起下载任务；未勾选且未下载记为主动不下载并显示「主动跳过」，全量补漏可选是否重新纳入。', src:'pages-browse.js renderCollectAuthor / main.js staged:list & staged:download / library.js markStagedSelection' },
+  { id:'c15', cat:'collect', title:'增量更新 / 全量补漏与手动决策识别', desc:'「增量更新」连续 N 页被顺序覆盖即停；「全量补漏」可选是否包含主动不下载视频；手动跳着下载记 manual 不算覆盖；空间接口参数对齐并处理 100 页深度分页上限。', status:'have', note:'默认 2 页（可配 1–10）；collect_decision 按作者持久化；pn>100 提前终止并说明原因。', src:'main.js runCollect / collectSettings.incrementalPages / library.js collectDecisionMap / bilibili.js spaceList' },
   { id:'c14', cat:'collect', title:'B站同步合集一键下载全部视频', desc:'合集页与作者主页的B站同步合集卡片「下载全部视频」、合集详情页「一键下载合集全部视频」；从B站拉取该合集/系列全部BV进入采集队列，已下载跳过、多 P 下载全部分集。', status:'have', note:'需在线重新拉取合集全量BV；采集/重试运行中拒绝重复启动；下载进度进采集页下载列表。', src:'main.js mix:download / bilibili.js resource(collection) / pages-browse.js downloadBiliMix / ui.js [data-mixdl]' },
 
   { id:'d01', cat:'download', title:'清晰度最高优先', desc:'默认 qn=127；支持 8K / 杜比视界 / HDR / 4K / 1080P60 / 1080P+ / 1080P / 720P / 480P / 360P。', status:'have', note:'按账号权限自动降级，并记录实际画质与分辨率。', src:'bilibili.js playUrl / library.js 选流' },
@@ -132,7 +133,7 @@ const FEATURES = [
   { id:'m04', cat:'manage', title:'体检与修复中心', desc:'数据库/素材根/失效路径/缺失文件/重复索引/封面/观看记录/回收站检查与修复。', status:'have', note:'修复操作写日志；高危操作二次确认。', src:'library.js health / admin.js' },
   { id:'m05', cat:'manage', title:'存储分析、可无损腾出空间与重复检测', desc:'按 UP 主/类型统计；精确重复（大小+哈希）与近似重复视频指纹，可取消；可无损腾出空间 = 可删缓存（缩略图/头像/转码残留/WAL）+ 精确重复副本 + B站真实码率降档视频（人眼 60 ppd 判据，按观看条件计算）。', status:'have', note:'降档不估算码率：逐条 playurl 取真实 DASH bandwidth 与音轨码率，缓存 stream_probe 7 天；目标清晰度 PPD ≥ 60 且真实可省 ≥20 MB 且 ≥15% 才列出；支持进度/取消/续查/强制刷新。', src:'main.js slim:plan / library.js computeSlimPlan & visionMetrics / admin.js renderStats / library.js duplicateGroups' },
   { id:'m06', cat:'manage', title:'备份与恢复', desc:'手动备份、列表、检查、整库/按表恢复；自动备份默认开启。', status:'have', note:'默认 24 小时、保留 10 份，仅空闲时执行。', src:'library.js backup / main.js armAutoBackup' },
-  { id:'m07', cat:'manage', title:'CSV 导出与数据迁移', desc:'导出视频/UP 主/观看 CSV；数据目录可迁移并重启。', status:'have', note:'迁移目标相同会拒绝；需确认。', src:'main.js export:csv / datadir:migrate' },
+  { id:'m07', cat:'manage', title:'CSV 导出与数据迁移', desc:'导出视频/UP 主/观看 CSV；数据目录可迁移并重启。', status:'have', note:'迁移目标相同会拒绝；需确认。数据目录默认与源码目录解耦：%APPDATA%\\bilidown\\data（可由 BILIDOWN_DATA_DIR 或 location.json 覆盖）。', src:'main.js export:csv / datadir:migrate / DATA_DIR' },
   { id:'m08', cat:'manage', title:'UP 主右键菜单', desc:'UP 主库卡片与作者主页头部右键：打开本地保存目录、查看剩余空间、修改保存位置（迁移目录）、打开UP主主页、打开B站主页、关注/取消关注、刷新B站数据（含合集）、改自定义名称/补MID、从关注列表移除（保留视频可恢复）、复制名称/MID/主页链接。', status:'have', note:'关注列表移除只改隐藏状态，不删视频和磁盘文件。', src:'pages-browse.js showAuthorContextMenu / main.js author:update 等' },
 
   { id:'s01', cat:'system', title:'B 站扫码登录与账号显示', desc:'二维码登录、Cookie 持久化、左下角用户头像、退出登录。', status:'have', note:'登录态保存在独立持久会话分区。', src:'bilibili.js / pages-browse.js' },
@@ -199,7 +200,7 @@ $('#clearPicked').onclick = () => { if (!picked.size) return toast('还没有勾
 $('#exportBtn').onclick = async () => {
   const rows = FEATURES.filter((f) => picked.has(f.id)).map((f) => `[${f.id}] ${f.title}（${STATUS[f.status]}）${f.note ? ' - ' + f.note : ''}`);
   if (!rows.length) return toast('还没有勾选任何功能');
-  const text = `bilidown v0.2.8 勾选清单（${rows.length} 项）\n` + rows.join('\n');
+  const text = `bilidown v0.2.9 勾选清单（${rows.length} 项）\n` + rows.join('\n');
   try { await navigator.clipboard.writeText(text); toast('已复制勾选清单'); }
   catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('已复制勾选清单'); }
 };
