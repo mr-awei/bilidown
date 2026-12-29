@@ -242,6 +242,12 @@ class Library {
         UNIQUE(author_id, bvid)
       );
       CREATE INDEX IF NOT EXISTS ix_staged_author_time ON staged_work(author_id, create_time DESC);
+      -- 采集人工决策：区分“手动跳着下载”与“采集顺序覆盖”，并记录用户在采集列表里主动不下载的视频
+      CREATE TABLE IF NOT EXISTS collect_decision(
+        author_id TEXT NOT NULL, bvid TEXT NOT NULL,
+        manual_at INTEGER DEFAULT 0, skip_at INTEGER DEFAULT 0,
+        PRIMARY KEY(author_id, bvid)
+      );
       -- 降档核算缓存：B站 playurl 当前账号实际返回的 DASH 视频流（真实 bandwidth）与音轨码率
       CREATE TABLE IF NOT EXISTS stream_probe(
         work_id TEXT PRIMARY KEY, bvid TEXT, cid INTEGER DEFAULT 0, at INTEGER,
@@ -2741,9 +2747,11 @@ class Library {
     const localSt = this.db.prepare("SELECT id FROM work WHERE author_id=? AND douyin_id=? AND status='ok' ORDER BY created_at DESC LIMIT 1");
     const localCnt = this.db.prepare("SELECT COUNT(*) n FROM work WHERE author_id=? AND douyin_id=? AND status='ok'");
     const a = this.db.prepare('SELECT sec_uid,name FROM author WHERE id=?').get(authorId) || {};
+    const decMap = this.collectDecisionMap(authorId);
     return rows.map((s) => {
       const lw = localSt.get(authorId, s.bvid);
       const n = localCnt.get(authorId, s.bvid).n || 0;
+      const dec = decMap.get(String(s.bvid)) || {};
       return {
         id: s.id, bvid: s.bvid, cid: Number(s.cid) || 0, title: s.title || '', desc: s.title || '',
         cover: s.cover_url || '', coverUrl: s.cover_url || '', authorId, authorName: s.author_name || a.name || '',
@@ -2751,15 +2759,79 @@ class Library {
         durationMs: Number(s.duration_ms) || 0, createdAt: Number(s.create_time) || 0,
         plays: Number(s.plays) || 0, likes: 0, kind: 'video', online: true, staged: true,
         localId: lw ? lw.id : '', localCount: n,
+        skipped: !!dec.skipAt, manual: !!dec.manualAt,
       };
     });
+  }
+
+  stagedExists(authorId, bvid) {
+    if (!authorId || !bvid) return false;
+    return !!this.db.prepare('SELECT 1 FROM staged_work WHERE author_id=? AND bvid=? LIMIT 1').get(String(authorId), String(bvid));
+  }
+
+  collectDecisionMap(authorId) {
+    const map = new Map();
+    if (!authorId) return map;
+    try {
+      for (const r of this.db.prepare('SELECT bvid, manual_at, skip_at FROM collect_decision WHERE author_id=?').all(String(authorId))) {
+        map.set(String(r.bvid), { manualAt: Number(r.manual_at) || 0, skipAt: Number(r.skip_at) || 0 });
+      }
+    } catch { }
+    return map;
+  }
+
+  markCollectManual(authorId, bvid) {
+    if (!authorId || !bvid) return false;
+    const now = Date.now();
+    this.db.prepare(`INSERT INTO collect_decision(author_id,bvid,manual_at,skip_at) VALUES(?,?,?,0)
+      ON CONFLICT(author_id,bvid) DO UPDATE SET manual_at=excluded.manual_at, skip_at=0`).run(String(authorId), String(bvid), now);
+    return true;
+  }
+
+  clearCollectSkip(authorId, bvid) {
+    if (!authorId || !bvid) return false;
+    this.db.prepare('UPDATE collect_decision SET skip_at=0 WHERE author_id=? AND bvid=?').run(String(authorId), String(bvid));
+    return true;
+  }
+
+  // 用户在单作者采集列表点「下载选中」：选中的记为手动下载，其余未下载的记为主动不下载
+  markStagedSelection(authorId, selectedBvids = []) {
+    if (!authorId) return { manual: 0, skipped: 0 };
+    const sel = new Set((Array.isArray(selectedBvids) ? selectedBvids : []).map(String));
+    const staged = this.db.prepare('SELECT bvid FROM staged_work WHERE author_id=?').all(String(authorId));
+    const local = new Set((this.db.prepare("SELECT DISTINCT douyin_id FROM work WHERE author_id=? AND status='ok'").all(String(authorId)) || []).map((r) => String(r.douyin_id)));
+    const now = Date.now();
+    const upSel = this.db.prepare(`INSERT INTO collect_decision(author_id,bvid,manual_at,skip_at) VALUES(?,?,?,0)
+      ON CONFLICT(author_id,bvid) DO UPDATE SET manual_at=CASE WHEN collect_decision.manual_at>0 THEN collect_decision.manual_at ELSE excluded.manual_at END, skip_at=0`);
+    const upSkip = this.db.prepare(`INSERT INTO collect_decision(author_id,bvid,manual_at,skip_at) VALUES(?,?,0,?)
+      ON CONFLICT(author_id,bvid) DO UPDATE SET skip_at=excluded.skip_at`);
+    const clearSkip = this.db.prepare('UPDATE collect_decision SET skip_at=0 WHERE author_id=? AND bvid=?');
+    let manual = 0, skipped = 0;
+    try {
+      this.db.exec('BEGIN');
+      for (const r of staged) {
+        const bv = String(r.bvid);
+        if (sel.has(bv)) {
+          if (local.has(bv)) clearSkip.run(String(authorId), bv);
+          else { upSel.run(String(authorId), bv, now); manual++; }
+        } else if (!local.has(bv)) {
+          upSkip.run(String(authorId), bv, now);
+          skipped++;
+        } else {
+          clearSkip.run(String(authorId), bv);
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch { try { this.db.exec('ROLLBACK'); } catch { } return { manual: 0, skipped: 0 }; }
+    return { manual, skipped };
   }
 
   stagedStats(authorId) {
     if (!authorId) return { count: 0, localCount: 0, updatedAt: 0 };
     const s = this.db.prepare('SELECT COUNT(*) n, COALESCE(MAX(updated_at),0) u FROM staged_work WHERE author_id=?').get(authorId);
     const l = this.db.prepare("SELECT COUNT(*) n, COALESCE(MAX(mtime),0) u FROM work WHERE author_id=? AND status='ok'").get(authorId);
-    return { count: s.n || 0, updatedAt: s.u || 0, localCount: l.n || 0, localUpdatedAt: l.u || 0 };
+    const d = this.db.prepare('SELECT COALESCE(MAX(skip_at),0) s, COALESCE(MAX(manual_at),0) m FROM collect_decision WHERE author_id=?').get(authorId) || {};
+    return { count: s.n || 0, updatedAt: s.u || 0, localCount: l.n || 0, localUpdatedAt: l.u || 0, decidedAt: Math.max(Number(d.s) || 0, Number(d.m) || 0) };
   }
 
   // 从磁盘彻底删除（不是回收站）：删视频文件+同名旁挂字幕/弹幕/NFO/封面+缓存缩略图，再清全部索引关联

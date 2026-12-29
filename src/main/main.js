@@ -1579,9 +1579,11 @@ app.whenReady().then(async () => {
     if (!a) return { ok: false, error: 'UP主不存在' };
     const rows = lib.stagedList({ authorId, ids, limit: 2000 });
     if (!rows.length) return { ok: false, error: '选中的采集项已不存在，请刷新列表' };
+    // 勾选的记为“手动跳着下载”，其余未勾选且未下载的记为“主动不下载”（全量补漏可选是否包含）
+    const dec = lib.markStagedSelection(authorId, rows.map((r) => r.bvid));
     const targets = rows.map((r) => ({ type: 'video', awemeId: r.bvid, raw: r.bvid, alias: (a.dir_rel && !/[\\/]/.test(a.dir_rel)) ? a.dir_rel : a.name, allParts: true }));
     runCollect(targets, { collectMode: 'download', fullScan: false, incremental: false, skipExisting: true }).catch(() => { });
-    return { ok: true, started: targets.length };
+    return { ok: true, started: targets.length, decision: dec };
   });
 
   // ---------- 订阅 / 统计 ----------
@@ -2108,6 +2110,10 @@ app.whenReady().then(async () => {
             expectedSecUid: String(it.secUid || ''),
           }));
           ok++;
+          try {
+            const w = lib.db.prepare("SELECT author_id,douyin_id FROM work WHERE douyin_id=? AND status='ok' LIMIT 1").get(String(it.awemeId || it.dyId || ''));
+            if (w && w.author_id) lib.markCollectManual(w.author_id, w.douyin_id || String(it.awemeId || it.dyId || ''));
+          } catch { }
         } catch (err) {
           fail++;
           failures.push({ id: it.awemeId || it.dyId, reason: err.message });
@@ -3331,6 +3337,8 @@ app.whenReady().then(async () => {
       fullScan,
       incremental: !fullScan,
       skipExisting: true,
+      // 全量补漏可选是否重新纳入“用户之前主动不下载”的视频
+      includeSkipped: fullScan && opt.includeSkipped === true,
       collectMode: opt.collectMode,
     }).catch(() => { });
     return { ok: true, total: list.length, started: targets.length };
@@ -3473,6 +3481,7 @@ app.whenReady().then(async () => {
     let qualityNotice = '';
     if (opt.limit !== undefined && opt.limit !== null && opt.limit !== '') st.maxNew = Math.max(0, Number(opt.limit) || 0);
     if (opt.skipExisting !== undefined) st.skipExisting = !!opt.skipExisting;
+    if (opt.includeSkipped !== undefined) st.includeSkipped = !!opt.includeSkipped;
     if (opt.forceAll !== undefined) st.forceAll = !!opt.forceAll;
     if (opt.fullScan !== undefined) st.fullScan = !!opt.fullScan;
     if (opt.incremental !== undefined) st.incremental = !!opt.incremental;
@@ -3511,6 +3520,7 @@ app.whenReady().then(async () => {
     const task = taskStart('collect', `采集 ${targets.length} 个目标`, { total: targets.length, cancelable: true });
     const report = [];
     let downloaded = 0, skipped = 0, failed = 0, downloadFailed = 0, worksSeen = 0;
+    let manualJumpsTotal = 0, userSkippedTotal = 0;
     const stopped = () => collectState.stop;
     const push = (o) => { report.push(o); broadcast('collect:progress', { ...o, downloaded, skipped, failed }); };
     // 采集结束汇总（渲染层弹窗，不自动关闭）
@@ -3518,7 +3528,7 @@ app.whenReady().then(async () => {
       stopped: false, riskAbort: false, riskReason: '', mode: collectOnly ? 'collect' : (fullScan ? 'full' : 'incremental'),
       collectOnly,
       error: '', authors: { total: 0, ok: 0, fail: 0, stopped: 0 },
-      works: 0, downloaded: 0, skipped: 0, downloadFailed: 0, errors: [], startedAt: Date.now(), finishedAt: 0, qualityNotice: '',
+      works: 0, downloaded: 0, skipped: 0, downloadFailed: 0, manualJumps: 0, userSkipped: 0, errors: [], startedAt: Date.now(), finishedAt: 0, qualityNotice: '',
     };
     const recordAuthor = (name, status, reason) => {
       if (status === 'ok') summary.authors.ok++;
@@ -3544,6 +3554,8 @@ app.whenReady().then(async () => {
       summary.downloaded = downloaded;
       summary.skipped = skipped;
       summary.downloadFailed = downloadFailed;
+      summary.manualJumps = manualJumpsTotal;
+      summary.userSkipped = userSkippedTotal;
       summary.finishedAt = Date.now();
       summary.qualityNotice = qualityNotice;
       logActivity('collect', `end ok=${summary.authors.ok} fail=${summary.authors.fail} stopped=${summary.authors.stopped} downloaded=${downloaded} failed=${downloadFailed}${errMsg ? ' err=' + errMsg : ''}`);
@@ -3555,6 +3567,13 @@ app.whenReady().then(async () => {
       const row = lib.db.prepare("SELECT abs_path,status FROM work WHERE douyin_id=? AND status='ok' LIMIT 1").get(String(awemeId));
       if (!row || !row.abs_path) return false;
       return fs.existsSync(row.abs_path);
+    };
+    // 单条/合集/采集列表点选下载：记录为“手动跳着下载”，增量更新不把它当作顺序覆盖
+    const markManualDownload = (awemeId) => {
+      try {
+        const w = lib.db.prepare("SELECT author_id,douyin_id FROM work WHERE douyin_id=? AND status='ok' LIMIT 1").get(String(awemeId));
+        if (w && w.author_id) lib.markCollectManual(w.author_id, w.douyin_id || String(awemeId));
+      } catch { }
     };
     // 本地已落盘的分 P 序号：库里按同一稿件查全部行（文件名 _P{n}；无标记视为单P/P1）
     const localPartSet = (awemeId) => {
@@ -3810,7 +3829,10 @@ app.whenReady().then(async () => {
         // 明确挂错时由UP主页/Excel 链接人工重绑，修复中心仍保留人工核对入口。
         let cursor = 0, seen = 0, fresh = 0, page = 0, stopAuthor = false, oldStreak = 0, authorFailed = 0, lastErrMsg = '';
         let totalWorks = profileWorkCount || 0, totalPages = 0;
-        let pageFresh = 0, pageFailed = 0;
+        let pageFresh = 0, pageFailed = 0, pageHandled = 0;
+        let skippedDecision = 0, manualJumps = 0;
+        // 采集决策：区分“用户手动跳着下载”与顺序采集覆盖，以及用户主动不下载的视频
+        const decMap = t.id ? lib.collectDecisionMap(t.id) : new Map();
         // maxNew 是「每位UP主」累计上限：之前每页都清零，翻两页就会下到 2×maxNew
         let newWorksDispatched = 0;
         // 下载单个条目（含多 P 的单个分 P）；由文件级并发池调度，多个条目可同时下载
@@ -3902,7 +3924,7 @@ app.whenReady().then(async () => {
           totalWorks = Number(p.total) || profileWorkCount || totalWorks || 0;
           totalPages = Number(p.pages) || (totalWorks && p.pageSize ? Math.ceil(totalWorks / p.pageSize) : totalPages);
           syncAuthorState();
-          pageFresh = 0; pageFailed = 0;
+          pageFresh = 0; pageFailed = 0; pageHandled = 0;
           const pageJobs = [];
           let pageExisting = 0;
           for (const it of p.items) {
@@ -3942,11 +3964,16 @@ app.whenReady().then(async () => {
                   push({ target: it.awemeId, ok: false, author: authorName, reason });
                   break;
                 }
+                pageHandled++;
                 continue;
               }
               if (rel === true) collabItems++;
             }
             seen++; worksSeen++;
+            const bvid = String(it.awemeId);
+            const dec = decMap.get(bvid) || null;
+            // 本轮开始前是否已被采集顺序扫过（stageWork 会插入/更新，所以必须在写入前判断）
+            const stagedBefore = t.id ? lib.stagedExists(t.id, bvid) : false;
             syncAuthorState();
             // 起始日期之前的视频：帖子按发布时间倒序，连续 3 条都早于起始日期就不再往前翻（置顶除外）
             const tms = Number(it.createTime) || 0;
@@ -3954,7 +3981,19 @@ app.whenReady().then(async () => {
               if (++oldStreak >= 3) { stopAuthor = true; break; }
             } else oldStreak = 0;
             const why = filterReason(it);
-            if (why) { skipped++; continue; }
+            if (why) { skipped++; pageHandled++; continue; }
+            // 用户之前主动不下载的视频：默认跳过并算作已处理；全量补漏勾选“包含”时才重新纳入
+            const skipByDecision = !!(dec && dec.skipAt > 0) && !(fullScan && st.includeSkipped);
+            if (skipByDecision) {
+              if (t.id) { try { lib.stageWork(t.id, authorName, it); } catch { } }
+              skipped++; skippedDecision++; pageHandled++; syncAuthorState(); continue;
+            }
+            if (t.id && fullScan && st.includeSkipped && dec && dec.skipAt > 0) {
+              try { lib.clearCollectSkip(t.id, bvid); } catch { }
+              dec.skipAt = 0;
+            }
+            // 本地已有文件、却从未被采集顺序扫过，并且是手动下载的：不能当作“已覆盖到这一页”
+            const isManualOnly = !stagedBefore && !!(dec && dec.manualAt > 0);
             const full = { ...it, nickname: it.nickname || authorName, authorName: it.nickname || authorName, ...(detailStaff ? { staff: detailStaff } : {}) };
             const dir = dirFor(authorDirName, it);
             // 风控冷却：接口被限时先等冷却结束，而不是继续硬撞（撞满就整轮下不动）
@@ -3974,7 +4013,9 @@ app.whenReady().then(async () => {
               const have = loadLocalParts();
               if (have.has(0) || (skipDiskSet && skipDiskSet.has(0))) {
                 if (t.id) { try { lib.stageWork(t.id, authorName, it); } catch { } }
-                skipped++; pageExisting++; syncAuthorState(); continue;
+                skipped++; pageExisting++;
+                if (isManualOnly && !collectOnly) manualJumps++; else pageHandled++;
+                syncAuthorState(); continue;
               }
             }
             // 先拿分P列表：多P稿件不管新老记录都要按全部P拆任务；分P接口失败会回退详情 pages
@@ -3997,6 +4038,7 @@ app.whenReady().then(async () => {
             if (collectOnly) {
               if (stageInserted) { fresh++; pageFresh++; }
               if (stageInserted) newWorksDispatched++;
+              pageHandled++;
               syncAuthorState();
               if (limit && newWorksDispatched >= limit) { stopAuthor = true; break; }
               continue;
@@ -4018,15 +4060,24 @@ app.whenReady().then(async () => {
                 return dbParts.has(p) || (p === 1 && dbParts.has(0)) || !!(diskSet && (diskSet.has(p) || (p === 1 && diskSet.has(0))));
               };
               if (!numbered) {
-                if (hasPart(0) || hasPart(1)) { skipped++; pageExisting++; continue; }
+                if (hasPart(0) || hasPart(1)) {
+                  skipped++; pageExisting++;
+                  if (isManualOnly) manualJumps++; else pageHandled++;
+                  continue;
+                }
               } else {
                 // 已经下过部分分P的多P稿件：只补缺失分P，全部本地已有才跳过
                 const missing = allUnits.filter((u) => !hasPart(Number(u.partNo) || 0));
-                if (!missing.length) { skipped++; pageExisting++; continue; }
+                if (!missing.length) {
+                  skipped++; pageExisting++;
+                  if (isManualOnly) manualJumps++; else pageHandled++;
+                  continue;
+                }
                 units = missing;
               }
             }
             newWorksDispatched++;
+            pageHandled++;
             for (const unit of units) {
               // 扫描到未下载作品先入下载列表为“待下载”，拿到文件下载槽后再转为“下载中”
               const pend = recentPush({ awemeId: it.awemeId, author: authorName, desc: unit.desc || it.desc || it.title || '', partNo: Number(unit.partNo) || 0, cid: Number(unit.cid) || 0, durationMs: unit.durationMs || 0, status: 'pending', progress: 0, phase: '', reason: '', kind: 'video', dir: dir.dirRel });
@@ -4060,10 +4111,10 @@ app.whenReady().then(async () => {
           }
           syncAuthorState();
           if (!p.items.length || pageFailed > pageFresh) slowDown(); else speedUp();
-          // 日常增量：视频按时间倒序，连续 N 页全部已在本地，就认为已追到上次采集位置。
-          // 这不能证明更老的历史页无遗漏；需要补漏时由手动「全量补漏」深翻。
+          // 日常增量：视频按时间倒序，连续 N 页都被采集顺序覆盖（或属于用户主动跳过/过滤），
+// 才认为追到上次采集位置。随机手动跳着下载的文件不算覆盖，避免增量误判已追平。
           if (incremental && skipExisting && !stopAuthor && !pageFailed
-            && p.items.length > 0 && pageExisting === p.items.length) {
+            && p.items.length > 0 && pageHandled === p.items.length) {
             knownStreakPages++;
             if (knownStreakPages >= st.incrementalPages) {
               incrementalCaughtUp = true;
@@ -4105,24 +4156,29 @@ app.whenReady().then(async () => {
         } else {
           const okNew = fresh;
           const finalFail = authorFailed > 0 || listIncomplete;
+          const manualNote = manualJumps > 0 ? `；识别到手动跳着下载 ${manualJumps} 条（未计入连续覆盖）` : '';
+          const decisionNote = skippedDecision > 0 ? `主动不下载跳过 ${skippedDecision} 条（全量补漏可选是否包含）` : '';
           const caughtReason = incrementalCaughtUp
-            ? `增量追新：最近 ${st.incrementalPages} 页均已在本地（停在第 ${page}${totalPages ? '/' + totalPages : ''} 页），更早历史未翻；仍有作品未采，点「全量补漏」可补全`
+            ? `增量追新：最近 ${st.incrementalPages} 页均已被采集覆盖（停在第 ${page}${totalPages ? '/' + totalPages : ''} 页），更早历史未翻；仍有作品未采，点「全量补漏」可补全${manualNote}${decisionNote ? '；' + decisionNote : ''}`
             : '';
           const finalReason = interrupted
             ? '已停止，下次继续'
-            : (authorFailed > 0 ? lastErrMsg : (listIncomplete ? incompleteReason : caughtReason));
+            : (authorFailed > 0 ? lastErrMsg : (listIncomplete ? incompleteReason : (caughtReason || (decisionNote ? decisionNote + manualNote : manualNote.replace(/^；/, '')))));
           if (!interrupted && !listIncomplete) clearRiskStreak();
-          // 增量追新只翻了最近几页（连续 N 页已在本地就停），不能算“采集完毕”：单独标 partial，
+          // 增量追新只翻了最近几页（连续 N 页已被覆盖就停），不能算“采集完毕”：单独标 partial，
           // 否则用户看到本地只有一半作品却提示完成
           const finalStatus = interrupted ? 'wait'
             : (finalFail ? 'fail' : (incrementalCaughtUp ? 'partial' : 'done'));
+          manualJumpsTotal += manualJumps;
+          userSkippedTotal += skippedDecision;
           if (t.id) authorStateSet(t.id, {
             status: finalStatus,
             page, pages: totalPages, total: totalWorks, seen, scannedPages: page,
             fresh: okNew, skipped: Math.max(0, seen - okNew - authorFailed), failed: authorFailed, reason: finalReason, dir: authorDirName, collectOnly,
+            manualJumps, userSkipped: skippedDecision,
           });
           if (listIncomplete) push({ target: t.raw || authorName, ok: false, author: authorName, reason: incompleteReason });
-          push({ target: t.raw || authorName, ok: true, author: authorName, summary: collectOnly ? `仅采集：新增 ${fresh} 条到采集列表（未下载视频，可在列表中勾选下载）` : `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${collabItems ? `（含 ${collabItems} 条联合投稿，已照常下载）` : ''}${unrelatedItems ? ` · 无关稿件已跳过 ${unrelatedItems} 条` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}` });
+          push({ target: t.raw || authorName, ok: true, author: authorName, summary: collectOnly ? `仅采集：新增 ${fresh} 条到采集列表（未下载视频，可在列表中勾选下载）${decisionNote ? ' · ' + decisionNote : ''}${manualNote ? ' · ' + manualNote.replace(/^；/, '') : ''}` : `本次新采 ${fresh} 条 · 跳过 ${Math.max(0, seen - fresh - authorFailed)} 条${collabItems ? `（含 ${collabItems} 条联合投稿，已照常下载）` : ''}${unrelatedItems ? ` · 无关稿件已跳过 ${unrelatedItems} 条` : ''}${authorFailed ? ` · 失败 ${authorFailed} 条` : ''}${decisionNote ? ' · ' + decisionNote : ''}${manualNote ? ' · ' + manualNote.replace(/^；/, '') : ''}` });
           if (interrupted) recordAuthor(authorName, 'stopped', '手动停止，采集中断');
           else if (listIncomplete) recordAuthor(authorName, 'fail', incompleteReason);
           else if (authorFailed > 0) recordAuthor(authorName, 'fail', `${authorFailed} 条视频下载失败：${lastErrMsg || '未知原因'}`);
@@ -4312,6 +4368,7 @@ app.whenReady().then(async () => {
                 try {
                   const res = await downloadOne(full, singleDir, '', false, pProg, pick);
                   downloaded++;
+                  markManualDownload(item.awemeId);
                   recentUpdate(pEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
                   push({ target: item.awemeId + (numberedParts ? ' P' + pg.page : ''), ok: true, title: full.desc, author: item.nickname });
                 } catch (err) {
@@ -4344,6 +4401,7 @@ app.whenReady().then(async () => {
             try {
               const res = await downloadOne(item, singleDir, '', false, sProg, pick);
               downloaded++;
+              markManualDownload(item.awemeId);
               recentUpdate(sEntry, { status: 'done', progress: 100, phase: '', file: res && res.file, qualityId: (res && res.qualityId) || 0, qualityLabel: (res && res.qualityLabel) || '', width: (res && res.width) || 0, height: (res && res.height) || 0, audioLabel: (res && res.audioLabel) || '', audioCodec: (res && res.audioCodec) || '' });
               recentSave();
               push({ target: t.raw, ok: true, title: item.desc || item.title, author: item.nickname });

@@ -249,7 +249,8 @@ function cardHTML(w) {
   const multiParts = Number(w.partCount) > 1 && Array.isArray(w.partIds) && w.partIds.length > 1;
   const badge = (w.mixId ? '<span class="badge mix">合集</span>' : '')
     + (multiParts ? `<span class="badge part">${w.partIds.length} 分P</span>` : '')
-    + (w.staged ? `<span class="badge ${w.localId ? 'local' : 'staged'}">${w.localId ? '已下载' : '未下载'}</span>` : '');
+    + (w.staged ? `<span class="badge ${w.localId ? 'local' : 'staged'}">${w.localId ? '已下载' : '未下载'}</span>` : '')
+    + (w.staged && w.skipped && !w.localId ? '<span class="badge part">主动跳过</span>' : '');
   const pin = w.pinned ? '<span class="badge pin">置顶</span>' : '';
   const rawText = cleanTitleText(w.desc || w.title);
   // _P{n} 是本地文件后缀，任何卡片都不该显示；多P聚合时再去掉 " P{n} 分P名"

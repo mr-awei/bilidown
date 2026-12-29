@@ -197,3 +197,41 @@ test('computeSlimPlan：按 B站真实流带宽与人眼 ppd 计算降档，而�
   assert.equal(d1tv.targetQn, 64);
   assert.equal(d1tv.targetBandwidth, 800000);
 });
+
+test('collect_decision 区分手动跳下载与主动不下载，并支持清除跳过', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bili-dec-'));
+  const lib = new Library(dir);
+  const insStg = lib.db.prepare(`INSERT INTO staged_work(id,author_id,author_name,bvid,title,updated_at) VALUES(?,?,?,?,?,?)`);
+  insStg.run('s1', 'a1', 'UP', 'b1', '1', 1);
+  insStg.run('s2', 'a1', 'UP', 'b2', '2', 2);
+  insStg.run('s3', 'a1', 'UP', 'b3', '3', 3);
+  lib.db.prepare(`INSERT INTO work(id,author_id,author_name,douyin_id,kind,title,rel_path,abs_path,status) VALUES(?,?,?,?,?,?,?,?,?)`)
+    .run('w3', 'a1', 'UP', 'b3', 'video', '3', 'a/3.mp4', 'x', 'ok');
+  assert.equal(lib.stagedExists('a1', 'b1'), true);
+  assert.equal(lib.stagedExists('a1', 'b2'), true);
+  // 只勾选 b1：b1 记为手动下载，b2 记为主动不下载，b3 本地已有不记跳过
+  const dec = lib.markStagedSelection('a1', ['b1']);
+  assert.deepEqual(dec, { manual: 1, skipped: 1 });
+  const list = lib.stagedList({ authorId: 'a1', limit: 10 });
+  const by = Object.fromEntries(list.map((x) => [x.bvid, x]));
+  assert.equal(by.b1.manual, true);
+  assert.equal(by.b1.skipped, false);
+  assert.equal(by.b2.skipped, true);
+  assert.equal(by.b2.manual, false);
+  assert.equal(by.b3.skipped, false);
+  // 手动下载 b2：升级为 manual 且清除 skip
+  lib.markCollectManual('a1', 'b2');
+  const m = lib.collectDecisionMap('a1');
+  assert.ok(m.get('b2').manualAt > 0);
+  assert.equal(m.get('b2').skipAt, 0);
+  assert.ok(lib.stagedStats('a1').decidedAt > 0);
+  // 全量补漏包含跳过时清除 b1 的手动状态？“主动不下载”由 skip 控制
+  lib.markStagedSelection('a1', []);
+  assert.equal(lib.collectDecisionMap('a1').get('b2').skipAt > 0, true);
+  lib.clearCollectSkip('a1', 'b2');
+  assert.equal(lib.collectDecisionMap('a1').get('b2').skipAt, 0);
+  lib.db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -5,7 +5,7 @@
 /* ---------- 批量采集：UP主主页 / 单个视频 ---------- */
 async function renderCollect() {
   const page = $('#page');
-  page.innerHTML = pageShell('采集列表', '开始采集＝只追新，快；全量补漏＝翻完历史补缺；本地已有的自动跳过', `<span class="muted" id="colState">空闲</span>
+  page.innerHTML = pageShell('采集列表', '增量更新＝只追最新并校验最近覆盖页；全量补漏＝从最新翻到最早补齐历史缺口；本地已有自动跳过', `<span class="muted" id="colState">空闲</span>
     <button class="btn sm" id="colProjectsBtn">UP主管理</button>
     <button class="btn sm ghost" id="colSettingsBtn">采集设置</button>
         <button class="btn sm ghost" id="colExportBtn">导出采集</button>
@@ -18,8 +18,8 @@ async function renderCollect() {
         <select class="ipt" id="colMode" title="边采集边下载：扫描到新视频立即下载；仅采集：只保存封面/标题/列表，不下载文件，之后在单作者采集列表里多选下载">
           <option value="download">边采集边下载</option><option value="collect">仅采集</option>
         </select>
-        <button class="btn sm" id="caPick" title="有勾选就采勾选的UP主，没勾选就采全部；只追最新视频，快">开始采集</button>
-        <button class="btn sm ghost" id="caFull" title="从头翻到末页，补历史漏掉的视频（也包含未完成的UP主）">全量补漏</button>
+        <button class="btn sm" id="caPick" title="增量更新：有勾选就更新勾选的UP主，没勾选就更新全部；只追最新，连续覆盖页即停；手动跳着下载不算覆盖">增量更新</button>
+        <button class="btn sm ghost" id="caFull" title="全量补漏：从最新翻到最早补齐历史缺口（也包含未完成的UP主），可选是否下载之前主动不下载的视频">全量补漏</button>
         <button class="btn sm ghost" id="caPause" disabled>暂停</button>
         <button class="btn sm ghost" id="caStop" disabled>停止</button>
         <button class="btn sm ghost" id="caReset">重置状态</button>
@@ -751,15 +751,20 @@ async function renderCollect() {
     if (!allIds.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
     const ids = selectedIds.length ? selectedIds : allIds;
     const mode = $('#colMode') ? $('#colMode').value : 'download';
-    if (!confirm(`开始采集${scopeText}UP主？\n\n· 模式：${mode === 'collect' ? '仅采集（只保存列表元数据，不下载视频；随后可在采集列表多选下载）' : '边采集边下载'}\n· 只追最新视频：连续 2 页都已下载就停（快）\n· 本地已有的自动跳过，不会重复下载\n· 想补齐更早历史请点「全量补漏」`)) return;
-    startCollect({ onlyPending: false, authorIds: ids, collectMode: mode }, (r) => `已开始采集 ${r.started} 位UP主`);
+    if (!confirm(`增量更新${scopeText}UP主？\n\n· 模式：${mode === 'collect' ? '仅采集（只保存列表元数据，不下载视频；随后可在采集列表多选下载）' : '边采集边下载'}\n· 只追最新：连续 2 页已被采集覆盖（已有/主动跳过/过滤）就停，快\n· 手动跳着下载的零散视频不算覆盖，不会让增量误判已追平\n· 本地已有的自动跳过，不会重复下载\n· 想补齐更早历史请点「全量补漏」`)) return;
+    startCollect({ onlyPending: false, authorIds: ids, collectMode: mode }, (r) => `已开始增量更新 ${r.started} 位UP主`);
   };
   $('#caFull').onclick = async () => {
     const { allIds, selectedIds, scopeText } = resolveScope();
     if (!allIds.length) return toast('采集列表里没有可采集的UP主（需有 MID 且未被屏蔽）');
     const mode = $('#colMode') ? $('#colMode').value : 'download';
-    if (!confirm(`对${scopeText}执行全量补漏？\n\n· 模式：${mode === 'collect' ? '仅采集（只保存列表元数据，不下载视频）' : '边采集边下载'}\n· 从最新翻到末页，补齐历史漏掉的视频（未完成的也一起续采）\n· 本地已有的仍会跳过，不会重复下载\n· 请求量比「开始采集」大，耗时更长；风控时会自动冷却/熔断`)) return;
-    startCollect({ onlyPending: false, authorIds: selectedIds.length ? selectedIds : allIds, fullScan: true, collectMode: mode }, (r) => `已开始全量补漏 ${r.started} 位UP主`);
+    const choice = await pickModal(`全量补漏${scopeText}UP主`, [
+      { title: '不包含主动不下载的视频（推荐）', sub: `跳过你之前在采集列表里未勾选的视频；${mode === 'collect' ? '仅采集元数据' : '边采集边下载'}，从最新翻到最早补齐其余历史缺口` },
+      { title: '包含并下载主动不下载的视频', sub: '把之前主动不下载的视频也重新纳入本次全量补漏；请求量更大' },
+    ]);
+    if (choice < 0) return;
+    const includeSkipped = choice === 1;
+    startCollect({ onlyPending: false, authorIds: selectedIds.length ? selectedIds : allIds, fullScan: true, includeSkipped, collectMode: mode }, (r) => `已开始全量补漏 ${r.started} 位UP主${includeSkipped ? '（含主动不下载的视频）' : ''}`);
   };
   $('#caStop').onclick = async () => {
     if (caStopping) return;
@@ -1092,7 +1097,7 @@ async function renderAuthors() {
       <button class="btn sm ghost" id="pickNone">清空</button>
       <span style="flex:1"></span>
       <label class="pb-limit">每位最多 <input id="pickLimit" type="number" min="0" step="1" value="0"> 条（0 = 全部）</label>
-      <button class="btn sm" id="pickCollect">开始采集</button>
+      <button class="btn sm" id="pickCollect">增量更新</button>
       <button class="btn sm ghost hidden" id="pickStop">停止</button>
       <button class="btn sm ghost" id="pickExit">退出多选</button>
     </div>
@@ -1260,7 +1265,7 @@ async function renderAuthors() {
     authorPickOn = on;
     paintPick();
     mountList();
-    if (on) toast('勾选UP主后点「开始采集」，会增量扫描这些UP主的最新视频，需要补历史可在采集页全量补漏');
+    if (on) toast('勾选UP主后点「增量更新」追最新；补历史请到采集页点「全量补漏」');
   };
   const pickLog = (txt, cls) => {
     const box = $('#pickLog');
@@ -1288,7 +1293,7 @@ async function renderAuthors() {
     if (authorCollecting || !authorPick.size) return;
     const ids = [...authorPick];
     const limit = Math.max(0, Number($('#pickLimit').value) || 0);
-    if (!confirm(`增量采集选中的 ${ids.length} 位UP主？\n\n· 追到连续已下载页即停，已下载视频自动跳过\n· 采集会放慢请求节奏，连续风控会自动熔断\n· 可随时点「停止」；历史漏采请用采集页「全量补漏」`)) return;
+    if (!confirm(`增量更新选中的 ${ids.length} 位UP主？\n\n· 追到连续覆盖页即停，已下载视频自动跳过\n· 手动跳着下载的零散视频不算覆盖，不会误判已追平\n· 采集会放慢请求节奏，连续风控会自动熔断\n· 可随时点「停止」；历史漏采请用采集页「全量补漏」`)) return;
     authorCollecting = true;
     collectStopped = false;
     paintPick();
@@ -1954,7 +1959,7 @@ async function renderCollectAuthor(id) {
       if ($('#csLocal')) $('#csLocal').textContent = fmtCount(st.localCount || 0);
       if ($('#csCnt')) $('#csCnt').textContent = String(st.count || 0);
     }
-    const nextSig = st ? `${st.count}:${st.updatedAt}:${st.localCount}:${st.localUpdatedAt}` : '';
+    const nextSig = st ? `${st.count}:${st.updatedAt}:${st.localCount}:${st.localUpdatedAt}:${st.decidedAt || 0}` : '';
     if (csTab !== 'works') return;
     if (!force && nextSig === sig) return;
     sig = nextSig;
@@ -1977,10 +1982,11 @@ async function renderCollectAuthor(id) {
     if (act === 'download') {
       const ids = [...csSel.ids];
       if (!ids.length) return toast('先勾选要下载的视频');
-      if (!confirm(`只下载勾选的 ${ids.length} 条视频？\n\n· 分P视频会下载全部分集\n· 已下载过的会自动跳过\n· 其余未勾选的不会下载`)) return;
+      if (!confirm(`只下载勾选的 ${ids.length} 条视频？\n\n· 分P视频会下载全部分集\n· 已下载过的会自动跳过\n· 其余未勾选的未下载视频会记为「主动不下载」，以后全量补漏可选择是否包含`)) return;
       const r = await window.idy.stagedDownload({ authorId: id, ids }).catch((e) => ({ ok: false, error: e.message }));
       if (!r || !r.ok) return toast('启动下载失败：' + ((r && r.error) || '未知错误'));
-      toast(`开始下载选中的 ${r.started || ids.length} 条视频（后台进行，可继续预览/勾选）`);
+      const dec = r.decision || {};
+      toast(`开始下载选中的 ${r.started || ids.length} 条视频${dec.skipped ? `；其余 ${dec.skipped} 条已记为主动不下载` : ''}（后台进行，可继续预览/勾选）`);
       finishCsSel();
     }
   };
