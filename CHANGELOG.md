@@ -9,6 +9,7 @@
 - 采集页明确两种采集模型：「开始采集」改名「增量更新」（只追最新，连续 N 页被采集顺序覆盖即停）；「全量补漏」新增可选“是否包含之前主动不下载的视频”。
 - 新增 `collect_decision` 表与 `collect_decision` 辅助：单条/采集列表勾选/合集/重试手动下载记为 `manual`，本地已有但从未被顺序采集扫过的视频不计入“已覆盖”，避免增量更新误判追平；采集列表未勾选且未下载的条目记为主动不下载（`skip`），卡片显示「主动跳过」徽标，增量默认跳过。
 - 新增 `test/util.test.js` 中 `collect_decision` 单元测试；`npm run lint` 与 `npm test`（16 项）通过。
+- 参考 Bili23-Downloader / yt-dlp 对齐空间投稿接口参数（`order_avoided/platform/tid/keyword/special_type/index`），每页 18→40 条减少翻页请求；对 B 站 `pn>100` 硬分页上限提前终止并给出明确原因，不再误当风控熔断。
 
 ## v0.2.8 — 2026-12-24
 

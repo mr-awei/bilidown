@@ -3659,7 +3659,7 @@ app.whenReady().then(async () => {
         if (stopped()) return null;
         let p = null;
         try {
-          p = await dy.posts(secUid, cursor, 18);
+          p = await dy.posts(secUid, cursor, 40);
         } catch (e) {
           postsError = e;
           if (e && e.dyBlocked) break;
@@ -3899,6 +3899,14 @@ app.whenReady().then(async () => {
         const pendingJobs = new Set();
         const postDiag = {};
         while (!stopAuthor && !stopped() && (!st.maxPages || page < st.maxPages) && !(t.id && collectState.skip.has(t.id))) {
+          // B站空间稿件接口 pn>100 一律 HTTP 412（单排序深度上限 100 页）；提前停住并说明，不当作风控熔断
+          const nextPp = Math.floor(Number(cursor) || 0) + 1;
+          if (nextPp > 100) {
+            const per = Number(lastPage && lastPage.pageSize) || 40;
+            listIncomplete = true;
+            incompleteReason = `B站稿件列表最多翻到第 100 页（当前每页 ${per} 条，约 ${per * 100} 条）；该UP主投稿超出单排序深度分页上限，已扫描前 100 页，剩余投稿需按分区拆分后再补`;
+            break;
+          }
           page++;
           let p = await fetchPosts(t.secUid, cursor, postDiag);
           const blocked = !!(postDiag.error && postDiag.error.dyBlocked);

@@ -1131,7 +1131,10 @@ class Bilibili {
       const m = String(mid || '').trim();
       const pn = Math.max(1, Math.floor(Number(cursor) || 0) + 1);
       const ps = Math.min(50, Math.max(1, Number(count) || 30));
-      const data = await this.http('/x/space/wbi/arc/search', { mid: m, pn, ps, order: 'pubdate' }, { signed: true });
+      // 参数与 Bili23-Downloader / yt-dlp 对齐：order_avoided + platform + tid 是空间列表按 pubdate 排序的完整参数集
+      const data = await this.http('/x/space/wbi/arc/search', {
+        mid: m, pn, ps, tid: 0, keyword: '', order: 'pubdate', order_avoided: 'true', platform: 'web', special_type: '', index: 0,
+      }, { signed: true });
       const list = (data && data.list && data.list.vlist) || [];
       const total = (data && data.page && data.page.count) || 0;
       const items = list.map(normalizeSpaceItem);
